@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, collect, digest as dg, obs, rank, topics as store
+from quickread import agents, collect, digest as dg, feedback, obs, rank, topics as store, web
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -16,6 +16,16 @@ log.setLevel(logging.INFO)
 
 def today():
     return datetime.now(ZoneInfo(os.environ.get("TIMEZONE", "Europe/Budapest"))).date().isoformat()
+
+
+def rating_links(day):
+    """link(item, rating) -> signed rating URL, or None when it cannot be built: the email goes out anyway (FR-010)."""
+    try:
+        base, key = feedback.web_url(), web.secret()["cookie_key"]
+    except Exception as e:  # noqa: BLE001 - never lose the digest email over its rating links
+        log.warning("no rating links today: %s", type(e).__name__)
+        return None
+    return lambda item, rating: f"{base.rstrip('/')}/rate/{day}/{item}/{rating}/{feedback.sig(key, day, item, rating)}"
 
 
 def handler(event=None, context=None):
@@ -46,7 +56,7 @@ def run(day):
     candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=int(os.environ.get("MAX_CANDIDATES", "40")))
     log.info("collected=%d already_sent=%d candidates=%d feed_errors=%s", len(items), len(sent), len(candidates), errors)
 
-    agent_seconds = 0.0
+    agent_seconds, answer, blocked = 0.0, {}, []
     if not candidates:
         digest = {"intro": "Nothing new matched your topics today.", "items": [], "fallback": False}
     else:
@@ -60,6 +70,7 @@ def run(day):
             log.exception("digest agent call failed")
             answer = {"digest": None, "error": f"{type(e).__name__}: {e}"}
         agent_seconds = time.monotonic() - started
+        blocked = answer.get("blocked") or []  # specs/007-bedrock-guardrails: never resurface these in the fallback
         digest, problems = (
             dg.validate(answer.get("digest"), candidates, topics)
             if answer.get("digest")
@@ -67,17 +78,20 @@ def run(day):
         )
         if digest is None:
             log.warning("falling back: %s", problems)
-            digest = dg.fallback(candidates, "; ".join(problems))
+            digest = dg.fallback([c for c in candidates if c["url"] not in blocked], "; ".join(problems))
 
+    if blocked:
+        digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
     if errors:
         digest["intro"] += f" ({len(errors)} feed(s) could not be read today.)"
     if not dg.store(day, digest):
         return {"status": "already sent", "day": day}
-    dg.send(*dg.render(digest, day))
+    dg.send(*dg.render(digest, day, rating_links(day)))
     dg.mark_sent([i["url"] for i in digest["items"]])
     obs.emf(
         {"Collected": len(items), "AlreadySent": len(sent), "Candidates": len(candidates), "DigestItems": len(digest["items"]),
-         "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]), "AgentSeconds": round(agent_seconds, 3)},
+         "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]), "AgentSeconds": round(agent_seconds, 3),
+         "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0)},
         units={"AgentSeconds": "Seconds"},
         day=day,
     )  # fmt: skip

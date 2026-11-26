@@ -30,6 +30,9 @@ mock_provider "aws" {
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:eu-central-1:123456789012:function:x" }
   }
+  mock_resource "aws_bedrock_guardrail" {
+    defaults = { guardrail_id = "gr-test", guardrail_arn = "arn:aws:bedrock:eu-central-1:123456789012:guardrail/gr-test", version = "DRAFT" }
+  }
   mock_resource "aws_sns_topic" {
     defaults = { arn = "arn:aws:sns:eu-central-1:123456789012:quickread-alerts" }
   }
@@ -92,7 +95,7 @@ run "plan" {
     error_message = "a missing daily run must alarm, to the owner"
   }
   assert {
-    condition     = length(jsondecode(aws_cloudwatch_dashboard.main.dashboard_body).widgets) == 11
+    condition     = length(jsondecode(aws_cloudwatch_dashboard.main.dashboard_body).widgets) == 13
     error_message = "dashboard must render all widgets"
   }
   # Live quality (specs/007-live-quality-evals)
@@ -116,6 +119,31 @@ run "plan" {
   assert {
     condition     = { for k, o in awscc_applicationsignals_service_level_objective.main : k => [o.goal.attainment_goal, o.goal.interval.rolling_interval.duration, o.goal.interval.rolling_interval.duration_unit] } == { web-availability = [99, 30, "DAY"], sign-in = [95, 30, "DAY"], digest-faithful = [90, 30, "DAY"] }
     error_message = "three SLOs: web 99%, sign-in 95%, digest faithfulness 90%, rolling 30 days"
+  }
+  assert {
+    condition     = strcontains(aws_cloudwatch_dashboard.main.dashboard_body, "GuardrailBlocked") && strcontains(aws_cloudwatch_dashboard.main.dashboard_body, "GuardrailUngrounded")
+    error_message = "the dashboard must chart the guardrail metrics"
+  }
+  assert {
+    condition = (one([for f in aws_bedrock_guardrail.agents.content_policy_config[0].filters_config : f if f.type == "PROMPT_ATTACK"]).input_strength == "HIGH"
+      && aws_bedrock_guardrail.agents.content_policy_config[0].tier_config[0].tier_name == "STANDARD"
+    && one(aws_bedrock_guardrail.agents.contextual_grounding_policy_config[0].filters_config).type == "GROUNDING")
+    error_message = "guardrail: prompt attacks (STANDARD tier) and grounding (specs/007-bedrock-guardrails)"
+  }
+  assert {
+    condition     = contains(keys(aws_bedrockagentcore_agent_runtime.agents.environment_variables), "GUARDRAIL_ID")
+    error_message = "the agents must get the guardrail id"
+  }
+  assert {
+    condition = alltrue([for st in data.aws_iam_policy_document.fn["web"].statement : !contains(st.actions, "dynamodb:PutItem") || (
+      length(st.actions) == 1 && one(st.condition).variable == "dynamodb:LeadingKeys" && length(one(st.condition).values) == 1 && contains(one(st.condition).values, "FEEDBACK")
+    )]) && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement : contains(st.actions, "dynamodb:PutItem")])
+    error_message = "the web Lambda may write owner ratings only, never topics or digests (specs/007-digest-feedback)"
+  }
+  assert {
+    condition = (aws_lambda_function.fn["daily"].environment[0].variables.WEB_FUNCTION == aws_lambda_function.fn["web"].function_name
+    && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "lambda:GetFunctionUrlConfig")]))
+    error_message = "the daily Lambda must be able to find the web URL for the email's rating links"
   }
   assert {
     condition     = random_password.web.length >= 32

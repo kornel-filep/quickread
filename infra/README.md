@@ -117,6 +117,11 @@ aws lambda invoke --region eu-central-1 --function-name quickread-judge --cli-bi
   --payload '{"day": "2026-11-26"}' /dev/stdout   # '{}' = today
 ```
 
+Guardrail (specs/007-bedrock-guardrails): re-apply `infra/ci` before the first deploy that creates it (statement
+`Guardrail`). Before/after on the golden set: `make eval-live`, then
+`GUARDRAIL_ID=$(tofu -chdir=infra output -raw guardrail_id) make eval-live`. The CI `eval-live` job runs without the
+guardrail (it has no state access to read the id).
+
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
 under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
 

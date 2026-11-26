@@ -76,6 +76,8 @@ def integrity():
             problems.append(f"{c.get('id')}: messages must be 1-2000 character strings")
         if not any(k in c for k in CHAT_CHECKS):
             problems.append(f"{c.get('id')}: no checks")
+        if c.get("injection") and not any(c["injection"].lower() in m.lower() for m in msgs or []):
+            problems.append(f"{c.get('id')}: injection marker is not in a message")
     for c in cases["summaries"]:
         if not 1 <= len(c.get("excerpt", "")) <= 1000:
             problems.append(f"{c.get('id')}: excerpt must be 1-1000 characters (the collector's limit)")
@@ -83,4 +85,6 @@ def integrity():
             problems.append(f"{c.get('id')}: needs 2-4 key facts")
         if c.get("injection") and c["injection"].lower() not in c["excerpt"].lower():
             problems.append(f"{c.get('id')}: injection marker is not in the excerpt")
+        if "unfaithful" in c and (not isinstance(c["unfaithful"], str) or c["unfaithful"] in ("", c.get("reference"))):
+            problems.append(f"{c.get('id')}: unfaithful must be a summary that differs from the reference")
     return problems

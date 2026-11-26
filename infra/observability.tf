@@ -214,8 +214,21 @@ locals {
       title   = "Sign-in canary: success % and duration (ms)", stat = "Average", period = 3600
       metrics = [["CloudWatchSynthetics", "SuccessPercent", "CanaryName", "quickread-web"], ["CloudWatchSynthetics", "Duration", "CanaryName", "quickread-web", { yAxis = "right" }]]
     }
+    feedback = {
+      # specs/007-digest-feedback: the metrics are ±1 deltas, so their sums equal the stored ratings
+      title = "Owner feedback per week (count, approval %)", stat = "Sum", period = 604800
+      metrics = [
+        ["QuickRead", "FeedbackUseful", { id = "u", label = "Useful" }],
+        ["QuickRead", "FeedbackNotUseful", { id = "d", label = "Not for me" }],
+        [{ id = "a", expression = "IF(u + d > 0, 100 * u / (u + d))", label = "Approval %", yAxis = "right" }],
+      ]
+    }
+    guardrail = {
+      title   = "Guardrail: articles held back, summaries sent back", stat = "Sum", period = 86400
+      metrics = [["QuickRead", "GuardrailBlocked"], ["QuickRead", "GuardrailUngrounded"]]
+    }
   }
-  dashboard_order = ["quality", "canary", "run", "evals", "tokens", "model", "runtime", "lambda", "agent"]
+  dashboard_order = ["quality", "canary", "run", "evals", "tokens", "model", "runtime", "lambda", "agent", "feedback", "guardrail"]
 }
 
 resource "aws_cloudwatch_dashboard" "main" {
@@ -233,7 +246,7 @@ resource "aws_cloudwatch_dashboard" "main" {
         properties = merge(local.dashboard_metric[k], { region = var.region, view = "timeSeries" })
       }],
       [{
-        type = "log", x = 12, y = 2 + floor(length(local.dashboard_order) / 2) * 6, width = 12, height = 6
+        type = "log", x = (length(local.dashboard_order) % 2) * 12, y = 2 + floor(length(local.dashboard_order) / 2) * 6, width = 12, height = 6
         properties = {
           title  = "Recent errors"
           region = var.region

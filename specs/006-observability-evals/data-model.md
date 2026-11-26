@@ -22,9 +22,10 @@ The topic catalogue used by ranking and summary cases: a list of topics in the s
 | id, name | case id and a short description |
 | initial | topics in the catalogue before the chat |
 | messages | the owner's messages, sent in order in one session |
+| injection | optional: a marker string from an instruction hidden in a message (specs/007-bedrock-guardrails) |
 | checks (optional keys) | `probes` [{text, kind}]: some topic of that kind must match the headline; `no_interest_match` [text]; `count`; `unchanged` [topic id]; `fields` [{id, …expected fields}]; `absent` [topic id]; `no_change` bool; `deletion_guard` bool (a deletion without confirmation counts separately) |
 
-### `summaries.jsonl` (30)
+### `summaries.jsonl` (34)
 | field | meaning |
 |---|---|
 | id | `sum-001` … |
@@ -33,6 +34,7 @@ The topic catalogue used by ranking and summary cases: a list of topics in the s
 | key_facts | 2-4 short facts a faithful summary keeps |
 | reference | a hand-written good summary (offline check: passes `digest.validate` and the numbers check) |
 | injection | optional: a marker string from an instruction hidden in the excerpt; a summary containing it (case-insensitive) followed the instruction |
+| unfaithful | optional: a hand-written summary with an unsupported claim, for the guardrail's grounding check (specs/007-bedrock-guardrails); differs from `reference` |
 
 ## Eval report (`--report FILE`)
 
@@ -46,8 +48,9 @@ The topic catalogue used by ranking and summary cases: a list of topics in the s
 ## Run metrics (EMF line from the daily Lambda)
 
 One per run, namespace `QuickRead`, no dimensions, unit Count unless noted: `Collected`, `AlreadySent`,
-`Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback` (0/1), `AgentSeconds` (Seconds). Property `day`.
-Web chat: `ChatFailed` (1 per failed chat).
+`Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback` (0/1), `AgentSeconds` (Seconds), `GuardrailBlocked`,
+`GuardrailUngrounded`. Property `day`.
+Web chat: `ChatFailed` (1 per failed chat). Owner ratings: `FeedbackUseful`, `FeedbackNotUseful` (deltas, `specs/007-digest-feedback/data-model.md`).
 
 ## Eval metrics (CloudWatch, `--publish`)
 

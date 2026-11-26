@@ -13,6 +13,8 @@ Request:
 Response (success): `{"digest": {"intro": "...", "items": [{"url": "...", "summary": "...", "reason": "...", "topic": "Rust"}]}}`
 Response (no valid digest): `{"digest": null, "error": "..."}`
 
+Both digest responses also carry `"blocked": [url]` and `"ungrounded": n` (guardrail, specs/007-bedrock-guardrails).
+
 ## Topics agent
 
 Request: `{"agent": "topics", "message": "no more crypto"}` (the AgentCore session id carries the

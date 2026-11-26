@@ -103,6 +103,54 @@ def test_run_emits_one_metrics_line(setup, capsys):
     assert m["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "QuickRead"
     names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
     assert names == {"Collected": "Count", "AlreadySent": "Count", "Candidates": "Count", "DigestItems": "Count",
-                     "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds"}  # fmt: skip
+                     "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds",
+                     "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count"}  # fmt: skip
     assert (m["DigestItems"], m["DigestFallback"], m["day"]) == (3, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
+
+
+def test_guardrail_counts_reach_the_email_and_metrics(setup, monkeypatch, capsys):
+    agent = daily.agents.invoke_runtime
+
+    def guarded(payload, session_id):
+        return {**agent(payload, session_id), "blocked": ["https://x.example/1", "https://x.example/2"], "ungrounded": 1}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", guarded)
+    daily.handler()
+    assert "2 article(s) were held back because they contained instructions aimed at AI" in sent_emails()[0].body
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert (m["GuardrailBlocked"], m["GuardrailUngrounded"]) == (2, 1)
+
+
+def test_fallback_leaves_out_held_back_articles(setup, monkeypatch):
+    def failed(payload, session_id):
+        return {"digest": None, "error": "boom", "blocked": [payload["candidates"][0]["url"]], "ungrounded": 0}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", failed)
+    out = daily.handler()
+    assert out["fallback"] and out["items"] == 2  # 3 candidates, 1 held back
+
+
+def test_email_carries_signed_rating_links(setup, monkeypatch):
+    import re
+
+    from quickread import feedback
+
+    monkeypatch.setattr(feedback, "web_url", lambda: "https://web.example/")
+    daily.handler()
+    [msg] = sent_emails()
+    links = re.findall(r"https://web\.example/rate/(\S+?)/(\d+)/(up|down)/([0-9a-f]{32})", msg.body)
+    assert len(links) == 3 * 2  # 3 stories x 2 ratings (moto keeps the HTML part; the text part is tested in test_digest)
+    assert all(feedback.valid("k" * 32, d, int(i), r, s) for d, i, r, s in links)
+
+
+def test_email_goes_out_without_links_when_they_cannot_be_built(setup, monkeypatch):
+    from quickread import feedback
+
+    def boom():
+        raise PermissionError("no lambda:GetFunctionUrlConfig")
+
+    monkeypatch.setattr(feedback, "web_url", boom)
+    assert daily.handler()["status"] == "sent"
+    [msg] = sent_emails()
+    assert "/rate/" not in msg.body and "Rust 2.0 roadmap" in msg.body
