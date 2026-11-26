@@ -143,6 +143,27 @@ resource "aws_iam_role_policy" "deploy" {
         ]])
       },
       {
+        # Enabling Transaction Search also starts Application Signals discovery (AWS's prerequisites list these):
+        # the service-linked role and its CloudTrail channel are AWS-owned and fixed by name.
+        Sid      = "TransactionSearchAppSignals"
+        Effect   = "Allow"
+        Action   = ["application-signals:StartDiscovery"]
+        Resource = "*"
+      },
+      {
+        Sid       = "AppSignalsServiceLinkedRole"
+        Effect    = "Allow"
+        Action    = ["iam:CreateServiceLinkedRole", "iam:GetRole"]
+        Resource  = "arn:aws:iam::${local.account}:role/aws-service-role/application-signals.cloudwatch.amazonaws.com/AWSServiceRoleForCloudWatchApplicationSignals"
+        Condition = { StringLikeIfExists = { "iam:AWSServiceName" = "application-signals.cloudwatch.amazonaws.com" } }
+      },
+      {
+        Sid      = "AppSignalsCloudTrailChannel"
+        Effect   = "Allow"
+        Action   = ["cloudtrail:CreateServiceLinkedChannel"]
+        Resource = "arn:aws:cloudtrail:${var.region}:${local.account}:channel/aws-service-channel/application-signals/*"
+      },
+      {
         Sid      = "AdotLayer" # the AWS-published ADOT layer the Lambdas use
         Effect   = "Allow"
         Action   = "lambda:GetLayerVersion"

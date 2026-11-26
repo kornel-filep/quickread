@@ -25,10 +25,13 @@ run "plan" {
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
-      s.Resource == "arn:aws:iam::123456789012:role/quickread-*"
+      s.Resource == "arn:aws:iam::123456789012:role/quickread-*" || (
+        s.Resource == "arn:aws:iam::123456789012:role/aws-service-role/application-signals.cloudwatch.amazonaws.com/AWSServiceRoleForCloudWatchApplicationSignals"
+        && length(setsubtract(flatten([s.Action]), ["iam:CreateServiceLinkedRole", "iam:GetRole"])) == 0
+      )
       if anytrue([for a in flatten([s.Action]) : startswith(a, "iam:")])
     ])
-    error_message = "IAM actions must be limited to role/quickread-*"
+    error_message = "IAM actions must be limited to role/quickread-* (plus creating/reading the Application Signals service-linked role)"
   }
   assert {
     condition = !anytrue([
@@ -61,5 +64,11 @@ run "plan" {
       if length(setsubtract(["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutRetentionPolicy"], flatten([s.Action]))) == 0
     ])
     error_message = "the deploy role must be able to create and configure the aws/spans log group (Transaction Search)"
+  }
+  assert {
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement : contains(flatten([s.Action]), "application-signals:StartDiscovery")
+    ])
+    error_message = "enabling Transaction Search needs application-signals:StartDiscovery"
   }
 }
