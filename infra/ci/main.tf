@@ -95,7 +95,7 @@ resource "aws_iam_role_policy" "deploy" {
         Effect = "Allow"
         Action = [
           "dynamodb:*", "secretsmanager:*", "ses:*", "bedrock-agentcore:*", "lambda:*", "logs:*",
-          "scheduler:*", "budgets:*", "resource-groups:*", "sns:*", "cloudwatch:*", "synthetics:*",
+          "scheduler:*", "budgets:*", "resource-groups:*", "sns:*", "cloudwatch:*", "synthetics:*", "s3vectors:*",
         ]
         Resource = [
           format(local.arn, "dynamodb", "table/quickread"),
@@ -112,6 +112,8 @@ resource "aws_iam_role_policy" "deploy" {
           format(local.arn, "scheduler", "schedule/default/quickread-*"),
           "arn:aws:budgets::${local.account}:budget/quickread-*",
           format(local.arn, "resource-groups", "group/quickread"),
+          format(local.arn, "s3vectors", "bucket/quickread-memory"),
+          format(local.arn, "s3vectors", "bucket/quickread-memory/*"),
           format(local.arn, "synthetics", "canary:quickread-*"),
           # Synthetics creates the canary's function, code layer and log group with the caller's rights
           format(local.arn, "lambda", "function:cwsyn-quickread-*"),
@@ -224,6 +226,7 @@ resource "aws_iam_role_policy" "deploy" {
         Action = ["bedrock:InvokeModel"]
         Resource = [
           "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+          "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0", # dedup and recall evals (specs/007-semantic-memory)
           format(local.arn, "bedrock", "inference-profile/*"),
         ]
       },

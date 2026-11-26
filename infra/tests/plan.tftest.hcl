@@ -87,7 +87,7 @@ run "plan" {
     error_message = "model invocation logging: text only, 30 days"
   }
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.main) == 8 && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
+    condition     = length(aws_cloudwatch_metric_alarm.main) == 9 && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
     error_message = "every alarm must email the owner"
   }
   assert {
@@ -119,6 +119,12 @@ run "plan" {
   assert {
     condition     = { for k, o in awscc_applicationsignals_service_level_objective.main : k => [o.goal.attainment_goal, o.goal.interval.rolling_interval.duration, o.goal.interval.rolling_interval.duration_unit] } == { web-availability = [99, 30, "DAY"], sign-in = [95, 30, "DAY"], digest-faithful = [90, 30, "DAY"] }
     error_message = "three SLOs: web 99%, sign-in 95%, digest faithfulness 90%, rolling 30 days"
+  }
+  assert {
+    condition = (aws_s3vectors_index.stories.dimension == 1024 && aws_s3vectors_index.stories.distance_metric == "cosine"
+      && aws_lambda_function.fn["daily"].environment[0].variables.MEMORY_BUCKET == "quickread-memory"
+    && aws_bedrockagentcore_agent_runtime.agents.environment_variables.MEMORY_BUCKET == "quickread-memory")
+    error_message = "story memory: 1024-d cosine index (memory.DIMENSION), reachable from the daily run and the agents"
   }
   assert {
     condition     = strcontains(aws_cloudwatch_dashboard.main.dashboard_body, "GuardrailBlocked") && strcontains(aws_cloudwatch_dashboard.main.dashboard_body, "GuardrailUngrounded")
