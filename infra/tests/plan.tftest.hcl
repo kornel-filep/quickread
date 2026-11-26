@@ -90,8 +90,19 @@ run "plan" {
     error_message = "a missing daily run must alarm, to the owner"
   }
   assert {
-    condition     = length(jsondecode(aws_cloudwatch_dashboard.main.dashboard_body).widgets) == 9
+    condition     = length(jsondecode(aws_cloudwatch_dashboard.main.dashboard_body).widgets) == 10
     error_message = "dashboard must render all widgets"
+  }
+  assert {
+    condition = alltrue([for st in data.aws_iam_policy_document.fn["web"].statement : !contains(st.actions, "dynamodb:PutItem") || (
+      length(st.actions) == 1 && one(st.condition).variable == "dynamodb:LeadingKeys" && length(one(st.condition).values) == 1 && contains(one(st.condition).values, "FEEDBACK")
+    )]) && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement : contains(st.actions, "dynamodb:PutItem")])
+    error_message = "the web Lambda may write owner ratings only, never topics or digests (specs/007-digest-feedback)"
+  }
+  assert {
+    condition = (aws_lambda_function.fn["daily"].environment[0].variables.WEB_FUNCTION == aws_lambda_function.fn["web"].function_name
+    && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "lambda:GetFunctionUrlConfig")]))
+    error_message = "the daily Lambda must be able to find the web URL for the email's rating links"
   }
   assert {
     condition     = random_password.web.length >= 32

@@ -188,8 +188,17 @@ locals {
       title   = "Agent call (s) and chat failures", stat = "Maximum", period = 3600
       metrics = [["QuickRead", "AgentSeconds"], ["QuickRead", "ChatFailed", { stat = "Sum" }]]
     }
+    feedback = {
+      # specs/007-digest-feedback: the metrics are ±1 deltas, so their sums equal the stored ratings
+      title = "Owner feedback per week (count, approval %)", stat = "Sum", period = 604800
+      metrics = [
+        ["QuickRead", "FeedbackUseful", { id = "u", label = "Useful" }],
+        ["QuickRead", "FeedbackNotUseful", { id = "d", label = "Not for me" }],
+        [{ id = "a", expression = "IF(u + d > 0, 100 * u / (u + d))", label = "Approval %", yAxis = "right" }],
+      ]
+    }
   }
-  dashboard_order = ["run", "evals", "tokens", "model", "runtime", "lambda", "agent"]
+  dashboard_order = ["run", "evals", "tokens", "model", "runtime", "lambda", "agent", "feedback"]
 }
 
 resource "aws_cloudwatch_dashboard" "main" {
@@ -207,7 +216,7 @@ resource "aws_cloudwatch_dashboard" "main" {
         properties = merge(local.dashboard_metric[k], { region = var.region, view = "timeSeries" })
       }],
       [{
-        type = "log", x = 12, y = 2 + floor(length(local.dashboard_order) / 2) * 6, width = 12, height = 6
+        type = "log", x = (length(local.dashboard_order) % 2) * 12, y = 2 + floor(length(local.dashboard_order) / 2) * 6, width = 12, height = 6
         properties = {
           title  = "Recent errors"
           region = var.region

@@ -94,3 +94,32 @@ def test_live_run_scores_reports_and_publishes(monkeypatch, tmp_path, capsys):
     assert cw.puts[0]["Namespace"] == "QuickRead/Evals"
     assert {d["MetricName"] for d in cw.puts[0]["MetricData"]} == set(names)
     assert all(d["Dimensions"] == [{"Name": "Suite", "Value": "golden"}] for d in cw.puts[0]["MetricData"])
+
+
+def test_feedback_drafts_are_golden_ranking_cases(aws, tmp_path, capsys):
+    from evals import feedback as fe
+    from quickread import digest as dg, feedback as fb
+
+    out = tmp_path / "drafts.jsonl"
+    assert fe.main(["--out", str(out)]) == 0 and not out.exists() and "no ratings" in capsys.readouterr().out
+    story = {
+        "title": "Story",
+        "url": "https://a.example/1",
+        "source": "s",
+        "summary": "What happened.",
+        "reason": "r",
+        "topic": "t",
+    }
+    dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [story, {**story, "title": "Other"}]})
+    fb.record("2026-11-26", 0, "up", "email")
+    fb.record("2026-11-26", 1, "down", "web")
+    assert fe.main(["--out", str(out)]) == 0
+    cases = [json.loads(line) for line in out.read_text().splitlines()]
+    last = max(int(c["id"][5:]) for c in golden.load("ranking"))
+    assert [c["id"] for c in cases] == [f"rank-{last + 1:03d}", f"rank-{last + 2:03d}"]
+    assert [(c["title"], c["label"]) for c in cases] == [("Story", "interested"), ("Other", "neutral")]
+    existing = {c["url"] for c in golden.load("ranking") + golden.load("summaries")}
+    for c in cases:
+        assert set(c) == {"id", "url", "title", "source", "published", "excerpt", "label", "lang"}
+        assert c["url"].startswith("https://eval.example/") and c["url"] not in existing
+        assert c["label"] in golden.LABELS and c["excerpt"] == "What happened." and c["lang"] == "en"

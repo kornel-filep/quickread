@@ -228,10 +228,16 @@ locals {
         FEEDS    = jsonencode(var.feeds)
         EMAIL    = var.email
         TIMEZONE = var.timezone
+        # rating links in the email (specs/007-digest-feedback): the web URL is looked up by name at send time, because
+        # referencing aws_lambda_function_url.web here is a cycle through this for_each resource
+        WEB_FUNCTION  = "quickread-web"
+        WEB_SECRET_ID = aws_secretsmanager_secret.web.id
       }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
         { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn] },
+        { actions = ["lambda:GetFunctionUrlConfig"], resources = ["${format(local.arn_pfx, "lambda")}:function:quickread-web"] },
+        { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         local.invoke_runtime,
       ]
     }
@@ -242,6 +248,11 @@ locals {
       env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
+        # owner ratings only: the web view must not be able to overwrite topics or digests
+        {
+          actions    = ["dynamodb:PutItem"], resources = [aws_dynamodb_table.main.arn]
+          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK"] }]
+        },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         local.invoke_runtime,
       ]
@@ -271,6 +282,14 @@ data "aws_iam_policy_document" "fn" {
     content {
       actions   = statement.value.actions
       resources = statement.value.resources
+      dynamic "condition" {
+        for_each = try(statement.value.conditions, [])
+        content {
+          test     = condition.value.test
+          variable = condition.value.variable
+          values   = condition.value.values
+        }
+      }
     }
   }
 }
