@@ -302,17 +302,10 @@ resource "aws_lambda_function" "fn" {
 }
 
 # The web view authenticates in the app (password + signed cookie), so the URL itself is public.
+# Lambda adds the lambda:InvokeFunctionUrl statement (FunctionURLAllowPublicAccess) itself; declaring it conflicts.
 resource "aws_lambda_function_url" "web" {
   function_name      = aws_lambda_function.fn["web"].function_name
   authorization_type = "NONE"
-}
-
-resource "aws_lambda_permission" "web_url" {
-  statement_id           = "FunctionURLAllowPublicAccess"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = aws_lambda_function.fn["web"].function_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
 }
 
 resource "aws_lambda_permission" "web_invoke" {
