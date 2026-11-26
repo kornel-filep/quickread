@@ -13,7 +13,15 @@ def test_add_list_and_validation(aws):
     assert rust["id"] == "rust" and rust["keywords"] == ["rust", "rustlang"] and rust["weight"] == 3
     with pytest.raises(t.TopicError, match="already exists"):
         t.add_topic("rust", "Technology", "interest", ["rust"])
-    for bad in [dict(kind="maybe"), dict(keywords=[]), dict(keywords=["x"]), dict(weight=5), dict(weight=True), dict(name="!!!"), dict(category="")]:
+    for bad in [
+        dict(kind="maybe"),
+        dict(keywords=[]),
+        dict(keywords=["x"]),
+        dict(weight=5),
+        dict(weight=True),
+        dict(name="!!!"),
+        dict(category=""),
+    ]:
         args = {"name": "Go", "category": "Tech", "kind": "interest", "keywords": ["golang"], "weight": 2, **bad}
         with pytest.raises(t.TopicError):
             t.add_topic(**args)
@@ -63,7 +71,9 @@ def test_undo_restores_exactly(aws):
 def test_undo_refuses_when_topic_changed_since(aws, monkeypatch):
     t.add_topic("Rust", "Technology", "interest", ["rust"])
     # a change made outside the history (e.g. a concurrent write) blocks undo
-    t.table().update_item(Key={"pk": "TOPIC", "sk": "rust"}, UpdateExpression="SET version = :v", ExpressionAttributeValues={":v": 9})
+    t.table().update_item(
+        Key={"pk": "TOPIC", "sk": "rust"}, UpdateExpression="SET version = :v", ExpressionAttributeValues={":v": 9}
+    )
     with pytest.raises(t.TopicError, match="changed after"):
         t.undo_last_change()
 

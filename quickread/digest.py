@@ -4,7 +4,7 @@ import html
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 from botocore.exceptions import ClientError
@@ -54,8 +54,16 @@ def validate(digest, candidates, topics):
         if bad:
             errors.append(f"item {i}: matches non-interest '{bad}'")
         used.add(url)
-        items.append({"title": cand["title"], "url": url, "source": cand.get("source", ""),
-                      "summary": summary, "reason": reason, "topic": str(it.get("topic") or "")[:60]})
+        items.append(
+            {
+                "title": cand["title"],
+                "url": url,
+                "source": cand.get("source", ""),
+                "summary": summary,
+                "reason": reason,
+                "topic": str(it.get("topic") or "")[:60],
+            }
+        )
     if errors:
         return None, errors
     return {"intro": intro, "items": items, "fallback": False}, []
@@ -65,9 +73,17 @@ def fallback(candidates, why):
     """Plain list of the top candidates when the agent gave no valid digest (FR-008)."""
     return {
         "intro": f"The summarizer was unavailable today ({why[:120]}), so these are the top matches by keyword.",
-        "items": [{"title": c["title"], "url": c["url"], "source": c.get("source", ""), "summary": c["excerpt"][:300],
-                   "reason": "Matches: " + ", ".join(c.get("topics", [])), "topic": (c.get("topics") or [""])[0]}
-                  for c in candidates[:10]],
+        "items": [
+            {
+                "title": c["title"],
+                "url": c["url"],
+                "source": c.get("source", ""),
+                "summary": c["excerpt"][:300],
+                "reason": "Matches: " + ", ".join(c.get("topics", [])),
+                "topic": (c.get("topics") or [""])[0],
+            }
+            for c in candidates[:10]
+        ],
         "fallback": True,
     }
 
@@ -83,8 +99,10 @@ def render(digest, day):
         f'<p style="margin:4px 0">{e(it["summary"])}</p><p style="margin:4px 0;color:#444"><em>{e(it["reason"])}</em></p></li>'
         for it in digest["items"]
     )
-    body = (f'<html><body style="font-family:sans-serif;max-width:640px"><h2>QuickRead, {e(day)}</h2>'
-            f'<p>{e(digest["intro"])}</p><ol>{rows}</ol></body></html>')
+    body = (
+        f'<html><body style="font-family:sans-serif;max-width:640px"><h2>QuickRead, {e(day)}</h2>'
+        f"<p>{e(digest['intro'])}</p><ol>{rows}</ol></body></html>"
+    )
     text = f"QuickRead, {day}\n\n{digest['intro']}\n\n" + "\n\n".join(
         f"{i}. {it['title']}\n{it['url']}\n{it['summary']}\nWhy: {it['reason']}" for i, it in enumerate(digest["items"], 1)
     )
@@ -100,7 +118,7 @@ def store(day, digest):
     """Save the day's digest once. Returns False if one already exists for that day (FR-001)."""
     try:
         table().put_item(
-            Item={"pk": "DIGEST", "sk": day, **digest, "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds")},
+            Item={"pk": "DIGEST", "sk": day, **digest, "created_at": datetime.now(UTC).isoformat(timespec="seconds")},
             ConditionExpression="attribute_not_exists(sk)",
         )
         return True
@@ -115,8 +133,13 @@ def get(day):
 
 
 def recent_days(limit=30):
-    resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "DIGEST"},
-                         ScanIndexForward=False, Limit=limit, ProjectionExpression="sk")
+    resp = table().query(
+        KeyConditionExpression="pk = :p",
+        ExpressionAttributeValues={":p": "DIGEST"},
+        ScanIndexForward=False,
+        Limit=limit,
+        ProjectionExpression="sk",
+    )
     return [i["sk"] for i in resp["Items"]]
 
 
@@ -126,7 +149,7 @@ def already_sent(urls):
     db = boto3.resource("dynamodb")
     name = table().name
     for i in range(0, len(urls), 100):
-        chunk = {url_hash(u): u for u in urls[i:i + 100]}
+        chunk = {url_hash(u): u for u in urls[i : i + 100]}
         req = {name: {"Keys": [{"pk": "SEEN", "sk": h} for h in chunk]}}
         while req:
             resp = db.batch_get_item(RequestItems=req)
@@ -147,6 +170,8 @@ def send(subject, html_body, text):
     boto3.client("ses").send_email(
         Source=addr,
         Destination={"ToAddresses": [addr]},
-        Message={"Subject": {"Data": subject, "Charset": "UTF-8"},
-                 "Body": {"Html": {"Data": html_body, "Charset": "UTF-8"}, "Text": {"Data": text, "Charset": "UTF-8"}}},
+        Message={
+            "Subject": {"Data": subject, "Charset": "UTF-8"},
+            "Body": {"Html": {"Data": html_body, "Charset": "UTF-8"}, "Text": {"Data": text, "Charset": "UTF-8"}},
+        },
     )

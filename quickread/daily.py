@@ -32,7 +32,12 @@ def run(day):
         return {"status": "already sent", "day": day}
     topics = store.list_topics()
     if not any(t["kind"] == "interest" for t in topics):
-        dg.send(*dg.notice(f"QuickRead {day}: no topics yet", "You have no interest topics yet. Open the QuickRead web page and tell the assistant what you want to read about."))
+        dg.send(
+            *dg.notice(
+                f"QuickRead {day}: no topics yet",
+                "You have no interest topics yet. Open the QuickRead web page and tell the assistant what you want to read about.",
+            )
+        )
         return {"status": "no topics", "day": day}
 
     items, errors = collect.collect(json.loads(os.environ["FEEDS"]))
@@ -45,11 +50,17 @@ def run(day):
     else:
         try:
             # runtimeSessionId must be at least 33 characters
-            answer = agents.invoke_runtime({"agent": "digest", "candidates": candidates, "topics": topics}, f"daily-{day}-{uuid.uuid4()}")
+            answer = agents.invoke_runtime(
+                {"agent": "digest", "candidates": candidates, "topics": topics}, f"daily-{day}-{uuid.uuid4()}"
+            )
         except Exception as e:  # noqa: BLE001 - the owner still gets the fallback email (FR-008)
             log.exception("digest agent call failed")
             answer = {"digest": None, "error": f"{type(e).__name__}: {e}"}
-        digest, problems = dg.validate(answer.get("digest"), candidates, topics) if answer.get("digest") else (None, [answer.get("error") or "no digest"])
+        digest, problems = (
+            dg.validate(answer.get("digest"), candidates, topics)
+            if answer.get("digest")
+            else (None, [answer.get("error") or "no digest"])
+        )
         if digest is None:
             log.warning("falling back: %s", problems)
             digest = dg.fallback(candidates, "; ".join(problems))

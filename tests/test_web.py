@@ -10,9 +10,13 @@ PASSWORD = "correct horse battery staple"
 
 
 def req(method, path, data=None, cookie=None, content_type="application/json", body=None):
-    ev = {"requestContext": {"http": {"method": method}}, "rawPath": path, "isBase64Encoded": False,
-          "headers": {"content-type": content_type} if method == "POST" else {},
-          "body": body if body is not None else (json.dumps(data) if data is not None else "")}
+    ev = {
+        "requestContext": {"http": {"method": method}},
+        "rawPath": path,
+        "isBase64Encoded": False,
+        "headers": {"content-type": content_type} if method == "POST" else {},
+        "body": body if body is not None else (json.dumps(data) if data is not None else ""),
+    }
     if cookie:
         ev["cookies"] = [f"session={cookie}"]
     return web.handler(ev)
@@ -31,8 +35,17 @@ def cookie(aws):
     return set_cookie.split(";")[0].split("=", 1)[1]
 
 
-@pytest.mark.parametrize("method,path", [("GET", "/api/digests"), ("GET", "/api/digests/2026-11-26"), ("GET", "/api/topics"),
-                                         ("POST", "/api/chat"), ("POST", "/api/logout"), ("GET", "/api/nope")])
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("GET", "/api/digests"),
+        ("GET", "/api/digests/2026-11-26"),
+        ("GET", "/api/topics"),
+        ("POST", "/api/chat"),
+        ("POST", "/api/logout"),
+        ("GET", "/api/nope"),
+    ],
+)
 def test_every_api_route_needs_sign_in(aws, method, path):
     resp = req(method, path, {})
     assert resp["statusCode"] == 401 and "cookies" not in resp
@@ -100,6 +113,7 @@ def test_chat_uses_stable_session(cookie, monkeypatch):
 def test_chat_runtime_failure_is_a_reply(cookie, monkeypatch):
     def boom(p, s):
         raise ConnectionError("x")
+
     monkeypatch.setattr(web.agents, "invoke_runtime", boom)
     assert "unavailable" in body(req("POST", "/api/chat", {"message": "hi"}, cookie=cookie))["reply"]
     monkeypatch.setattr(web.agents, "invoke_runtime", lambda p, s: {"error": "boom"})
@@ -126,8 +140,20 @@ def text(resp):
     return base64.b64decode(resp["body"]).decode()
 
 
-@pytest.mark.parametrize("path", ["/", "/login", "/topics", "/chat", "/digest/2026-11-26", "/no/such/page",
-                                  "/../secret.txt", "/assets/../../secret.txt", "/%2e%2e/secret.txt"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/login",
+        "/topics",
+        "/chat",
+        "/digest/2026-11-26",
+        "/no/such/page",
+        "/../secret.txt",
+        "/assets/../../secret.txt",
+        "/%2e%2e/secret.txt",
+    ],
+)
 def test_ui_routes_and_unknown_paths_get_index(built, path):
     resp = req("GET", path)
     assert resp["statusCode"] == 200 and "<title>QuickRead" in text(resp)

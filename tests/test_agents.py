@@ -1,6 +1,6 @@
 import pytest
-
 from conftest import FakeLLM, result_text, text, tool
+
 from quickread import agents, topics as store
 
 CANDS = [{"url": "https://a.example/1", "title": "Rust 2.0", "source": "f", "published": None, "excerpt": "Rust news"}]
@@ -48,9 +48,16 @@ def test_digest_agent_without_submit():
 
 def test_read_article_only_reads_candidates(monkeypatch):
     fetched = []
-    monkeypatch.setattr(agents.collect, "fetch", lambda url, accept="": fetched.append(url) or b"<p>Full text</p><script>x</script>")
-    llm = FakeLLM([[tool("read_article", url="https://evil.example/"), tool("read_article", _id="t2", url="https://a.example/1")],
-                   [tool("submit_digest", **GOOD)], [text("ok")]])
+    monkeypatch.setattr(
+        agents.collect, "fetch", lambda url, accept="": fetched.append(url) or b"<p>Full text</p><script>x</script>"
+    )
+    llm = FakeLLM(
+        [
+            [tool("read_article", url="https://evil.example/"), tool("read_article", _id="t2", url="https://a.example/1")],
+            [tool("submit_digest", **GOOD)],
+            [text("ok")],
+        ]
+    )
     agents.run_digest_agent(CANDS, TOPICS, llm)
     results = llm.requests[1]["messages"][-1]["content"]
     assert results[0]["toolResult"]["status"] == "error" and fetched == ["https://a.example/1"]
@@ -67,16 +74,27 @@ def test_read_article_cap(monkeypatch):
 
 def test_topics_agent_tools_and_history(aws):
     agents.SESSIONS.clear()
-    llm = FakeLLM([
-        [tool("list_topics")],
-        [tool("add_topic", name="Crypto", category="Finance", kind="not_interested", keywords=["crypto", "bitcoin"], weight=2)],
-        [text("Added Crypto as not interested.")],
-        [tool("remove_topic", topic_id="crypto", confirmed=False)],
-        [text("Do you want me to remove Crypto?")],
-        [tool("update_topic", topic_id="crypto", weight=1, name=None, category=None, kind=None, keywords=None)],
-        [tool("undo_last_change")],
-        [text("Undone.")],
-    ])
+    llm = FakeLLM(
+        [
+            [tool("list_topics")],
+            [
+                tool(
+                    "add_topic",
+                    name="Crypto",
+                    category="Finance",
+                    kind="not_interested",
+                    keywords=["crypto", "bitcoin"],
+                    weight=2,
+                )
+            ],
+            [text("Added Crypto as not interested.")],
+            [tool("remove_topic", topic_id="crypto", confirmed=False)],
+            [text("Do you want me to remove Crypto?")],
+            [tool("update_topic", topic_id="crypto", weight=1, name=None, category=None, kind=None, keywords=None)],
+            [tool("undo_last_change")],
+            [text("Undone.")],
+        ]
+    )
     assert agents.run_topics_agent("no more crypto", "s1", llm) == "Added Crypto as not interested."
     assert agents.run_topics_agent("remove it", "s1", llm) == "Do you want me to remove Crypto?"
     assert store.get_topic("crypto") is not None  # unconfirmed removal refused
@@ -92,6 +110,7 @@ def test_topics_agent_rejects_bad_input_and_resets_on_failure(aws):
     class Broken(FakeLLM):
         def converse(self, **kw):
             raise RuntimeError("bedrock down")
+
     with pytest.raises(RuntimeError):
         agents.run_topics_agent("hi", "s3", Broken([]))
     assert "s3" not in agents.SESSIONS
@@ -100,12 +119,14 @@ def test_topics_agent_rejects_bad_input_and_resets_on_failure(aws):
 def test_removal_needs_a_reader_turn_after_the_question(aws):
     agents.SESSIONS.clear()
     store.add_topic(name="Football", category="Sport", kind="interest", keywords=["football"], weight=2)
-    llm = FakeLLM([
-        [tool("remove_topic", topic_id="football", confirmed=True)],  # model claims confirmation on its own
-        [text("Remove Football?")],
-        [tool("remove_topic", topic_id="football", confirmed=True)],
-        [text("Removed Football.")],
-    ])
+    llm = FakeLLM(
+        [
+            [tool("remove_topic", topic_id="football", confirmed=True)],  # model claims confirmation on its own
+            [text("Remove Football?")],
+            [tool("remove_topic", topic_id="football", confirmed=True)],
+            [text("Removed Football.")],
+        ]
+    )
     agents.run_topics_agent("remove football", "s4", llm)
     assert store.get_topic("football") is not None
     agents.run_topics_agent("yes, remove it", "s4", llm)

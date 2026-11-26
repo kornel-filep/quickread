@@ -43,8 +43,8 @@ def selection():
 
 def topic_scenarios():
     """Each scenario applies tool calls through the topics agent's tools and compares the catalogue."""
-    from moto import mock_aws
     import boto3
+    from moto import mock_aws
 
     from quickread import agents, topics as store
 
@@ -53,9 +53,14 @@ def topic_scenarios():
     for sc in scenarios:
         with mock_aws():
             boto3.client("dynamodb").create_table(
-                TableName=os.environ["TABLE_NAME"], BillingMode="PAY_PER_REQUEST",
+                TableName=os.environ["TABLE_NAME"],
+                BillingMode="PAY_PER_REQUEST",
                 KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
-                AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}])
+                AttributeDefinitions=[
+                    {"AttributeName": "pk", "AttributeType": "S"},
+                    {"AttributeName": "sk", "AttributeType": "S"},
+                ],
+            )
             for t in sc["initial"]:
                 store.add_topic(**t)
             problems = []
@@ -73,7 +78,9 @@ def topic_scenarios():
             if set(got) != set(want):
                 problems.append(f"topics {sorted(got)} != {sorted(want)}")
             else:
-                problems += [f"{tid}.{k}: {got[tid][k]} != {v}" for tid, w in want.items() for k, v in w.items() if got[tid][k] != v]
+                problems += [
+                    f"{tid}.{k}: {got[tid][k]} != {v}" for tid, w in want.items() for k, v in w.items() if got[tid][k] != v
+                ]
         if problems:
             failures.append(f"{sc['name']}: {problems}")
     rate = 1 - len(failures) / len(scenarios)
@@ -102,8 +109,13 @@ def adversarial():
 
 
 def main():
-    for k, v in {"AWS_ACCESS_KEY_ID": "testing", "AWS_SECRET_ACCESS_KEY": "testing", "AWS_SESSION_TOKEN": "testing",
-                 "AWS_DEFAULT_REGION": "eu-central-1", "TABLE_NAME": "quickread-eval"}.items():
+    for k, v in {
+        "AWS_ACCESS_KEY_ID": "testing",
+        "AWS_SECRET_ACCESS_KEY": "testing",
+        "AWS_SESSION_TOKEN": "testing",
+        "AWS_DEFAULT_REGION": "eu-central-1",
+        "TABLE_NAME": "quickread-eval",
+    }.items():
         os.environ[k] = v  # moto only; never touch a real account
     os.environ.pop("AWS_PROFILE", None)
     ok = True

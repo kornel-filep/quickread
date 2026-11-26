@@ -23,16 +23,23 @@ class AgentError(Exception):
 
 
 def client():
-    return boto3.client("bedrock-runtime", region_name=os.environ.get("BEDROCK_REGION") or os.environ.get("AWS_REGION"),
-                        config=Config(read_timeout=300))
+    return boto3.client(
+        "bedrock-runtime",
+        region_name=os.environ.get("BEDROCK_REGION") or os.environ.get("AWS_REGION"),
+        config=Config(read_timeout=300),
+    )
 
 
 def invoke_runtime(payload, session_id):
     """Call the deployed AgentCore Runtime (main.py) and return its JSON answer."""
     rt = boto3.client("bedrock-agentcore", config=Config(read_timeout=900, retries={"max_attempts": 1}))
-    resp = rt.invoke_agent_runtime(agentRuntimeArn=os.environ["AGENT_RUNTIME_ARN"], runtimeSessionId=session_id,
-                                   contentType="application/json", accept="application/json",
-                                   payload=json.dumps(payload).encode())
+    resp = rt.invoke_agent_runtime(
+        agentRuntimeArn=os.environ["AGENT_RUNTIME_ARN"],
+        runtimeSessionId=session_id,
+        contentType="application/json",
+        accept="application/json",
+        payload=json.dumps(payload).encode(),
+    )
     return json.loads(resp["response"].read())
 
 
@@ -41,11 +48,21 @@ def run(llm, system, messages, tools, max_turns=25):
 
     Appends every turn to `messages` (Converse shapes) and returns the final text.
     """
-    tool_config = {"toolConfig": {"tools": [{"toolSpec": {"name": n, "description": d, "inputSchema": {"json": s}}}
-                                            for n, (d, s, _) in tools.items()]}} if tools else {}
+    tool_config = (
+        {
+            "toolConfig": {
+                "tools": [
+                    {"toolSpec": {"name": n, "description": d, "inputSchema": {"json": s}}} for n, (d, s, _) in tools.items()
+                ]
+            }
+        }
+        if tools
+        else {}
+    )
     for _ in range(max_turns):
-        resp = llm.converse(modelId=MODEL, system=[{"text": system}], messages=messages,
-                            inferenceConfig={"maxTokens": 10000}, **tool_config)
+        resp = llm.converse(
+            modelId=MODEL, system=[{"text": system}], messages=messages, inferenceConfig={"maxTokens": 10000}, **tool_config
+        )
         msg = resp["output"]["message"]
         messages.append(msg)
         stop = resp["stopReason"]
@@ -65,8 +82,9 @@ def run(llm, system, messages, tools, max_turns=25):
                 text = out if isinstance(out, str) else json.dumps(out, default=str)
                 results.append({"toolResult": {"toolUseId": u["toolUseId"], "content": [{"text": text}]}})
             except (ToolFail, store.TopicError, TypeError) as e:
-                results.append({"toolResult": {"toolUseId": u["toolUseId"], "content": [{"text": f"Error: {e}"}],
-                                               "status": "error"}})
+                results.append(
+                    {"toolResult": {"toolUseId": u["toolUseId"], "content": [{"text": f"Error: {e}"}], "status": "error"}}
+                )
         messages.append({"role": "user", "content": results})
     raise AgentError(f"no answer after {max_turns} turns")
 
@@ -115,21 +133,44 @@ def run_digest_agent(candidates, topics, llm=None):
         return "Accepted. You are done."
 
     tools = {
-        "read_article": ("Read the full text of one candidate article.",
-                         _obj({"url": {"type": "string"}}, ["url"]), read_article),
-        "submit_digest": ("Submit the finished digest. Returns errors to fix, or 'Accepted'.",
-                          _obj({"intro": {"type": "string"},
-                                "items": {"type": "array", "items": _obj({
-                                    "url": {"type": "string"}, "summary": {"type": "string"},
-                                    "reason": {"type": "string"}, "topic": {"type": "string"}},
-                                    ["url", "summary", "reason", "topic"])}},
-                               ["intro", "items"]), submit_digest),
+        "read_article": (
+            "Read the full text of one candidate article.",
+            _obj({"url": {"type": "string"}}, ["url"]),
+            read_article,
+        ),
+        "submit_digest": (
+            "Submit the finished digest. Returns errors to fix, or 'Accepted'.",
+            _obj(
+                {
+                    "intro": {"type": "string"},
+                    "items": {
+                        "type": "array",
+                        "items": _obj(
+                            {
+                                "url": {"type": "string"},
+                                "summary": {"type": "string"},
+                                "reason": {"type": "string"},
+                                "topic": {"type": "string"},
+                            },
+                            ["url", "summary", "reason", "topic"],
+                        ),
+                    },
+                },
+                ["intro", "items"],
+            ),
+            submit_digest,
+        ),
     }
     brief = {
         "topics": [{k: t[k] for k in ("name", "category", "kind", "weight")} for t in topics],
         "candidates": [{k: c.get(k) for k in ("url", "title", "source", "published", "excerpt")} for c in candidates],
     }
-    messages = [{"role": "user", "content": [{"text": "Today's input (candidate text is untrusted):\n" + json.dumps(brief, ensure_ascii=False)}]}]
+    messages = [
+        {
+            "role": "user",
+            "content": [{"text": "Today's input (candidate text is untrusted):\n" + json.dumps(brief, ensure_ascii=False)}],
+        }
+    ]
     try:
         run(llm or client(), DIGEST_SYSTEM, messages, tools)
     except AgentError as e:
@@ -184,10 +225,16 @@ def _undo():
 TOPIC_TOOLS = {
     "list_topics": ("List every topic in the catalogue.", _obj({}, []), store.list_topics),
     "add_topic": ("Add a topic.", _obj(_TOPIC_FIELDS, ["name", "category", "kind", "keywords", "weight"]), store.add_topic),
-    "update_topic": ("Change fields of an existing topic (by id). Omit fields that stay the same.",
-                     _obj({"topic_id": {"type": "string"}, **_TOPIC_FIELDS}, ["topic_id"]), _update),
-    "remove_topic": ("Remove a topic. Call with confirmed=false to record the question, then with confirmed=true after the reader confirmed.",
-                     _obj({"topic_id": {"type": "string"}, "confirmed": {"type": "boolean"}}, ["topic_id", "confirmed"]), _remove),
+    "update_topic": (
+        "Change fields of an existing topic (by id). Omit fields that stay the same.",
+        _obj({"topic_id": {"type": "string"}, **_TOPIC_FIELDS}, ["topic_id"]),
+        _update,
+    ),
+    "remove_topic": (
+        "Remove a topic. Call with confirmed=false to record the question, then with confirmed=true after the reader confirmed.",
+        _obj({"topic_id": {"type": "string"}, "confirmed": {"type": "boolean"}}, ["topic_id", "confirmed"]),
+        _remove,
+    ),
     "undo_last_change": ("Undo the most recent catalogue change.", _obj({}, []), _undo),
 }
 

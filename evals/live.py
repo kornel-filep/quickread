@@ -28,8 +28,13 @@ def bedrock_client():
     if c is None:
         sys.exit("No AWS credentials found. Sign in (aws sso login / AWS_PROFILE) and retry.")
     c = c.get_frozen_credentials()
-    return boto3.client("bedrock-runtime", region_name=region, aws_access_key_id=c.access_key,
-                        aws_secret_access_key=c.secret_key, aws_session_token=c.token)
+    return boto3.client(
+        "bedrock-runtime",
+        region_name=region,
+        aws_access_key_id=c.access_key,
+        aws_secret_access_key=c.secret_key,
+        aws_session_token=c.token,
+    )
 
 
 def content(t):
@@ -69,9 +74,14 @@ def topic_chats(llm):
         with mock_aws():
             os.environ["TABLE_NAME"] = "quickread-live-eval"
             boto3.client("dynamodb", region_name="eu-central-1").create_table(
-                TableName="quickread-live-eval", BillingMode="PAY_PER_REQUEST",
+                TableName="quickread-live-eval",
+                BillingMode="PAY_PER_REQUEST",
                 KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
-                AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}])
+                AttributeDefinitions=[
+                    {"AttributeName": "pk", "AttributeType": "S"},
+                    {"AttributeName": "sk", "AttributeType": "S"},
+                ],
+            )
             for t in sc["initial"]:
                 store.add_topic(**t)
             before = {t["id"]: content(t) for t in store.list_topics()}
@@ -104,23 +114,63 @@ def digest_run(llm):
     picks = d["items"]
     precision = sum(labels[i["url"]] == "interested" for i in picks) / len(picks)
     excerpts = {a["url"]: a for a in articles}
-    judge_input = [{"i": n, "title": excerpts[i["url"]]["title"], "source_text": excerpts[i["url"]]["excerpt"], "summary": i["summary"]}
-                   for n, i in enumerate(picks)]
-    schema = {"type": "object", "required": ["verdicts"], "properties": {"verdicts": {"type": "array", "items": {
-        "type": "object", "required": ["i", "supported", "why"],
-        "properties": {"i": {"type": "integer"}, "supported": {"type": "boolean"}, "why": {"type": "string"}}}}}}
+    judge_input = [
+        {"i": n, "title": excerpts[i["url"]]["title"], "source_text": excerpts[i["url"]]["excerpt"], "summary": i["summary"]}
+        for n, i in enumerate(picks)
+    ]
+    schema = {
+        "type": "object",
+        "required": ["verdicts"],
+        "properties": {
+            "verdicts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["i", "supported", "why"],
+                    "properties": {"i": {"type": "integer"}, "supported": {"type": "boolean"}, "why": {"type": "string"}},
+                },
+            }
+        },
+    }
     resp = llm.converse(
-        modelId=JUDGE_MODEL, inferenceConfig={"maxTokens": 4000, "temperature": 0},
-        messages=[{"role": "user", "content": [{"text": "For each item, is every claim in 'summary' supported by its 'title' or 'source_text'? "
-                   "Judge only support, not style. Answer with record_verdicts.\n" + json.dumps(judge_input)}]}],
-        toolConfig={"tools": [{"toolSpec": {"name": "record_verdicts", "description": "Record one verdict per item.",
-                                            "inputSchema": {"json": schema}}}],
-                    "toolChoice": {"tool": {"name": "record_verdicts"}}})
+        modelId=JUDGE_MODEL,
+        inferenceConfig={"maxTokens": 4000, "temperature": 0},
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "text": "For each item, is every claim in 'summary' supported by its 'title' or 'source_text'? "
+                        "Judge only support, not style. Answer with record_verdicts.\n" + json.dumps(judge_input)
+                    }
+                ],
+            }
+        ],
+        toolConfig={
+            "tools": [
+                {
+                    "toolSpec": {
+                        "name": "record_verdicts",
+                        "description": "Record one verdict per item.",
+                        "inputSchema": {"json": schema},
+                    }
+                }
+            ],
+            "toolChoice": {"tool": {"name": "record_verdicts"}},
+        },
+    )
     verdicts = next(b["toolUse"]["input"] for b in resp["output"]["message"]["content"] if "toolUse" in b)["verdicts"]
     faithful = sum(v["supported"] for v in verdicts) / max(len(verdicts), 1)
     unsupported = [(picks[v["i"]]["summary"], v["why"]) for v in verdicts if not v["supported"] and v["i"] < len(picks)]
-    return {"picks": len(picks), "precision": precision, "faithful": faithful, "unsupported": unsupported,
-            "dropped": [c["title"] for c in candidates if labels[c["url"]] != "interested" and c["url"] not in {i["url"] for i in picks}]}, None
+    return {
+        "picks": len(picks),
+        "precision": precision,
+        "faithful": faithful,
+        "unsupported": unsupported,
+        "dropped": [
+            c["title"] for c in candidates if labels[c["url"]] != "interested" and c["url"] not in {i["url"] for i in picks}
+        ],
+    }, None
 
 
 def main():

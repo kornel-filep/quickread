@@ -9,8 +9,36 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "moto[dynamodb,ses,secretsmanager]>=5"]
+# The AgentCore Runtime's zip only (scripts/build.sh): ADOT traces the agents. The Lambdas get it from the ADOT layer.
+agent = ["aws-opentelemetry-distro>=0.24"]
+dev = [
+  {include-group = "agent"},
+  "pytest>=8",
+  "moto[dynamodb,ses,secretsmanager]>=5",
+  "ruff>=0.16",
+  "mypy>=2.3",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff]
+line-length = 130
+target-version = "py313"
+extend-exclude = ["web", ".specify", ".claude"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = ["E501"]  # the formatter owns line length; long strings stay readable
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # asserts and fake passwords are what tests are made of
+
+[tool.mypy]
+python_version = "3.13"
+ignore_missing_imports = true
+files = ["quickread", "main.py", "evals"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true

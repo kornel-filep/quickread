@@ -1,4 +1,5 @@
 from conftest import EMAIL, sent_emails
+
 from quickread import digest as dg
 
 TOPICS = [
@@ -39,7 +40,11 @@ def test_rejections():
 
 
 def test_render_escapes_everything():
-    d, _ = dg.validate({"intro": "<b>hi</b>", "items": [item(summary="<script>alert(1)</script>", reason="<img src=x onerror=1>")]}, CANDS, TOPICS)
+    d, _ = dg.validate(
+        {"intro": "<b>hi</b>", "items": [item(summary="<script>alert(1)</script>", reason="<img src=x onerror=1>")]},
+        CANDS,
+        TOPICS,
+    )
     subject, html, text = dg.render(d, "2026-11-26")
     assert subject == "QuickRead 2026-11-26: 1 pick"
     assert "<script>" not in html and "<img" not in html and "&lt;script&gt;" in html
