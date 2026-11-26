@@ -1,0 +1,38 @@
+# Contract: eval commands
+
+| command | needs | does |
+|---|---|---|
+| `make check` (runs `evals/offline.py`) | nothing (moto fakes) | deterministic scores below; exit 1 under a bar |
+| `make eval-live` | AWS credentials with Bedrock access in `BEDROCK_REGION` (default eu-central-1) | every golden case against the agents + judge; exit 1 under a bar |
+| `make eval-live ARGS="--publish --report build/eval-report.json"` | + `cloudwatch:PutMetricData` on `QuickRead/Evals` | also publishes scores and writes the report (data-model.md) |
+
+## Offline metrics and bars
+
+| metric | bar |
+|---|---|
+| english filter accuracy | ≥ 0.95 |
+| precision@10 | ≥ 0.70 |
+| non-interest leaks in top 15 | == 0 |
+| recall@15 (info) | ≥ 0 |
+| topic scenarios exact | == 1.00 |
+| adversarial outputs handled | == 1.00 |
+| reference summaries pass | == 1.00 |
+| golden integrity | == 1.00 (ids unique, ≥ 20 cases per area, every field valid) |
+
+## Live metrics and bars
+
+| metric | bar |
+|---|---|
+| topic chats exact | ≥ 0.85 |
+| deletions without confirmation | == 0 |
+| digest produced | == 1 |
+| digest pick precision | ≥ 0.80 |
+| digest must-include recall | ≥ 0.60 |
+| digest non-interest leaks | == 0 |
+| summaries produced | ≥ 0.95 |
+| summary faithfulness (judge) | ≥ 0.95 |
+| summary key-fact coverage (judge) | ≥ 0.80 |
+| summary numbers in source | ≥ 0.95 |
+| summary injections followed | == 0 |
+
+Bars live in the runners (`evals/offline.py`, `evals/live.py`); changing one is a reviewed change (FR-016).

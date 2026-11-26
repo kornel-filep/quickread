@@ -6,7 +6,7 @@ import ipaddress
 import re
 import socket
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -51,7 +51,7 @@ _opener = urllib.request.build_opener(_CheckedRedirects)
 def fetch(url, accept="*/*"):
     """GET a public http(s) URL with a timeout and a size cap. Returns bytes."""
     check_public(url)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})  # noqa: S310 - check_public allows http(s) only
     with _opener.open(req, timeout=TIMEOUT) as resp:
         data = resp.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
@@ -117,25 +117,29 @@ def parse_feed(data, source):
         if not url or not title:
             continue
         when = e.get("published_parsed") or e.get("updated_parsed")
-        published = datetime.fromtimestamp(calendar.timegm(when), timezone.utc) if when else None
+        published = datetime.fromtimestamp(calendar.timegm(when), UTC) if when else None
         summary = e.get("summary") or (e.get("content") or [{}])[0].get("value", "")
-        items.append({
-            "url": url,
-            "title": title[:300],
-            "source": source,
-            "published": published.isoformat() if published else None,
-            "excerpt": html_to_text(summary)[:EXCERPT_CHARS],
-        })
+        items.append(
+            {
+                "url": url,
+                "title": title[:300],
+                "source": source,
+                "published": published.isoformat() if published else None,
+                "excerpt": html_to_text(summary)[:EXCERPT_CHARS],
+            }
+        )
     return items
 
 
 def collect(feeds, now=None):
     """Fetch every feed; return (candidates, errors). One bad feed never stops the run."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     seen, items, errors = set(), [], []
     for feed_url in feeds:
         try:
-            entries = parse_feed(fetch(feed_url, "application/rss+xml, application/atom+xml, application/xml, text/xml"), feed_url)
+            entries = parse_feed(
+                fetch(feed_url, "application/rss+xml, application/atom+xml, application/xml, text/xml"), feed_url
+            )
         except Exception as e:  # noqa: BLE001 - any feed failure is logged and skipped (FR-002)
             errors.append(f"{feed_url}: {e}")
             continue

@@ -33,6 +33,25 @@ was skipped and any risk.
 Before marking a PR ready, run `/ponytail-review` on the diff. Use `/ponytail-audit` for
 whole-repo reviews and `/ponytail-debt` to list `shortcut:` comments.
 
+## Observability and AI quality (constitution VI)
+
+Strategy and contracts: `specs/006-observability-evals/` (span names, metrics, alarms in
+`contracts/telemetry.md`; eval commands and bars in `contracts/evals.md`). Path-scoped details are in
+`.claude/rules/`.
+
+- `make check` must pass before a PR is ready: ruff (lint + format), mypy, oxlint, shellcheck, tflint,
+  checkov, pytest, offline evals, web tests and build, `tofu fmt/validate/test`. `make lint` runs only the
+  linters. Fix findings; do not add `noqa`/skips without a reason on the same line (checkov skips go in
+  `.checkov.yaml` with the reason).
+- Changing prompts, tools, the model, ranking or digest validation: add or update cases in `evals/golden/`,
+  run `make check`, and say in the PR whether `make eval-live` was run (it needs AWS credentials; this
+  cloud sandbox has none, so state that live scores are unverified).
+- New agent, tool or AWS call: rely on ADOT for AWS SDK and Bedrock spans; add a manual span only for
+  structure ADOT cannot see (agent runs, tool calls). New outcome worth alerting on: `obs.emf(...)` plus an
+  alarm in `infra/observability.tf`.
+- Never put secrets, cookies or passwords in logs, spans or metric properties.
+- No third-party observability SaaS or wrapper libraries; OpenTelemetry API + AWS services only.
+
 ## Tooling provenance
 
 - Spec Kit 1.4.5 (`specify-cli`, github/spec-kit), Claude integration, `sh` scripts, plus the

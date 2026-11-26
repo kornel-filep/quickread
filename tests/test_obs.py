@@ -1,0 +1,69 @@
+"""Telemetry (specs/006-observability-evals/contracts/telemetry.md): agent and tool spans."""
+
+import pytest
+from conftest import FakeLLM, text, tool
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import StatusCode
+
+from quickread import agents
+
+CANDS = [{"url": "https://a.example/1", "title": "Rust 2.0", "source": "f", "published": None, "excerpt": "Rust news"}]
+TOPICS = [{"name": "Rust", "category": "Tech", "kind": "interest", "keywords": ["rust"], "weight": 2}]
+GOOD = {"intro": "Today", "items": [{"url": "https://a.example/1", "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"}]}
+
+_exporter = InMemorySpanExporter()
+_provider = TracerProvider()
+_provider.add_span_processor(SimpleSpanProcessor(_exporter))
+trace.set_tracer_provider(_provider)  # once per process; ADOT does this in the deployed runtime
+
+
+@pytest.fixture
+def spans():
+    _exporter.clear()
+    yield lambda: {s.name: s for s in _exporter.get_finished_spans()}
+
+
+class MeteredLLM(FakeLLM):
+    """FakeLLM that also reports token usage, as Bedrock Converse does."""
+
+    def converse(self, **kw):
+        return {**super().converse(**kw), "usage": {"inputTokens": 100, "outputTokens": 20}}
+
+
+def test_agent_and_tool_spans_follow_genai_conventions(spans):
+    llm = MeteredLLM(
+        [[tool("read_article", url="https://evil.example/")], [tool("submit_digest", _id="t2", **GOOD)], [text("ok")]]
+    )
+
+    assert agents.run_digest_agent(CANDS, TOPICS, llm, session_id="daily-2026-11-26-x")["digest"]
+
+    got = spans()
+    agent, failed, ok = got["invoke_agent digest"], got["execute_tool read_article"], got["execute_tool submit_digest"]
+    assert agent.attributes["gen_ai.operation.name"] == "invoke_agent"
+    assert agent.attributes["gen_ai.agent.name"] == "digest"
+    assert agent.attributes["gen_ai.provider.name"] == "aws.bedrock"
+    assert agent.attributes["gen_ai.request.model"] == agents.MODEL
+    assert agent.attributes["session.id"] == "daily-2026-11-26-x"
+    assert (agent.attributes["gen_ai.usage.input_tokens"], agent.attributes["gen_ai.usage.output_tokens"]) == (300, 60)
+    assert agent.attributes["quickread.agent.turns"] == 3
+    assert agent.status.status_code != StatusCode.ERROR
+    for s in (failed, ok):
+        assert s.parent.span_id == agent.context.span_id and s.context.trace_id == agent.context.trace_id
+        assert s.attributes["gen_ai.operation.name"] == "execute_tool"
+        assert s.attributes["gen_ai.tool.type"] == "function"
+    assert failed.attributes["gen_ai.tool.call.id"] == "t1" and ok.attributes["gen_ai.tool.call.id"] == "t2"
+    assert failed.status.status_code == StatusCode.ERROR and "only candidate URLs" in failed.status.description
+    assert failed.attributes["error.type"] == "ToolFail"
+    assert ok.status.status_code != StatusCode.ERROR
+
+
+def test_failed_run_marks_the_agent_span(spans):
+    with pytest.raises(agents.AgentError):
+        agents.run(MeteredLLM([[text("partial")]], stop="max_tokens"), "s", [], {}, agent="topics")
+
+    agent = spans()["invoke_agent topics"]
+    assert agent.status.status_code == StatusCode.ERROR
+    assert agent.attributes["gen_ai.usage.output_tokens"] == 20 and "session.id" not in agent.attributes

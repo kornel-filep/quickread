@@ -1,3 +1,11 @@
+<!--
+Sync Impact Report
+- Version: 1.0.0 -> 1.1.0 (MINOR: new principle VI)
+- Added: VI. Observable and Evaluated by Default
+- Modified: Development Workflow (make check, golden set)
+- Templates: none need changes (plan template's Constitution Check reads this file)
+- Follow-up: none
+-->
 # QuickRead Constitution
 
 ## Core Principles
@@ -68,6 +76,23 @@ Being small never removes these:
 Rationale: the digest acts on untrusted web content and sends email on the owner's behalf; a
 mistake there costs more than the code it would have saved.
 
+### VI. Observable and Evaluated by Default
+
+Telemetry and AI quality checks are part of a change, not a follow-up
+(`specs/006-observability-evals`).
+
+- Telemetry uses OpenTelemetry (ADOT) and AWS-native services: CloudWatch, X-Ray/Transaction Search,
+  AgentCore Observability, Bedrock invocation logging. No third-party observability SaaS.
+- A new agent, tool or model call is traced (agent and tool spans follow the OpenTelemetry GenAI
+  conventions); a new outcome worth alerting on gets an EMF metric and, if it needs action, an alarm.
+- A change to AI behaviour (prompts, model, tools, ranking, validation) adds or updates golden cases in
+  `evals/golden/` and keeps the offline evals passing; eval bars change only in a reviewed change.
+- Telemetry never contains secrets (password, cookies, keys). Every new log group has a retention.
+- Telemetry must not be able to fail a run.
+
+Rationale: an agent's quality cannot be read from its code; traces and a scored golden set are how
+a single owner knows a change made the digest better and not worse.
+
 ## Product Constraints
 
 - English-language content only.
@@ -84,7 +109,8 @@ mistake there costs more than the code it would have saved.
   touches.
 - Before a pull request is marked ready, run `/ponytail-review` on the diff and resolve every
   "must fix" finding.
-- Tests and `tofu validate` (once infrastructure exists) MUST pass before merge.
+- `make check` (linters, tests, offline evals, OpenTofu validate/test) MUST pass before merge; CI
+  runs it on every pull request.
 
 ## Governance
 
@@ -97,4 +123,4 @@ and MUST stay consistent with it.
 - Every plan's constitution check MUST pass, or the deviation MUST be recorded in the plan's
   complexity section with its reason.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-26
+**Version**: 1.1.0 | **Ratified**: 2026-11-26 | **Last Amended**: 2026-11-26

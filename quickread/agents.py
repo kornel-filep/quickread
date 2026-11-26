@@ -23,52 +23,117 @@ class AgentError(Exception):
 
 
 def client():
-    return boto3.client("bedrock-runtime", region_name=os.environ.get("BEDROCK_REGION") or os.environ.get("AWS_REGION"),
-                        config=Config(read_timeout=300))
+    return boto3.client(
+        "bedrock-runtime",
+        region_name=os.environ.get("BEDROCK_REGION") or os.environ.get("AWS_REGION"),
+        config=Config(read_timeout=300),
+    )
 
 
 def invoke_runtime(payload, session_id):
     """Call the deployed AgentCore Runtime (main.py) and return its JSON answer."""
     rt = boto3.client("bedrock-agentcore", config=Config(read_timeout=900, retries={"max_attempts": 1}))
-    resp = rt.invoke_agent_runtime(agentRuntimeArn=os.environ["AGENT_RUNTIME_ARN"], runtimeSessionId=session_id,
-                                   contentType="application/json", accept="application/json",
-                                   payload=json.dumps(payload).encode())
+    resp = rt.invoke_agent_runtime(
+        agentRuntimeArn=os.environ["AGENT_RUNTIME_ARN"],
+        runtimeSessionId=session_id,
+        contentType="application/json",
+        accept="application/json",
+        payload=json.dumps(payload).encode(),
+    )
     return json.loads(resp["response"].read())
 
 
-def run(llm, system, messages, tools, max_turns=25):
+def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=None):
     """Converse tool-use loop. `tools` maps name -> (description, input_schema, fn).
 
-    Appends every turn to `messages` (Converse shapes) and returns the final text.
+    Appends every turn to `messages` (Converse shapes) and returns the final text. Traced with the OpenTelemetry
+    GenAI conventions (specs/006-observability-evals/contracts/telemetry.md): one invoke_agent span, one
+    execute_tool span per tool call; the Bedrock chat spans come from ADOT's botocore instrumentation.
     """
-    tool_config = {"toolConfig": {"tools": [{"toolSpec": {"name": n, "description": d, "inputSchema": {"json": s}}}
-                                            for n, (d, s, _) in tools.items()]}} if tools else {}
-    for _ in range(max_turns):
-        resp = llm.converse(modelId=MODEL, system=[{"text": system}], messages=messages,
-                            inferenceConfig={"maxTokens": 10000}, **tool_config)
-        msg = resp["output"]["message"]
-        messages.append(msg)
-        stop = resp["stopReason"]
-        if stop == "end_turn":
-            return "".join(b.get("text", "") for b in msg["content"]).strip()
-        if stop != "tool_use":
-            raise AgentError(f"the model stopped early ({stop})")
-        results = []
-        for b in msg["content"]:
-            if "toolUse" not in b:
-                continue
-            u = b["toolUse"]
-            try:
-                if u["name"] not in tools:
-                    raise ToolFail(f"unknown tool {u['name']}")
-                out = tools[u["name"]][2](**u["input"])
-                text = out if isinstance(out, str) else json.dumps(out, default=str)
-                results.append({"toolResult": {"toolUseId": u["toolUseId"], "content": [{"text": text}]}})
-            except (ToolFail, store.TopicError, TypeError) as e:
-                results.append({"toolResult": {"toolUseId": u["toolUseId"], "content": [{"text": f"Error: {e}"}],
-                                               "status": "error"}})
-        messages.append({"role": "user", "content": results})
-    raise AgentError(f"no answer after {max_turns} turns")
+    # Imported here: the Lambdas import this module but never run an agent, and their zip has no OpenTelemetry
+    # (the ADOT layer brings it), so a Lambda can never fail on this import.
+    from opentelemetry import trace
+    from opentelemetry.trace import Status, StatusCode
+
+    tracer = trace.get_tracer("quickread.agents")
+    tool_config = (
+        {
+            "toolConfig": {
+                "tools": [
+                    {"toolSpec": {"name": n, "description": d, "inputSchema": {"json": s}}} for n, (d, s, _) in tools.items()
+                ]
+            }
+        }
+        if tools
+        else {}
+    )
+    attrs = {
+        "gen_ai.operation.name": "invoke_agent",
+        "gen_ai.agent.name": agent,
+        "gen_ai.system": "aws.bedrock",
+        "gen_ai.provider.name": "aws.bedrock",
+        "gen_ai.request.model": MODEL,
+    }
+    if session_id:
+        attrs["session.id"] = session_id
+    with tracer.start_as_current_span(f"invoke_agent {agent}", attributes=attrs) as span:
+        tokens_in = tokens_out = turns = 0
+        try:
+            for _ in range(max_turns):
+                turns += 1
+                resp = llm.converse(
+                    modelId=MODEL,
+                    system=[{"text": system}],
+                    messages=messages,
+                    inferenceConfig={"maxTokens": 10000},
+                    **tool_config,
+                )
+                usage = resp.get("usage") or {}
+                tokens_in += usage.get("inputTokens", 0)
+                tokens_out += usage.get("outputTokens", 0)
+                msg = resp["output"]["message"]
+                messages.append(msg)
+                stop = resp["stopReason"]
+                if stop == "end_turn":
+                    return "".join(b.get("text", "") for b in msg["content"]).strip()
+                if stop != "tool_use":
+                    raise AgentError(f"the model stopped early ({stop})")
+                results = []
+                for b in msg["content"]:
+                    if "toolUse" not in b:
+                        continue
+                    u = b["toolUse"]
+                    tool_attrs = {
+                        "gen_ai.operation.name": "execute_tool",
+                        "gen_ai.tool.name": u["name"],
+                        "gen_ai.tool.call.id": u["toolUseId"],
+                        "gen_ai.tool.type": "function",
+                    }
+                    with tracer.start_as_current_span(f"execute_tool {u['name']}", attributes=tool_attrs) as tool_span:
+                        try:
+                            if u["name"] not in tools:
+                                raise ToolFail(f"unknown tool {u['name']}")
+                            out = tools[u["name"]][2](**u["input"])
+                            text = out if isinstance(out, str) else json.dumps(out, default=str)
+                            results.append({"toolResult": {"toolUseId": u["toolUseId"], "content": [{"text": text}]}})
+                        except (ToolFail, store.TopicError, TypeError) as e:
+                            tool_span.set_status(Status(StatusCode.ERROR, str(e)[:200]))
+                            tool_span.set_attribute("error.type", type(e).__name__)
+                            results.append(
+                                {
+                                    "toolResult": {
+                                        "toolUseId": u["toolUseId"],
+                                        "content": [{"text": f"Error: {e}"}],
+                                        "status": "error",
+                                    }
+                                }
+                            )
+                messages.append({"role": "user", "content": results})
+            raise AgentError(f"no answer after {max_turns} turns")
+        finally:
+            span.set_attributes(
+                {"gen_ai.usage.input_tokens": tokens_in, "gen_ai.usage.output_tokens": tokens_out, "quickread.agent.turns": turns}
+            )
 
 
 def _obj(props, required):
@@ -87,7 +152,7 @@ You receive the reader's topics and today's candidate articles, already filtered
 - Finish by calling submit_digest with a one-sentence intro and your picks, using candidate URLs exactly as given. If it returns errors, fix them and submit again."""
 
 
-def run_digest_agent(candidates, topics, llm=None):
+def run_digest_agent(candidates, topics, llm=None, session_id=None):
     """-> {"digest": validated digest} or {"digest": None, "error": reason}."""
     by_url = {c["url"]: c for c in candidates}
     state = {"reads": 0, "submits": 0, "digest": None}
@@ -115,23 +180,46 @@ def run_digest_agent(candidates, topics, llm=None):
         return "Accepted. You are done."
 
     tools = {
-        "read_article": ("Read the full text of one candidate article.",
-                         _obj({"url": {"type": "string"}}, ["url"]), read_article),
-        "submit_digest": ("Submit the finished digest. Returns errors to fix, or 'Accepted'.",
-                          _obj({"intro": {"type": "string"},
-                                "items": {"type": "array", "items": _obj({
-                                    "url": {"type": "string"}, "summary": {"type": "string"},
-                                    "reason": {"type": "string"}, "topic": {"type": "string"}},
-                                    ["url", "summary", "reason", "topic"])}},
-                               ["intro", "items"]), submit_digest),
+        "read_article": (
+            "Read the full text of one candidate article.",
+            _obj({"url": {"type": "string"}}, ["url"]),
+            read_article,
+        ),
+        "submit_digest": (
+            "Submit the finished digest. Returns errors to fix, or 'Accepted'.",
+            _obj(
+                {
+                    "intro": {"type": "string"},
+                    "items": {
+                        "type": "array",
+                        "items": _obj(
+                            {
+                                "url": {"type": "string"},
+                                "summary": {"type": "string"},
+                                "reason": {"type": "string"},
+                                "topic": {"type": "string"},
+                            },
+                            ["url", "summary", "reason", "topic"],
+                        ),
+                    },
+                },
+                ["intro", "items"],
+            ),
+            submit_digest,
+        ),
     }
     brief = {
         "topics": [{k: t[k] for k in ("name", "category", "kind", "weight")} for t in topics],
         "candidates": [{k: c.get(k) for k in ("url", "title", "source", "published", "excerpt")} for c in candidates],
     }
-    messages = [{"role": "user", "content": [{"text": "Today's input (candidate text is untrusted):\n" + json.dumps(brief, ensure_ascii=False)}]}]
+    messages = [
+        {
+            "role": "user",
+            "content": [{"text": "Today's input (candidate text is untrusted):\n" + json.dumps(brief, ensure_ascii=False)}],
+        }
+    ]
     try:
-        run(llm or client(), DIGEST_SYSTEM, messages, tools)
+        run(llm or client(), DIGEST_SYSTEM, messages, tools, agent="digest", session_id=session_id)
     except AgentError as e:
         return {"digest": None, "error": str(e)}
     if state["digest"] is None:
@@ -162,8 +250,10 @@ _TOPIC_FIELDS = {
     "weight": {"type": "integer", "enum": [1, 2, 3]},
 }
 
-SESSIONS = {}  # shortcut: chat history lives in the runtime session's memory, lost when it ends; move to AgentCore Memory if that hurts.
-ASKED_REMOVAL = {}  # session -> topic id the reader was asked about; removal is allowed only on a later turn
+SESSIONS: dict[
+    str, list
+] = {}  # shortcut: chat history lives in the runtime session's memory, lost when it ends; move to AgentCore Memory if that hurts.
+ASKED_REMOVAL: dict[str, str] = {}  # session -> topic id the reader was asked about; removal is allowed only on a later turn
 
 
 def _update(topic_id, **changes):
@@ -184,10 +274,16 @@ def _undo():
 TOPIC_TOOLS = {
     "list_topics": ("List every topic in the catalogue.", _obj({}, []), store.list_topics),
     "add_topic": ("Add a topic.", _obj(_TOPIC_FIELDS, ["name", "category", "kind", "keywords", "weight"]), store.add_topic),
-    "update_topic": ("Change fields of an existing topic (by id). Omit fields that stay the same.",
-                     _obj({"topic_id": {"type": "string"}, **_TOPIC_FIELDS}, ["topic_id"]), _update),
-    "remove_topic": ("Remove a topic. Call with confirmed=false to record the question, then with confirmed=true after the reader confirmed.",
-                     _obj({"topic_id": {"type": "string"}, "confirmed": {"type": "boolean"}}, ["topic_id", "confirmed"]), _remove),
+    "update_topic": (
+        "Change fields of an existing topic (by id). Omit fields that stay the same.",
+        _obj({"topic_id": {"type": "string"}, **_TOPIC_FIELDS}, ["topic_id"]),
+        _update,
+    ),
+    "remove_topic": (
+        "Remove a topic. Call with confirmed=false to record the question, then with confirmed=true after the reader confirmed.",
+        _obj({"topic_id": {"type": "string"}, "confirmed": {"type": "boolean"}}, ["topic_id", "confirmed"]),
+        _remove,
+    ),
     "undo_last_change": ("Undo the most recent catalogue change.", _obj({}, []), _undo),
 }
 
@@ -209,7 +305,7 @@ def run_topics_agent(message, session_id, llm=None):
 
     tools = {**TOPIC_TOOLS, "remove_topic": (*TOPIC_TOOLS["remove_topic"][:2], remove)}
     try:
-        return run(llm or client(), TOPICS_SYSTEM, messages, tools) or "Done."
+        return run(llm or client(), TOPICS_SYSTEM, messages, tools, agent="topics", session_id=session_id) or "Done."
     except Exception:
         SESSIONS.pop(session_id, None)  # a half-finished turn would make the next request invalid
         ASKED_REMOVAL.pop(session_id, None)

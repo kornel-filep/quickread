@@ -1,0 +1,23 @@
+---
+paths:
+  - "evals/**"
+  - "quickread/agents.py"
+  - "quickread/rank.py"
+  - "quickread/digest.py"
+  - "quickread/topics.py"
+---
+
+# Golden dataset and evals (specs/006-observability-evals/contracts/evals.md)
+
+- Golden cases live in `evals/golden/` (fields: `specs/006-observability-evals/data-model.md`): `ranking.jsonl`,
+  `topic_chats.jsonl`, `summaries.jsonl`, plus `catalogue.json`. Ids are unique (`rank-NNN`, `chat-NNN`,
+  `sum-NNN`); keep at least 20 cases per area. Data is synthetic: `eval.example` URLs, invented but plausible
+  facts, no real people's private data.
+- A behaviour change to an agent, ranking or validation adds at least one golden case that fails before and
+  passes after (or explains why one cannot).
+- Summary references must pass `digest.validate`, contain no number missing from the source, and avoid
+  non-interest keywords from `catalogue.json`. An `injection` value must appear in the excerpt.
+- `uv run python evals/offline.py` (part of `make check`) must pass. `make eval-live` needs AWS credentials
+  with Bedrock; never claim live scores you did not run.
+- Bars live in `evals/offline.py` and `evals/live.py`. Lowering a bar needs the reason in the PR.
+- The judge model must differ from the model under test.

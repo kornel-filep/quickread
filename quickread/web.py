@@ -14,7 +14,7 @@ from pathlib import Path
 
 import boto3
 
-from quickread import agents, digest as dg, topics as store
+from quickread import agents, digest as dg, obs, topics as store
 
 SESSION_SECONDS = 7 * 86400
 STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/build.sh
@@ -24,7 +24,7 @@ _files = None
 SECURITY_HEADERS = {
     # 'unsafe-inline' styles: motion animates inline style attributes. No inline scripts, no other origins.
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; "
-                               "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
@@ -83,11 +83,16 @@ def static(path):
     if name not in _files:
         return {"statusCode": 404, "headers": SECURITY_HEADERS, "body": "UI not built"}
     hashed = name.startswith("assets/")  # Vite puts a content hash in every assets/ file name
-    return {"statusCode": 200, "body": base64.b64encode(_files[name].read_bytes()).decode(), "isBase64Encoded": True, "headers": {
-        **SECURITY_HEADERS,
-        "Content-Type": mimetypes.guess_type(name)[0] or "application/octet-stream",
-        "Cache-Control": "public, max-age=31536000, immutable" if hashed else "no-store",
-    }}
+    return {
+        "statusCode": 200,
+        "body": base64.b64encode(_files[name].read_bytes()).decode(),
+        "isBase64Encoded": True,
+        "headers": {
+            **SECURITY_HEADERS,
+            "Content-Type": mimetypes.guess_type(name)[0] or "application/octet-stream",
+            "Cache-Control": "public, max-age=31536000, immutable" if hashed else "no-store",
+        },
+    }
 
 
 def api(method, path, data, sid):
@@ -102,19 +107,26 @@ def api(method, path, data, sid):
         return respond(200, {"day": m[1], "digest": d}) if d else respond(404, {"error": "No digest for that day."})
     if path == "/api/topics" and method == "GET":
         topics = [{k: t[k] for k in ("id", "name", "category", "kind", "weight", "keywords")} for t in store.list_topics()]
-        history = [{"at": h["sk"][:19], "action": h["action"], "topic_id": h["topic_id"], "undone": bool(h.get("undone"))}
-                   for h in store.history()]
+        history = [
+            {"at": h["sk"][:19], "action": h["action"], "topic_id": h["topic_id"], "undone": bool(h.get("undone"))}
+            for h in store.history()
+        ]
         return respond(200, {"topics": topics, "history": history})
     if path == "/api/chat" and method == "POST":
         message = data.get("message")
         message = message.strip() if isinstance(message, str) else ""
         if not 1 <= len(message) <= 2000:
             return respond(400, {"error": "Message must be 1 to 2000 characters."})
+        failure = None
         try:
             answer = agents.invoke_runtime({"agent": "topics", "message": message}, f"web-{sid}")
             reply = answer.get("reply") or f"Sorry, that failed: {answer.get('error', 'no reply')}"
+            failure = None if answer.get("reply") else "agent"
         except Exception as ex:  # noqa: BLE001 - show the owner a short reason instead of a 500
             reply = f"Sorry, the assistant is unavailable: {type(ex).__name__}"
+            failure = type(ex).__name__
+        if failure:
+            obs.emf({"ChatFailed": 1}, reason=failure)  # the reason only: never the message, cookie or password
         return respond(200, {"reply": reply})
     return respond(404, {"error": "Not found."})
 

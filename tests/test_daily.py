@@ -1,14 +1,18 @@
-import pytest
+import json
 
+import pytest
 from conftest import sent_emails
 from test_collect import fake_fetch
+
 from quickread import collect, daily, digest as dg, topics as store
 
 
 @pytest.fixture
 def setup(aws, monkeypatch):
     monkeypatch.setattr(collect, "fetch", fake_fetch)
-    monkeypatch.setattr(collect, "MAX_AGE", __import__("datetime").timedelta(days=36500))  # fixtures are dated; age is tested elsewhere
+    monkeypatch.setattr(
+        collect, "MAX_AGE", __import__("datetime").timedelta(days=36500)
+    )  # fixtures are dated; age is tested elsewhere
     monkeypatch.setattr(daily, "today", lambda: "2026-11-26")
     store.add_topic("Rust", "Technology", "interest", ["rust"], 2)
     store.add_topic("Space", "Science", "interest", ["starship", "rocket"], 2)
@@ -18,8 +22,15 @@ def setup(aws, monkeypatch):
     def agent(payload, session_id):
         calls.append((payload, session_id))
         c = payload["candidates"]
-        return {"digest": {"intro": "Two things today.", "items": [
-            {"url": u["url"], "summary": "Summary.", "reason": "Matches your topics.", "topic": u["topics"][0]} for u in c]}}
+        return {
+            "digest": {
+                "intro": "Two things today.",
+                "items": [
+                    {"url": u["url"], "summary": "Summary.", "reason": "Matches your topics.", "topic": u["topics"][0]} for u in c
+                ],
+            }
+        }
+
     monkeypatch.setattr(daily.agents, "invoke_runtime", agent)
     return calls
 
@@ -56,11 +67,18 @@ def test_agent_error_falls_back(setup, monkeypatch):
 def test_agent_exception_and_invalid_digest_fall_back(setup, monkeypatch):
     def boom(p, s):
         raise TimeoutError("read timeout")
+
     monkeypatch.setattr(daily.agents, "invoke_runtime", boom)
     assert daily.handler()["fallback"] is True
     monkeypatch.setattr(daily, "today", lambda: "2026-11-27")
     monkeypatch.setattr(collect, "fetch", lambda url, accept="": fake_fetch(url).replace(b"rust-2", b"rust-3"))
-    monkeypatch.setattr(daily.agents, "invoke_runtime", lambda p, s: {"digest": {"intro": "", "items": [{"url": "https://evil.example/", "summary": "s", "reason": "r", "topic": ""}]}})
+    monkeypatch.setattr(
+        daily.agents,
+        "invoke_runtime",
+        lambda p, s: {
+            "digest": {"intro": "", "items": [{"url": "https://evil.example/", "summary": "s", "reason": "r", "topic": ""}]}
+        },
+    )
     assert daily.handler()["fallback"] is True
 
 
@@ -76,3 +94,15 @@ def test_failure_sends_notice_and_raises(setup, monkeypatch):
         daily.handler()
     assert "failed" in sent_emails()[0].subject
     assert dg.get("2026-11-26") is None
+
+
+def test_run_emits_one_metrics_line(setup, capsys):
+    daily.handler()
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    [m] = lines
+    assert m["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "QuickRead"
+    names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
+    assert names == {"Collected": "Count", "AlreadySent": "Count", "Candidates": "Count", "DigestItems": "Count",
+                     "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds"}  # fmt: skip
+    assert (m["DigestItems"], m["DigestFallback"], m["day"]) == (3, 0, "2026-11-26")
+    assert all(isinstance(m[k], int | float) for k in names)

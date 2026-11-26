@@ -30,13 +30,17 @@ mock_provider "aws" {
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:eu-central-1:123456789012:function:x" }
   }
+  mock_resource "aws_sns_topic" {
+    defaults = { arn = "arn:aws:sns:eu-central-1:123456789012:quickread-alerts" }
+  }
 }
 mock_provider "random" {}
 
 variables {
-  email    = "owner@example.com"
-  feeds    = ["https://example.com/feed.xml"]
-  code_zip = "tests/fake-code.bin"
+  email     = "owner@example.com"
+  feeds     = ["https://example.com/feed.xml"]
+  code_zip  = "tests/fake-code.bin"
+  agent_zip = "tests/fake-code.bin"
 }
 
 run "plan" {
@@ -55,8 +59,39 @@ run "plan" {
     error_message = "feeds must reach the daily Lambda"
   }
   assert {
-    condition     = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_artifact[0].code_configuration[0].entry_point == tolist(["main.py"])
-    error_message = "runtime must start main.py"
+    condition     = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_artifact[0].code_configuration[0].entry_point == tolist(["opentelemetry-instrument", "main.py"])
+    error_message = "runtime must start main.py under ADOT (specs/006-observability-evals)"
+  }
+  assert {
+    condition     = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_artifact[0].code_configuration[0].code[0].s3[0].prefix == "agent.zip"
+    error_message = "runtime must run the zip that contains ADOT"
+  }
+  assert {
+    condition = alltrue([for f in aws_lambda_function.fn : f.tracing_config[0].mode == "Active" && contains(f.layers, var.adot_layer_arn)
+    && f.environment[0].variables.AWS_LAMBDA_EXEC_WRAPPER == "/opt/otel-instrument" && f.logging_config[0].log_format == "JSON"])
+    error_message = "every Lambda must be traced with ADOT and log JSON"
+  }
+  assert {
+    condition     = aws_xray_trace_segment_destination.logs.destination == "CloudWatchLogs"
+    error_message = "Transaction Search must be on"
+  }
+  assert {
+    condition = (aws_bedrock_model_invocation_logging_configuration.main.logging_config[0].text_data_delivery_enabled
+      && !aws_bedrock_model_invocation_logging_configuration.main.logging_config[0].image_data_delivery_enabled
+    && aws_cloudwatch_log_group.model_invocations.retention_in_days == 30)
+    error_message = "model invocation logging: text only, 30 days"
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.main) == 5 && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
+    error_message = "every alarm must email the owner"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.main["daily-missing"].treat_missing_data == "breaching" && aws_cloudwatch_metric_alarm.main["daily-missing"].period * aws_cloudwatch_metric_alarm.main["daily-missing"].evaluation_periods > 86400 && aws_sns_topic_subscription.owner.endpoint == "owner@example.com"
+    error_message = "a missing daily run must alarm, to the owner"
+  }
+  assert {
+    condition     = length(jsondecode(aws_cloudwatch_dashboard.main.dashboard_body).widgets) == 9
+    error_message = "dashboard must render all widgets"
   }
   assert {
     condition     = random_password.web.length >= 32

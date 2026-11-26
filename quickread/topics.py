@@ -3,7 +3,7 @@
 import os
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import boto3
 from botocore.exceptions import ClientError
@@ -20,7 +20,7 @@ def table():
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def topic_id(name):
@@ -88,7 +88,7 @@ def history(limit=20):
 
 def _history_put(action, tid, before, after):
     # microseconds keep entries in write order; the suffix only breaks exact ties
-    sk = f"{datetime.now(timezone.utc).isoformat(timespec='microseconds')}#{secrets.token_hex(4)}"
+    sk = f"{datetime.now(UTC).isoformat(timespec='microseconds')}#{secrets.token_hex(4)}"
     item = {"pk": "HISTORY", "sk": sk, "topic_id": tid, "action": action, "undone": False}
     if before:
         item["before"] = before
@@ -99,7 +99,11 @@ def _history_put(action, tid, before, after):
 
 def _topic_put(t, expect_version):
     """Put for a topic, conditioned on the version we read (None = must not exist)."""
-    item = {"pk": "TOPIC", "sk": t["id"], **{k: t[k] for k in ("name", "category", "kind", "keywords", "weight", "version", "updated_at")}}
+    item = {
+        "pk": "TOPIC",
+        "sk": t["id"],
+        **{k: t[k] for k in ("name", "category", "kind", "keywords", "weight", "version", "updated_at")},
+    }
     put = {"TableName": table().name, "Item": item}
     if expect_version is None:
         put["ConditionExpression"] = "attribute_not_exists(sk)"
@@ -110,12 +114,14 @@ def _topic_put(t, expect_version):
 
 
 def _topic_delete(tid, expect_version):
-    return {"Delete": {
-        "TableName": table().name,
-        "Key": {"pk": "TOPIC", "sk": tid},
-        "ConditionExpression": "version = :v",
-        "ExpressionAttributeValues": {":v": expect_version},
-    }}
+    return {
+        "Delete": {
+            "TableName": table().name,
+            "Key": {"pk": "TOPIC", "sk": tid},
+            "ConditionExpression": "version = :v",
+            "ExpressionAttributeValues": {":v": expect_version},
+        }
+    }
 
 
 def _transact(ops, conflict_msg):
@@ -143,8 +149,10 @@ def update_topic(tid, **changes):
         raise TopicError(f"cannot change {sorted(unknown)}")
     t = validate({**current, **changes})
     t.update(version=current["version"] + 1, updated_at=_now())
-    _transact([_topic_put(t, current["version"]), _history_put("update", tid, current, t)],
-              f"topic '{tid}' changed meanwhile, list topics and try again")
+    _transact(
+        [_topic_put(t, current["version"]), _history_put("update", tid, current, t)],
+        f"topic '{tid}' changed meanwhile, list topics and try again",
+    )
     return t
 
 
@@ -152,8 +160,10 @@ def remove_topic(tid):
     current = get_topic(tid)
     if not current:
         raise TopicError(f"no topic '{tid}'")
-    _transact([_topic_delete(tid, current["version"]), _history_put("remove", tid, current, None)],
-              f"topic '{tid}' changed meanwhile, list topics and try again")
+    _transact(
+        [_topic_delete(tid, current["version"]), _history_put("remove", tid, current, None)],
+        f"topic '{tid}' changed meanwhile, list topics and try again",
+    )
     return current
 
 
@@ -163,8 +173,9 @@ def undo_last_change():
     start = None
     while last is None:
         kw = {"ExclusiveStartKey": start} if start else {}
-        resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "HISTORY"},
-                             ScanIndexForward=False, Limit=50, **kw)
+        resp = table().query(
+            KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "HISTORY"}, ScanIndexForward=False, Limit=50, **kw
+        )
         last = next((h for h in resp["Items"] if h["action"] != "undo" and not h.get("undone")), None)
         start = resp.get("LastEvaluatedKey")
         if last is None and not start:
@@ -179,12 +190,14 @@ def undo_last_change():
     else:
         restored = None
         op = _topic_delete(tid, int(after["version"]))
-    mark = {"Update": {
-        "TableName": table().name,
-        "Key": {"pk": "HISTORY", "sk": last["sk"]},
-        "UpdateExpression": "SET undone = :t",
-        "ConditionExpression": "undone = :f",
-        "ExpressionAttributeValues": {":t": True, ":f": False},
-    }}
+    mark = {
+        "Update": {
+            "TableName": table().name,
+            "Key": {"pk": "HISTORY", "sk": last["sk"]},
+            "UpdateExpression": "SET undone = :t",
+            "ConditionExpression": "undone = :f",
+            "ExpressionAttributeValues": {":t": True, ":f": False},
+        }
+    }
     _transact([op, mark, _history_put("undo", tid, current, restored)], "the change was undone meanwhile")
     return last

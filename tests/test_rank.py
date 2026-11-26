@@ -23,14 +23,17 @@ def test_non_interest_beats_interest():
 
 
 def test_scoring_and_order():
-    out = rank.rank([
-        item("Cooking tips"),                                       # no match: dropped
-        item("Notes", "a cargo update", url="excerpt-rust"),        # excerpt hit: 2
-        item("Rust release", url="title-rust"),                     # title hit: 4
-        item("Starship flies", url="space-old", published="2026-11-25T00:00:00+00:00"),  # 6
-        item("Starship lands", url="space-new"),                    # 6, newer
-        item("Rust in a rocket", url="both"),                       # 4 + 6 = 10
-    ], TOPICS)
+    out = rank.rank(
+        [
+            item("Cooking tips"),  # no match: dropped
+            item("Notes", "a cargo update", url="excerpt-rust"),  # excerpt hit: 2
+            item("Rust release", url="title-rust"),  # title hit: 4
+            item("Starship flies", url="space-old", published="2026-11-25T00:00:00+00:00"),  # 6
+            item("Starship lands", url="space-new"),  # 6, newer
+            item("Rust in a rocket", url="both"),  # 4 + 6 = 10
+        ],
+        TOPICS,
+    )
     assert [i["url"] for i in out] == ["both", "space-new", "space-old", "title-rust", "excerpt-rust"]
     assert out[0]["topics"] == ["Rust", "Space"]
 

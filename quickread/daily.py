@@ -3,11 +3,12 @@
 import json
 import logging
 import os
+import time
 import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, collect, digest as dg, rank, topics as store
+from quickread import agents, collect, digest as dg, obs, rank, topics as store
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -32,7 +33,12 @@ def run(day):
         return {"status": "already sent", "day": day}
     topics = store.list_topics()
     if not any(t["kind"] == "interest" for t in topics):
-        dg.send(*dg.notice(f"QuickRead {day}: no topics yet", "You have no interest topics yet. Open the QuickRead web page and tell the assistant what you want to read about."))
+        dg.send(
+            *dg.notice(
+                f"QuickRead {day}: no topics yet",
+                "You have no interest topics yet. Open the QuickRead web page and tell the assistant what you want to read about.",
+            )
+        )
         return {"status": "no topics", "day": day}
 
     items, errors = collect.collect(json.loads(os.environ["FEEDS"]))
@@ -40,16 +46,25 @@ def run(day):
     candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=int(os.environ.get("MAX_CANDIDATES", "40")))
     log.info("collected=%d already_sent=%d candidates=%d feed_errors=%s", len(items), len(sent), len(candidates), errors)
 
+    agent_seconds = 0.0
     if not candidates:
         digest = {"intro": "Nothing new matched your topics today.", "items": [], "fallback": False}
     else:
+        started = time.monotonic()
         try:
             # runtimeSessionId must be at least 33 characters
-            answer = agents.invoke_runtime({"agent": "digest", "candidates": candidates, "topics": topics}, f"daily-{day}-{uuid.uuid4()}")
+            answer = agents.invoke_runtime(
+                {"agent": "digest", "candidates": candidates, "topics": topics}, f"daily-{day}-{uuid.uuid4()}"
+            )
         except Exception as e:  # noqa: BLE001 - the owner still gets the fallback email (FR-008)
             log.exception("digest agent call failed")
             answer = {"digest": None, "error": f"{type(e).__name__}: {e}"}
-        digest, problems = dg.validate(answer.get("digest"), candidates, topics) if answer.get("digest") else (None, [answer.get("error") or "no digest"])
+        agent_seconds = time.monotonic() - started
+        digest, problems = (
+            dg.validate(answer.get("digest"), candidates, topics)
+            if answer.get("digest")
+            else (None, [answer.get("error") or "no digest"])
+        )
         if digest is None:
             log.warning("falling back: %s", problems)
             digest = dg.fallback(candidates, "; ".join(problems))
@@ -60,4 +75,10 @@ def run(day):
         return {"status": "already sent", "day": day}
     dg.send(*dg.render(digest, day))
     dg.mark_sent([i["url"] for i in digest["items"]])
+    obs.emf(
+        {"Collected": len(items), "AlreadySent": len(sent), "Candidates": len(candidates), "DigestItems": len(digest["items"]),
+         "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]), "AgentSeconds": round(agent_seconds, 3)},
+        units={"AgentSeconds": "Seconds"},
+        day=day,
+    )  # fmt: skip
     return {"status": "sent", "day": day, "items": len(digest["items"]), "fallback": digest["fallback"]}

@@ -31,15 +31,23 @@ The web view (spec: [`specs/004-web-ui-shadcn`](specs/004-web-ui-shadcn/spec.md)
 [shadcn/ui](https://ui.shadcn.com/) and [ui-layouts](https://www.ui-layouts.com/) components, served with a small JSON API by
 the same Lambda Function URL. Add components with `cd web && npx shadcn add <name>` or `npx shadcn add @ui-layouts/<name>`.
 
+Observability and AI quality (spec: [`specs/006-observability-evals`](specs/006-observability-evals/spec.md)): every
+request is traced end to end with OpenTelemetry (ADOT) into X-Ray / CloudWatch Transaction Search, Application Signals
+and AgentCore Observability, including each Bedrock call and agent tool call (GenAI semantic conventions). Every model
+prompt and response goes to Bedrock model invocation logging, run metrics are CloudWatch EMF lines, alarms email the
+owner, and the `quickread` CloudWatch dashboard shows it all. A 100-case synthetic golden dataset
+([`evals/golden/`](evals/golden/)) scores topic picking, ranking, non-interest filtering and summary faithfulness.
+
 ## Commands
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+ (web UI) and, for infrastructure checks, [OpenTofu](https://opentofu.org/).
 
 | Command | What it does |
 |---|---|
-| `make check` | Unit tests, offline evals (selection quality, topic-change scenarios, adversarial agent output), web UI tests and build, and OpenTofu fmt/validate/test. No AWS needed. |
-| `make eval-live` | Both agents against the real model on Bedrock, scored against the same kind of bars. Needs AWS credentials. |
-| `make build` | Builds `build/quickread.zip` (with the web UI) for the Lambdas and the AgentCore Runtime. |
+| `make check` | Linters (ruff, mypy, oxlint, shellcheck, tflint, checkov), unit tests, offline evals (golden set: ranking, filtering, reference summaries; topic-change scenarios; adversarial agent output), web UI tests and build, and OpenTofu fmt/validate/test. No AWS needed. |
+| `make lint` | Only the linters. |
+| `make eval-live` | The golden set against the real agents on Bedrock, with a judge model. Needs AWS credentials. Add `ARGS="--publish --report build/eval-report.json"` to chart the scores in CloudWatch and keep a JSON report. |
+| `make build` | Builds `build/quickread.zip` (Lambdas, with the web UI) and `build/agent.zip` (AgentCore Runtime, plus ADOT). |
 | `cd web && npm run dev` | The web UI on localhost (API calls need a deployed backend; tests mock them). |
 
 Deploying: see [`infra/README.md`](infra/README.md).

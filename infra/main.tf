@@ -52,7 +52,7 @@ resource "aws_sesv2_email_identity" "owner" {
   email_identity = var.email
 }
 
-# ---------------------------------------------------------------- code package (one zip for both Lambdas and the runtime)
+# ---------------------------------------------------------------- code packages (Lambdas, runtime)
 
 resource "aws_s3_bucket" "code" {
   bucket_prefix = "quickread-code-"
@@ -79,6 +79,15 @@ resource "aws_s3_object" "code" {
   key         = "quickread.zip"
   source      = var.code_zip
   source_hash = filemd5(var.code_zip)
+  depends_on  = [aws_s3_bucket_versioning.code]
+}
+
+# The runtime's zip: the same code plus ADOT (scripts/build.sh, specs/006-observability-evals).
+resource "aws_s3_object" "agent_code" {
+  bucket      = aws_s3_bucket.code.id
+  key         = "agent.zip"
+  source      = var.agent_zip
+  source_hash = filemd5(var.agent_zip)
   depends_on  = [aws_s3_bucket_versioning.code]
 }
 
@@ -168,13 +177,13 @@ resource "aws_bedrockagentcore_agent_runtime" "agents" {
 
   agent_runtime_artifact {
     code_configuration {
-      entry_point = ["main.py"]
+      entry_point = ["opentelemetry-instrument", "main.py"] # ADOT: spans, logs and Bedrock GenAI spans to AgentCore Observability
       runtime     = "PYTHON_3_13"
       code {
         s3 {
           bucket     = aws_s3_bucket.code.id
-          prefix     = aws_s3_object.code.key
-          version_id = aws_s3_object.code.version_id
+          prefix     = aws_s3_object.agent_code.key
+          version_id = aws_s3_object.agent_code.version_id
         }
       }
     }
@@ -252,6 +261,11 @@ data "aws_iam_policy_document" "fn" {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.fn[each.key].arn}:*"]
   }
+  statement {
+    # X-Ray active tracing; Application Signals' own permissions come from the managed policy below
+    actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
+    resources = ["*"]
+  }
   dynamic "statement" {
     for_each = each.value.statements
     content {
@@ -265,6 +279,12 @@ resource "aws_iam_role_policy" "fn" {
   for_each = local.functions
   role     = aws_iam_role.fn[each.key].id
   policy   = data.aws_iam_policy_document.fn[each.key].json
+}
+
+resource "aws_iam_role_policy_attachment" "fn_app_signals" {
+  for_each   = local.functions
+  role       = aws_iam_role.fn[each.key].name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchLambdaApplicationSignalsExecutionRolePolicy"
 }
 
 resource "aws_cloudwatch_log_group" "fn" {
@@ -286,15 +306,30 @@ resource "aws_lambda_function" "fn" {
   s3_key            = aws_s3_object.code.key
   s3_object_version = aws_s3_object.code.version_id
   source_code_hash  = filebase64sha256(var.code_zip)
+  # ADOT (specs/006-observability-evals): traces every AWS SDK call, injects the trace header into the AgentCore
+  # call, and feeds CloudWatch Application Signals.
+  layers = [var.adot_layer_arn]
+
+  tracing_config {
+    mode = "Active"
+  }
+
+  logging_config {
+    log_format            = "JSON" # every logging line carries requestId; EMF lines are printed raw and stay metrics
+    log_group             = aws_cloudwatch_log_group.fn[each.key].name
+    application_log_level = "INFO"
+    system_log_level      = "WARN"
+  }
 
   environment {
     variables = merge(each.value.env, {
-      TABLE_NAME        = aws_dynamodb_table.main.name
-      AGENT_RUNTIME_ARN = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn
+      TABLE_NAME              = aws_dynamodb_table.main.name
+      AGENT_RUNTIME_ARN       = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn
+      AWS_LAMBDA_EXEC_WRAPPER = "/opt/otel-instrument"
     })
   }
 
-  depends_on = [aws_iam_role_policy.fn, aws_cloudwatch_log_group.fn]
+  depends_on = [aws_iam_role_policy.fn, aws_iam_role_policy_attachment.fn_app_signals, aws_cloudwatch_log_group.fn]
 }
 
 # The web view authenticates in the app (password + signed cookie), so the URL itself is public.

@@ -73,13 +73,20 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "arn:aws:iam::${local.account}:role/quickread-*"
       },
       {
+        Sid       = "AttachAppSignalsPolicy" # the one AWS managed policy the stack attaches (specs/006-observability-evals)
+        Effect    = "Allow"
+        Action    = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+        Resource  = "arn:aws:iam::${local.account}:role/quickread-*"
+        Condition = { ArnEquals = { "iam:PolicyARN" = "arn:aws:iam::aws:policy/CloudWatchLambdaApplicationSignalsExecutionRolePolicy" } }
+      },
+      {
         Sid      = "PassRoles"
         Effect   = "Allow"
         Action   = "iam:PassRole"
         Resource = "arn:aws:iam::${local.account}:role/quickread-*"
         Condition = {
           StringEquals = {
-            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com"]
+            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com", "bedrock.amazonaws.com"]
           }
         }
       },
@@ -88,7 +95,7 @@ resource "aws_iam_role_policy" "deploy" {
         Effect = "Allow"
         Action = [
           "dynamodb:*", "secretsmanager:*", "ses:*", "bedrock-agentcore:*", "lambda:*", "logs:*",
-          "scheduler:*", "budgets:*", "resource-groups:*",
+          "scheduler:*", "budgets:*", "resource-groups:*", "sns:*", "cloudwatch:*",
         ]
         Resource = [
           format(local.arn, "dynamodb", "table/quickread"),
@@ -98,6 +105,10 @@ resource "aws_iam_role_policy" "deploy" {
           format(local.arn, "bedrock-agentcore", "*"),
           format(local.arn, "lambda", "function:quickread-*"),
           format(local.arn, "logs", "log-group:/aws/lambda/quickread-*"),
+          format(local.arn, "logs", "log-group:/aws/bedrock/quickread/*"),
+          format(local.arn, "sns", "quickread-*"),
+          format(local.arn, "cloudwatch", "alarm:quickread-*"),
+          "arn:aws:cloudwatch::${local.account}:dashboard/quickread",
           format(local.arn, "scheduler", "schedule/default/quickread-*"),
           "arn:aws:budgets::${local.account}:budget/quickread-*",
           format(local.arn, "resource-groups", "group/quickread"),
@@ -108,6 +119,39 @@ resource "aws_iam_role_policy" "deploy" {
         Effect   = "Allow"
         Action   = "logs:DescribeLogGroups"
         Resource = format(local.arn, "logs", "log-group:*")
+      },
+      {
+        Sid    = "AccountObservabilitySettings" # Transaction Search and model invocation logging have no resource ARN
+        Effect = "Allow"
+        Action = [
+          "xray:GetTraceSegmentDestination", "xray:UpdateTraceSegmentDestination",
+          "logs:PutResourcePolicy", "logs:DescribeResourcePolicies", "logs:DeleteResourcePolicy",
+          "bedrock:GetModelInvocationLoggingConfiguration", "bedrock:PutModelInvocationLoggingConfiguration",
+          "bedrock:DeleteModelInvocationLoggingConfiguration",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid      = "AdotLayer" # the AWS-published ADOT layer the Lambdas use
+        Effect   = "Allow"
+        Action   = "lambda:GetLayerVersion"
+        Resource = "arn:aws:lambda:${var.region}:615299751070:layer:AWSOpenTelemetryDistroPython:*"
+      },
+      {
+        Sid    = "LiveEvals" # make eval-live --publish after a deploy (job eval-live, opt-in)
+        Effect = "Allow"
+        Action = ["bedrock:InvokeModel"]
+        Resource = [
+          "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+          format(local.arn, "bedrock", "inference-profile/*"),
+        ]
+      },
+      {
+        Sid       = "EvalMetrics"
+        Effect    = "Allow"
+        Action    = "cloudwatch:PutMetricData"
+        Resource  = "*"
+        Condition = { StringEquals = { "cloudwatch:namespace" = "QuickRead/Evals" } }
       },
     ]
   })
