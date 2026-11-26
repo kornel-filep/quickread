@@ -23,7 +23,7 @@ Also make sure the Bedrock model in `model_id` is enabled for the account in `be
 ## Deploy
 
 ```bash
-make build                       # from the repo root: build/quickread.zip
+make build                       # from the repo root: build/quickread.zip (needs uv and Node 22+)
 cd infra
 tofu init -backend-config=backend.hcl
 tofu apply

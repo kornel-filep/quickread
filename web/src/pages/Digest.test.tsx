@@ -1,0 +1,76 @@
+import { render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, expect, test } from "vitest"
+
+import App from "@/App"
+import { at, item, mockApi } from "@/test-utils"
+
+const days = ["2026-11-26", "2026-11-25"]
+const latest = { day: days[0], digest: { intro: "Newest intro", items: [item(1), item(2)] } }
+const older = { day: days[1], digest: { intro: "Older intro", items: [item(3)] } }
+
+beforeEach(() => at("/"))
+
+test("shows the latest digest as cards with article links", async () => {
+  mockApi({ "GET digests": { body: { days, latest } } })
+  render(<App />)
+  expect(await screen.findByText("Newest intro")).toBeInTheDocument()
+  expect(screen.getAllByRole("listitem")).toHaveLength(2)
+  const card = screen.getAllByRole("listitem")[0]
+  expect(within(card).getByRole("link", { name: /Story 1/ })).toHaveAttribute("href", "https://news.example/1")
+  expect(within(card).getByText("Summary 1")).toBeInTheDocument()
+  expect(within(card).getByText("Reason 1")).toBeInTheDocument()
+  expect(within(card).getByText("Example News")).toBeInTheDocument()
+})
+
+test("picking an earlier day loads it and updates the URL", async () => {
+  mockApi({ "GET digests": { body: { days, latest } }, "GET digests/2026-11-25": { body: older } })
+  render(<App />)
+  await screen.findByText("Newest intro")
+  await userEvent.selectOptions(screen.getByLabelText("Earlier digests"), "2026-11-25")
+  expect(await screen.findByText("Older intro")).toBeInTheDocument()
+  expect(location.pathname).toBe("/digest/2026-11-25")
+  await userEvent.selectOptions(screen.getByLabelText("Earlier digests"), "2026-11-26")
+  expect(await screen.findByText("Newest intro")).toBeInTheDocument()
+  expect(location.pathname).toBe("/")
+})
+
+test("a digest URL opened directly shows that day", async () => {
+  mockApi({ "GET digests": { body: { days, latest } }, "GET digests/2026-11-25": { body: older } })
+  at("/digest/2026-11-25")
+  render(<App />)
+  expect(await screen.findByText("Older intro")).toBeInTheDocument()
+  expect(screen.queryByText("Newest intro")).not.toBeInTheDocument()
+})
+
+test("an unknown day says so", async () => {
+  mockApi({ "GET digests": { body: { days, latest } }, "GET digests/2020-01-01": { status: 404, body: { error: "No digest for that day." } } })
+  at("/digest/2020-01-01")
+  render(<App />)
+  expect(await screen.findByText("No digest for that day.")).toBeInTheDocument()
+})
+
+test("no digests yet shows the empty state with a way to the chat", async () => {
+  mockApi({ "GET digests": { body: { days: [], latest: null } } })
+  render(<App />)
+  expect(await screen.findByText("No digest yet")).toBeInTheDocument()
+  await userEvent.click(screen.getByRole("button", { name: "Open chat" }))
+  expect(location.pathname).toBe("/chat")
+})
+
+test("stored text is shown as text and non-web links are not linked", async () => {
+  const evil = item(9, { title: "<img src=x onerror=alert(1)>", url: "javascript:alert(1)", summary: "<b>bold</b>" })
+  mockApi({ "GET digests": { body: { days: [days[0]], latest: { day: days[0], digest: { intro: "<script>x</script>", items: [evil] } } } } })
+  render(<App />)
+  expect(await screen.findByText("<script>x</script>")).toBeInTheDocument()
+  expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeInTheDocument()
+  expect(screen.getByText("<b>bold</b>")).toBeInTheDocument()
+  expect(screen.queryByRole("link", { name: /img/ })).not.toBeInTheDocument()
+  expect(document.querySelector("img, script:not([src])")).toBeNull()
+})
+
+test("a session that expires sends you to sign-in", async () => {
+  mockApi({ "GET digests": { status: 401, body: { error: "sign in" } } })
+  render(<App />)
+  expect(await screen.findByLabelText("Password")).toBeInTheDocument()
+})
