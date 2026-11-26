@@ -4,6 +4,7 @@
 #                        second copy in the function would shadow the layer's (specs/006-observability-evals).
 #   build/agent.zip      the AgentCore Runtime (arm64 only): the same plus aws-opentelemetry-distro, which its entry
 #                        point `opentelemetry-instrument main.py` needs.
+#   build/canary.zip     the Synthetics canary: quickread/canary.py alone, as python/canary.py (specs/007-live-quality-evals).
 set -eu
 cd "$(dirname "$0")/.."
 rm -rf build && mkdir -p build/pkg
@@ -27,4 +28,5 @@ pack() { # pack <dir> <zip> <uv export args...>: install the locked wheels, add 
 }
 pack build/pkg quickread.zip
 pack build/agent agent.zip --group agent
+mkdir -p build/canary/python && cp quickread/canary.py build/canary/python/ && (cd build/canary && zip -qrX ../canary.zip python)
 ls -lh build/*.zip

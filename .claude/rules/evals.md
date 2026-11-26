@@ -5,6 +5,7 @@ paths:
   - "quickread/rank.py"
   - "quickread/digest.py"
   - "quickread/topics.py"
+  - "quickread/judge.py"
 ---
 
 # Golden dataset and evals (specs/006-observability-evals/contracts/evals.md)
@@ -20,4 +21,6 @@ paths:
 - `uv run python evals/offline.py` (part of `make check`) must pass. `make eval-live` needs AWS credentials
   with Bedrock; never claim live scores you did not run.
 - Bars live in `evals/offline.py` and `evals/live.py`. Lowering a bar needs the reason in the PR.
-- The judge model must differ from the model under test.
+- The judge model must differ from the model under test. `quickread/judge.py` holds the one judge prompt for the golden
+  live evals and the daily live judge (specs/007-live-quality-evals); changing it changes both, so run `make eval-live`
+  or say in the PR that live scores are unverified, and expect a step on the live-vs-golden dashboard chart.
