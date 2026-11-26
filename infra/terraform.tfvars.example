@@ -1,0 +1,11 @@
+email = "you@example.com"
+feeds = [
+  "https://hnrss.org/frontpage",
+  "https://blog.rust-lang.org/feed.xml",
+  "https://spacenews.com/feed/",
+  "https://www.electrek.co/feed/",
+  "https://feeds.arstechnica.com/arstechnica/index",
+]
+# region         = "eu-central-1"
+# bedrock_region = "eu-central-1"
+# model_id       = "anthropic.claude-opus-5-5"

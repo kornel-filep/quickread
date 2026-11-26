@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Space</title>
+<entry><title>Starship completes its first orbital refuelling test</title><link href="https://space.example/starship-refuel#comments"/>
+<updated>2026-11-26T05:00:00Z</updated><summary>SpaceX says the rocket transferred propellant between two vehicles in orbit for the first time.</summary></entry>
+<entry><title>Rust 2.0 roadmap published by the core team</title><link href="https://news.example/rust-2"/>
+<updated>2026-11-26T04:30:00Z</updated><summary>Same story via another feed, which should be removed as a duplicate of the first one.</summary></entry>
+</feed>

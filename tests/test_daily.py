@@ -1,0 +1,78 @@
+import pytest
+
+from conftest import sent_emails
+from test_collect import fake_fetch
+from quickread import collect, daily, digest as dg, topics as store
+
+
+@pytest.fixture
+def setup(aws, monkeypatch):
+    monkeypatch.setattr(collect, "fetch", fake_fetch)
+    monkeypatch.setattr(collect, "MAX_AGE", __import__("datetime").timedelta(days=36500))  # fixtures are dated; age is tested elsewhere
+    monkeypatch.setattr(daily, "today", lambda: "2026-11-26")
+    store.add_topic("Rust", "Technology", "interest", ["rust"], 2)
+    store.add_topic("Space", "Science", "interest", ["starship", "rocket"], 2)
+    store.add_topic("Crypto", "Finance", "not_interested", ["crypto"], 2)
+    calls = []
+
+    def agent(payload, session_id):
+        calls.append((payload, session_id))
+        c = payload["candidates"]
+        return {"digest": {"intro": "Two things today.", "items": [
+            {"url": u["url"], "summary": "Summary.", "reason": "Matches your topics.", "topic": u["topics"][0]} for u in c]}}
+    monkeypatch.setattr(daily.agents, "invoke_runtime", agent)
+    return calls
+
+
+def test_happy_path(setup):
+    out = daily.handler()
+    assert out == {"status": "sent", "day": "2026-11-26", "items": 3, "fallback": False}
+    payload, session_id = setup[0]
+    urls = [c["url"] for c in payload["candidates"]]
+    assert "https://news.example/crypto-rust" not in urls and "https://news.example/chef" not in urls
+    assert "https://news.example/de-rust" not in urls  # German item dropped
+    assert len(session_id) >= 33
+    [msg] = sent_emails()
+    assert msg.subject == "QuickRead 2026-11-26: 3 picks" and "Rust 2.0 roadmap" in msg.body
+    assert "Crypto exchange" not in msg.body
+
+
+def test_second_run_same_day_sends_nothing_and_items_not_repeated(setup, monkeypatch):
+    daily.handler()
+    assert daily.handler()["status"] == "already sent"
+    monkeypatch.setattr(daily, "today", lambda: "2026-11-27")
+    out = daily.handler()
+    assert out["items"] == 0  # everything was already sent yesterday
+    assert len(sent_emails()) == 2 and "Nothing new" in sent_emails()[1].body
+
+
+def test_agent_error_falls_back(setup, monkeypatch):
+    monkeypatch.setattr(daily.agents, "invoke_runtime", lambda p, s: {"digest": None, "error": "throttled"})
+    out = daily.handler()
+    assert out["fallback"] is True
+    assert "throttled" in sent_emails()[0].body
+
+
+def test_agent_exception_and_invalid_digest_fall_back(setup, monkeypatch):
+    def boom(p, s):
+        raise TimeoutError("read timeout")
+    monkeypatch.setattr(daily.agents, "invoke_runtime", boom)
+    assert daily.handler()["fallback"] is True
+    monkeypatch.setattr(daily, "today", lambda: "2026-11-27")
+    monkeypatch.setattr(collect, "fetch", lambda url, accept="": fake_fetch(url).replace(b"rust-2", b"rust-3"))
+    monkeypatch.setattr(daily.agents, "invoke_runtime", lambda p, s: {"digest": {"intro": "", "items": [{"url": "https://evil.example/", "summary": "s", "reason": "r", "topic": ""}]}})
+    assert daily.handler()["fallback"] is True
+
+
+def test_empty_catalogue(aws, monkeypatch):
+    monkeypatch.setattr(daily, "today", lambda: "2026-11-26")
+    assert daily.handler()["status"] == "no topics"
+    assert "no interest topics" in sent_emails()[0].body
+
+
+def test_failure_sends_notice_and_raises(setup, monkeypatch):
+    monkeypatch.setattr(daily.rank, "rank", lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        daily.handler()
+    assert "failed" in sent_emails()[0].subject
+    assert dg.get("2026-11-26") is None
