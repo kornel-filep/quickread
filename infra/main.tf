@@ -317,9 +317,6 @@ locals {
         TIMEZONE       = var.timezone
         MEMORY_BUCKET  = aws_s3vectors_vector_bucket.memory.vector_bucket_name
         BEDROCK_REGION = var.bedrock_region
-        FEEDS          = jsonencode(var.feeds)
-        EMAIL          = var.email
-        TIMEZONE       = var.timezone
         # rating links in the email (specs/007-digest-feedback): the web URL is looked up by name at send time, because
         # referencing aws_lambda_function_url.web here is a cycle through this for_each resource
         WEB_FUNCTION  = "quickread-web"
