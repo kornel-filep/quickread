@@ -47,32 +47,35 @@ def metrics(capsys):
     return [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
 
 
-def test_scores_a_sample_and_prints_metrics(llm, capsys, caplog):
+def test_scores_a_sample_and_prints_metrics(llm, capsys, caplog, monkeypatch):
     items = [stored_item(n) for n in range(8)]
     items[0]["summary"] = "Story 0 invented a moon base."
     items[1]["summary"] = "Story 1 shipped 7 times."  # 7 is in no source
     dg.store(DAY, {"intro": "Hi", "items": items, "fallback": False})
-    judge.random.seed(1)
+    picks = []
+    monkeypatch.setattr(judge.random, "sample", lambda pop, k: picks.append(k) or pop[:k])  # the first 5, deterministic
     with caplog.at_level(logging.WARNING):
         out = judge.handler({})
 
-    assert out["status"] == "scored" and out["judged"] == 5 and llm.model == judge.JUDGE_MODEL
-    sampled = {it["title"] for it in llm.items}
-    assert len(sampled) == 5 and sampled <= {f"Story {n}" for n in range(8)}
+    assert picks == [5] and out["status"] == "scored" and out["judged"] == 5 and llm.model == judge.JUDGE_MODEL
+    assert [it["title"] for it in llm.items] == [f"Story {n}" for n in range(5)]
     first = llm.items[0]
-    n = first["title"].split()[1]
-    assert f"Excerpt {n} says 42." in first["source_text"] and f"Full text of https://news.example/{n}" in first["source_text"]
+    assert first["source_text"] == "Excerpt 0 says 42.\nFull text of https://news.example/0."  # excerpt + refetched article
     assert first["key_facts"] == []
 
     [m] = metrics(capsys)
     names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
     assert names == {"LiveJudged": "Count", "LiveUnsupported": "Count", "LiveFaithfulness": "None", "LiveNumbersInSource": "None"}
-    unsupported = int("Story 0" in sampled)
-    assert (m["LiveJudged"], m["LiveUnsupported"], m["day"]) == (5, unsupported, DAY)
-    assert m["LiveFaithfulness"] == out["faithfulness"] == round((5 - unsupported) / 5, 3)
-    assert m["LiveNumbersInSource"] == round((5 - int("Story 1" in sampled)) / 5, 3)
-    if unsupported:
-        assert "unsupported summary https://news.example/0: claim not in source" in caplog.text
+    assert (m["LiveJudged"], m["LiveUnsupported"], m["LiveFaithfulness"], m["LiveNumbersInSource"], m["day"]) == (
+        5,
+        1,
+        0.8,
+        0.8,
+        DAY,
+    )
+    assert out["faithfulness"] == 0.8
+    assert "unsupported summary https://news.example/0: claim not in source" in caplog.text
+    assert "numbers not in source https://news.example/1: ['7']" in caplog.text
 
 
 def test_small_digest_is_judged_whole_and_dead_links_keep_the_excerpt(llm, monkeypatch, capsys):

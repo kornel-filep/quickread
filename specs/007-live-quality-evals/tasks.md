@@ -70,7 +70,7 @@ quickread-judge` (quickstart.md step 1).
   replication, etc.)
 - [X] T019 [P] infra/README.md: retention loop covers `/aws/lambda/cwsyn-quickread-web-*`; how to run the judge by
   hand; infra/ci re-apply note. specs/006-observability-evals/contracts/telemetry.md: pointer to 007
-- [ ] T020 `make check` green; `/ponytail-review` on the diff
+- [X] T020 `make check` green; `/ponytail-review` on the diff
 
 ## Dependencies
 
