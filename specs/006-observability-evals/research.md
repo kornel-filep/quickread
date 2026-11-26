@@ -95,3 +95,19 @@ Facts checked on 2026-11-26 in this session (no AWS credentials: docs, provider 
 - Keep Amazon Nova Pro (`eu.amazon.nova-pro-v1:0`) through Converse with a forced tool call, as `evals/live.py`
   already does. Bedrock Evaluations jobs are asynchronous (minutes, S3 in/out) and suit a scheduled report,
   not a per-merge gate: Story 5.
+
+## R11. Monthly cost estimate (FR-022, list prices from memory, not checked against the AWS calculator)
+
+| item | volume | estimate |
+|---|---|---|
+| Custom metrics | 8 `QuickRead` + 11 `QuickRead/Evals`; 10 are free | ~2.70 USD |
+| Alarms | 5 standard (10 free) | 0-0.50 USD |
+| Dashboard | 1 (3 free) | 0 USD |
+| Spans (Transaction Search, logs ingestion) and invocation logs | a few MB a month | < 0.10 USD |
+| X-Ray / Application Signals | a few hundred requests a day | < 0.50 USD |
+| **Infrastructure total** | | **~1-4 USD** |
+| Live golden run | ~400k input + 50k output tokens on Nova 2 Lite, small judge calls on Nova Pro | ~0.30 USD per run |
+
+So the < 5 USD target holds for the infrastructure plus a handful of live runs; with `LIVE_EVALS=true` and many
+merges a month the evals dominate. That is why the CI job is opt-in, and the existing monthly budget alert stays
+the backstop. Verify in Cost Explorer (tag `Project=quickread`) a month after the deploy.

@@ -86,3 +86,8 @@
 
 All of Stories 1-4 ship in this PR (spec assumption). Story 5 is the next PR after the live checks in
 quickstart.md pass.
+
+## Phase 8: Convergence
+
+- [X] T032 Set 30-day retention on the AWS-created log groups (`aws/spans`, `/aws/application-signals/data`, the runtime's `/aws/bedrock-agentcore/runtimes/…`) with a documented one-time CLI step in infra/README.md and a `shortcut:` note in infra/observability.tf, since importing them would conflict with the services that create them per FR-023 (partial)
+- [X] T033 Record the monthly cost estimate (custom metrics, alarms, dashboard, spans, invocation logs, live evals) in specs/006-observability-evals/research.md per FR-022 (partial)

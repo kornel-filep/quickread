@@ -86,8 +86,18 @@ cd infra/ci && tofu init -backend-config=../backend.hcl -backend-config=key=quic
 aws application-signals start-discovery --region eu-central-1
 ```
 
-After the deploy: confirm the "AWS Notification - Subscription Confirmation" email so alarms reach you. If the first
-apply fails on `aws_bedrock_model_invocation_logging_configuration` with a permissions error, the new role had not
+After the deploy: confirm the "AWS Notification - Subscription Confirmation" email so alarms reach you, and once
+the first traces exist, cap the log groups that AWS services create themselves (OpenTofu cannot own them without
+fighting the service that creates them):
+
+```bash
+for g in aws/spans /aws/application-signals/data $(aws logs describe-log-groups --region eu-central-1 \
+    --log-group-name-prefix /aws/bedrock-agentcore/runtimes/quickread_agents --query 'logGroups[].logGroupName' --output text); do
+  aws logs put-retention-policy --region eu-central-1 --log-group-name "$g" --retention-in-days 30
+done
+```
+
+If the first apply fails on `aws_bedrock_model_invocation_logging_configuration` with a permissions error, the new role had not
 propagated yet: re-run the deploy.
 
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well

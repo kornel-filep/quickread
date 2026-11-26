@@ -26,6 +26,8 @@ resource "aws_cloudwatch_log_resource_policy" "xray_spans" {
   })
 }
 
+# shortcut: aws/spans and /aws/application-signals/data are created by X-Ray, not here, so their retention is set once
+# by hand (infra/README.md, Observability); import them if that step is ever forgotten twice.
 resource "aws_xray_trace_segment_destination" "logs" {
   destination = "CloudWatchLogs"
   depends_on  = [aws_cloudwatch_log_resource_policy.xray_spans]
