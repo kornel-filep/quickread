@@ -23,7 +23,7 @@ Also make sure the Bedrock model in `model_id` is enabled for the account in `be
 ## Deploy
 
 ```bash
-make build                       # from the repo root: build/quickread.zip (needs uv and Node 22+)
+make build                       # from the repo root: build/quickread.zip + build/agent.zip (needs uv and Node 22+)
 cd infra
 tofu init -backend-config=backend.hcl
 tofu apply
@@ -66,6 +66,32 @@ Then in GitHub, **Settings → Secrets and variables → Actions**:
   changes). The bucket in `backend.hcl` is derived from the account at run time.
 
 Start the first deploy from **Actions → check → Run workflow** on `main`.
+
+## Observability (specs/006-observability-evals)
+
+`observability.tf` turns on CloudWatch Transaction Search and Bedrock model invocation logging (both are account and
+region settings), creates the SNS topic `quickread-alerts` with five alarms and the `quickread` dashboard. The
+Lambdas run with the ADOT layer (`adot_layer_arn`), X-Ray active tracing and JSON logs; the runtime starts under
+`opentelemetry-instrument`.
+
+Before the merge that introduced this (from a machine with admin credentials):
+
+```bash
+# 1. the ADOT layer version: if it differs from adot_layer_arn's default, set adot_layer_arn in terraform.tfvars + TFVARS
+aws lambda list-layer-versions --layer-name AWSOpenTelemetryDistroPython --region eu-central-1 \
+  --query 'LayerVersions[0].[LayerVersionArn,CompatibleArchitectures,CompatibleRuntimes]'
+# 2. the deploy role needs the new permissions (CI cannot change its own role)
+cd infra/ci && tofu init -backend-config=../backend.hcl -backend-config=key=quickread/ci.tfstate && tofu apply
+# 3. once per account: let Application Signals discover services (no OpenTofu resource exists for this)
+aws application-signals start-discovery --region eu-central-1
+```
+
+After the deploy: confirm the "AWS Notification - Subscription Confirmation" email so alarms reach you. If the first
+apply fails on `aws_bedrock_model_invocation_logging_configuration` with a permissions error, the new role had not
+propagated yet: re-run the deploy.
+
+Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
+under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
 
 ## Find every resource
 
