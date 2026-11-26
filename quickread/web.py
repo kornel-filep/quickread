@@ -14,7 +14,7 @@ from pathlib import Path
 
 import boto3
 
-from quickread import agents, audio, digest as dg, obs, topics as store
+from quickread import agents, audio, digest as dg, feedback, obs, topics as store
 
 SESSION_SECONDS = 7 * 86400
 STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/build.sh
@@ -106,11 +106,16 @@ def api(method, path, data, sid):
         return respond(204, cookies=[f"session=; Max-Age=0; {COOKIE}"])
     if path == "/api/digests" and method == "GET":
         days = dg.recent_days()
-        return respond(200, {"days": days, "latest": {"day": days[0], "digest": with_audio(dg.get(days[0]))} if days else None})
+        latest = {"day": days[0], "digest": with_audio(dg.get(days[0])), "feedback": feedback.for_day(days[0])} if days else None
+        return respond(200, {"days": days, "latest": latest})
     m = re.fullmatch(r"/api/digests/(\d{4}-\d{2}-\d{2})", path)
     if m and method == "GET":
         d = dg.get(m[1])
-        return respond(200, {"day": m[1], "digest": with_audio(d)}) if d else respond(404, {"error": "No digest for that day."})
+        if not d:
+            return respond(404, {"error": "No digest for that day."})
+        return respond(200, {"day": m[1], "digest": with_audio(d), "feedback": feedback.for_day(m[1])})
+    if path == "/api/feedback" and method == "POST":
+        return rate(data, "web")
     if path == "/api/topics" and method == "GET":
         topics = [{k: t[k] for k in ("id", "name", "category", "kind", "weight", "keywords")} for t in store.list_topics()]
         history = [
@@ -135,6 +140,16 @@ def api(method, path, data, sid):
             obs.emf({"ChatFailed": 1}, reason=failure)  # the reason only: never the message, cookie or password
         return respond(200, {"reply": reply})
     return respond(404, {"error": "Not found."})
+
+
+def rate(data, channel):
+    """Save one rating (specs/007-digest-feedback/contracts/web-api.md)."""
+    day, item, rating = data.get("day"), data.get("item"), data.get("rating")
+    try:
+        story = feedback.record(day, item, rating, channel)
+    except feedback.FeedbackError as e:
+        return respond(e.status, {"error": str(e)})
+    return respond(200, {"day": day, "item": item, "rating": rating, "title": story["title"]})
 
 
 def handler(event, context=None):
@@ -165,6 +180,13 @@ def handler(event, context=None):
         if isinstance(password, str) and hmac.compare_digest(password.encode(), secret()["password"].encode()):
             return respond(204, cookies=[f"session={new_session()}; Max-Age={SESSION_SECONDS}; {COOKIE}"])
         return respond(401, {"error": "Wrong password."})
+
+    if path == "/api/rate" and method == "POST":
+        # From an email link: no session (SameSite=Strict cookies are not sent from a mail app), the signature is the proof.
+        args = (data.get("day"), data.get("item"), data.get("rating"))
+        if not feedback.valid(secret()["cookie_key"], *args, data.get("sig")):
+            return respond(403, {"error": "This rating link is not valid."})
+        return rate(data, "email")
 
     cookies = dict(c.split("=", 1) for c in event.get("cookies", []) if "=" in c)
     sid = session_id(cookies.get("session"))

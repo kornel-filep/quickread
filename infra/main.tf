@@ -91,6 +91,42 @@ resource "aws_s3_object" "agent_code" {
   depends_on  = [aws_s3_bucket_versioning.code]
 }
 
+# ---------------------------------------------------------------- Bedrock guardrail (specs/007-bedrock-guardrails)
+
+# The agents call it through ApplyGuardrail: prompt-attack screening of feed text, read articles and chat messages
+# before the model sees them, and contextual grounding of each summary against its article. No PII, topic, word or
+# harmful-content filters (owner's choice).
+resource "aws_bedrock_guardrail" "agents" {
+  region                    = var.bedrock_region # ApplyGuardrail goes to the endpoint the agents already call
+  name                      = "quickread"
+  description               = "QuickRead agents: prompt attacks in untrusted text, grounding of summaries"
+  blocked_input_messaging   = "Held back: this text contains instructions aimed at AI."
+  blocked_outputs_messaging = "Held back: this summary is not supported by its article."
+
+  content_policy_config {
+    filters_config {
+      type            = "PROMPT_ATTACK"
+      input_strength  = "HIGH"
+      output_strength = "NONE" # input-only filter
+    }
+    tier_config {
+      tier_name = "STANDARD" # more robust prompt-attack detection than CLASSIC; needs the cross-region profile
+    }
+  }
+
+  contextual_grounding_policy_config {
+    filters_config {
+      type      = "GROUNDING"
+      threshold = 0.7 # AWS's suggested start; tune with make eval-live (grounding rows)
+    }
+  }
+
+  cross_region_config {
+    # EU geography: eu-central-1 routes to eu-central-1, eu-west-1, eu-west-3, eu-north-1; no extra cost
+    guardrail_profile_identifier = "arn:aws:bedrock:${var.bedrock_region}:${local.account}:guardrail-profile/eu.guardrail.v1:0"
+  }
+}
+
 # ---------------------------------------------------------------- audio digest (specs/007-polly-audio-digest)
 
 # Polly writes one MP3 per digest here; the web view hands out 1-hour presigned GET URLs. Kept as long as digests.
@@ -166,6 +202,11 @@ data "aws_iam_policy_document" "agent" {
     ]
   }
   statement {
+    # the guardrail, and its EU profile in each region it routes to
+    actions   = ["bedrock:ApplyGuardrail"]
+    resources = [aws_bedrock_guardrail.agents.guardrail_arn, "arn:aws:bedrock:*:${local.account}:guardrail-profile/eu.guardrail.v1:0"]
+  }
+  statement {
     actions   = ["s3:GetObject", "s3:GetObjectVersion"]
     resources = ["${aws_s3_bucket.code.arn}/*"]
   }
@@ -212,6 +253,9 @@ resource "aws_bedrockagentcore_agent_runtime" "agents" {
     TABLE_NAME     = aws_dynamodb_table.main.name
     MODEL_ID       = var.model_id
     BEDROCK_REGION = var.bedrock_region
+    GUARDRAIL_ID   = aws_bedrock_guardrail.agents.guardrail_id
+    # shortcut: the working draft, i.e. what tofu last applied; publish numbered versions if rollbacks are ever needed
+    GUARDRAIL_VERSION = aws_bedrock_guardrail.agents.version
   }
 
   depends_on = [aws_iam_role_policy.agent]
@@ -240,20 +284,24 @@ locals {
       timeout = 900
       memory  = 512
       env = {
-        FEEDS        = jsonencode(var.feeds)
-        EMAIL        = var.email
-        TIMEZONE     = var.timezone
-        AUDIO_BUCKET = aws_s3_bucket.audio.id
+        FEEDS    = jsonencode(var.feeds)
+        EMAIL    = var.email
+        TIMEZONE = var.timezone
+        # rating links in the email (specs/007-digest-feedback): the web URL is looked up by name at send time, because
+        # referencing aws_lambda_function_url.web here is a cycle through this for_each resource
+        WEB_FUNCTION  = "quickread-web"
+        WEB_SECRET_ID = aws_secretsmanager_secret.web.id
+        AUDIO_BUCKET  = aws_s3_bucket.audio.id
       }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
         { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn] },
+        { actions = ["lambda:GetFunctionUrlConfig"], resources = ["${format(local.arn_pfx, "lambda")}:function:quickread-web"] },
+        { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         local.invoke_runtime,
         # audio digest: Polly synthesis tasks have no resource ARN; Polly writes the MP3 with this role's s3:PutObject
         { actions = ["polly:StartSpeechSynthesisTask", "polly:GetSpeechSynthesisTask"], resources = ["*"] },
         { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] },
-        # the email links to the web view; tofu cannot pass its URL here without a dependency cycle
-        { actions = ["lambda:GetFunctionUrlConfig"], resources = ["${format(local.arn_pfx, "lambda")}:function:quickread-web"] },
       ]
     }
     web = {
@@ -263,6 +311,11 @@ locals {
       env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id, AUDIO_BUCKET = aws_s3_bucket.audio.id }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
+        # owner ratings only: the web view must not be able to overwrite topics or digests
+        {
+          actions    = ["dynamodb:PutItem"], resources = [aws_dynamodb_table.main.arn]
+          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK"] }]
+        },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] }, # presigned audio URLs
         local.invoke_runtime,
@@ -293,6 +346,14 @@ data "aws_iam_policy_document" "fn" {
     content {
       actions   = statement.value.actions
       resources = statement.value.resources
+      dynamic "condition" {
+        for_each = try(statement.value.conditions, [])
+        content {
+          test     = condition.value.test
+          variable = condition.value.variable
+          values   = condition.value.values
+        }
+      }
     }
   }
 }

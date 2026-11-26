@@ -101,6 +101,11 @@ If the first apply fails on `aws_xray_trace_segment_destination` with AccessDeni
 the `TransactionSearchLogGroups` statement: re-apply it. If it fails on `aws_bedrock_model_invocation_logging_configuration` with a permissions error, the new role had not
 propagated yet: re-run the deploy.
 
+Guardrail (specs/007-bedrock-guardrails): re-apply `infra/ci` before the first deploy that creates it (statement
+`Guardrail`). Before/after on the golden set: `make eval-live`, then
+`GUARDRAIL_ID=$(tofu -chdir=infra output -raw guardrail_id) make eval-live`. The CI `eval-live` job runs without the
+guardrail (it has no state access to read the id).
+
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
 under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
 

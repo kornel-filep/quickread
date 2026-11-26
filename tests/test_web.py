@@ -42,6 +42,7 @@ def cookie(aws):
         ("GET", "/api/digests/2026-11-26"),
         ("GET", "/api/topics"),
         ("POST", "/api/chat"),
+        ("POST", "/api/feedback"),
         ("POST", "/api/logout"),
         ("GET", "/api/nope"),
     ],
@@ -216,3 +217,50 @@ def test_failed_chat_emits_a_metric_without_secrets(cookie, monkeypatch, capsys)
     assert [(m["ChatFailed"], m["reason"]) for m in lines] == [(1, "ConnectionError"), (1, "agent")]
     raw = json.dumps(lines)
     assert PASSWORD not in raw and cookie not in raw and "secret message" not in raw
+
+
+def test_rating_from_email_link_needs_no_session_but_a_valid_signature(aws, capsys):
+    from quickread import feedback
+
+    item = {"title": "Story", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "topic": "t"}
+    dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [item]})
+    good = {"day": "2026-11-26", "item": 0, "rating": "up", "sig": feedback.sig("k" * 32, "2026-11-26", 0, "up")}
+    for bad in [
+        {**good, "rating": "down"},
+        {**good, "item": 1},
+        {**good, "sig": "0" * 32},
+        {k: good[k] for k in ("day", "item", "rating")},
+    ]:
+        resp = req("POST", "/api/rate", bad)
+        assert resp["statusCode"] == 403 and body(resp)["error"] == "This rating link is not valid."
+    assert feedback.for_day("2026-11-26") == {}
+    resp = req("POST", "/api/rate", good)
+    assert resp["statusCode"] == 200 and body(resp) == {"day": "2026-11-26", "item": 0, "rating": "up", "title": "Story"}
+    assert feedback.for_day("2026-11-26") == {"0": "up"}
+    other = {"day": "2026-11-20", "item": 0, "rating": "up", "sig": feedback.sig("k" * 32, "2026-11-20", 0, "up")}
+    assert req("POST", "/api/rate", other)["statusCode"] == 404
+    assert req("POST", "/api/rate", good, content_type="text/plain")["statusCode"] == 415
+    assert "k" * 32 not in capsys.readouterr().out
+
+
+def test_rating_in_web_view(cookie):
+    item = {"title": "Story", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "topic": "t"}
+    dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [item, item]})
+    assert req("POST", "/api/feedback", {"day": "2026-11-26", "item": 1, "rating": "down"})["statusCode"] == 401
+    resp = req("POST", "/api/feedback", {"day": "2026-11-26", "item": 1, "rating": "down"}, cookie=cookie)
+    assert resp["statusCode"] == 200 and body(resp)["rating"] == "down"
+    assert req("POST", "/api/feedback", {"day": "2026-11-26", "item": 1, "rating": "x"}, cookie=cookie)["statusCode"] == 400
+    assert req("POST", "/api/feedback", {"day": "2026-11-26", "item": 5, "rating": "up"}, cookie=cookie)["statusCode"] == 404
+    assert body(req("GET", "/api/digests", cookie=cookie))["latest"]["feedback"] == {"1": "down"}
+    assert body(req("GET", "/api/digests/2026-11-26", cookie=cookie))["feedback"] == {"1": "down"}
+
+
+def test_opening_a_rating_link_only_serves_the_page(aws, built):
+    """A mail scanner that fetches the link without running scripts saves nothing (FR-003)."""
+    from quickread import feedback
+
+    item = {"title": "Story", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "topic": "t"}
+    dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [item]})
+    resp = req("GET", f"/rate/2026-11-26/0/up/{feedback.sig('k' * 32, '2026-11-26', 0, 'up')}")
+    assert resp["statusCode"] == 200 and "<title>QuickRead" in text(resp)
+    assert feedback.for_day("2026-11-26") == {}

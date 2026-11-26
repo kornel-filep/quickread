@@ -21,7 +21,8 @@ storing the digest, inside a try/except so audio can never stop the email. The e
   minutes). Only `completed` sets `digest["audio"]`; `failed` or the deadline raises, and the run counts it.
 - **Web URL in the email**: the daily Lambda cannot get the Function URL through its environment (the web
   Function URL depends on the `fn` resource that the daily function is part of, which would be a cycle), so it
-  reads it once at run time with `lambda:GetFunctionUrlConfig` on `quickread-web` only.
+  reads it once at run time with `lambda:GetFunctionUrlConfig` on `quickread-web` only. After merging main this
+  reuses `feedback.web_url()` and its IAM statement from specs/007-digest-feedback, which solved the same problem.
 - **Presigned URL host**: the S3 client uses the regional endpoint with virtual-host addressing, so the URL
   is `https://<bucket>.s3.eu-central-1.amazonaws.com/...` (the global endpoint can 307-redirect for new
   buckets, which breaks the signature). The web page's CSP gains `media-src` for exactly that host.
@@ -55,4 +56,3 @@ storing the digest, inside a try/except so audio can never stop the email. The e
 | Addition | Why | Simpler option rejected |
 |---|---|---|
 | S3 bucket `quickread-audio-*` | Polly async writes to S3; the code bucket is for build artifacts and is `force_destroy` | putting audio in the code bucket mixes data with artifacts CI recreates |
-| `lambda:GetFunctionUrlConfig` call | the email needs the web URL and tofu cannot pass it without a cycle | splitting `fn` into two resources is a bigger infra change |

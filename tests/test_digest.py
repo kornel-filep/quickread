@@ -81,3 +81,13 @@ def test_send(aws):
     dg.send("subj", "<p>x</p>", "x")
     [msg] = sent_emails()
     assert msg.destinations["ToAddresses"] == [EMAIL] and msg.subject == "subj"
+
+
+def test_render_rating_links_only_when_given():
+    d, _ = dg.validate({"intro": "hi", "items": [item()]}, CANDS, TOPICS)
+    _, html, text = dg.render(d, "2026-11-26")
+    assert "Useful" not in html and "Useful" not in text
+    _, html, text = dg.render(d, "2026-11-26", lambda i, r: f"https://w.example/rate/{i}/{r}?a=1&b=2")
+    assert 'href="https://w.example/rate/0/up?a=1&amp;b=2">👍 Useful' in html
+    assert 'href="https://w.example/rate/0/down?a=1&amp;b=2">👎 Not for me' in html
+    assert "👍 Useful: https://w.example/rate/0/up?a=1&b=2" in text

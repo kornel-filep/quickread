@@ -170,6 +170,15 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "arn:aws:lambda:${var.region}:615299751070:layer:AWSOpenTelemetryDistroPython:*"
       },
       {
+        Sid    = "Guardrail" # specs/007-bedrock-guardrails; STANDARD tier also needs the EU guardrail profile
+        Effect = "Allow"
+        Action = [
+          "bedrock:CreateGuardrail", "bedrock:UpdateGuardrail", "bedrock:DeleteGuardrail", "bedrock:GetGuardrail",
+          "bedrock:ListGuardrails", "bedrock:TagResource", "bedrock:UntagResource", "bedrock:ListTagsForResource",
+        ]
+        Resource = [format(local.arn, "bedrock", "guardrail/*"), format(local.arn, "bedrock", "guardrail-profile/eu.guardrail.v1:0")]
+      },
+      {
         Sid    = "LiveEvals" # make eval-live --publish after a deploy (job eval-live, opt-in)
         Effect = "Allow"
         Action = ["bedrock:InvokeModel"]

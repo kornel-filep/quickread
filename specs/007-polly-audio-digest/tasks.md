@@ -8,7 +8,7 @@
 - [x] T006 `quickread/web.py`: `audio_url` on returned digests, CSP `media-src` for the bucket host (FR-005)
 - [x] T007 [P] `tests/test_web.py`: audio_url present / absent, CSP
 - [x] T008 `web/src/api.ts`, `web/src/pages/Digest.tsx`: audio player; `Digest.test.tsx`
-- [x] T009 `infra/main.tf`: audio bucket (private, SSE, public access blocked), IAM for daily (Polly, PutObject, GetFunctionUrlConfig) and web (GetObject), env `AUDIO_BUCKET`; `.checkov.yaml` reasons; tofu test (FR-002)
+- [x] T009 `infra/main.tf`: audio bucket (private, SSE, public access blocked), IAM for daily (Polly, PutObject; the web URL lookup comes from specs/007-digest-feedback) and web (GetObject), env `AUDIO_BUCKET`; `.checkov.yaml` reasons; tofu test (FR-002)
 - [x] T010 `infra/observability.tf` dashboard + `contracts/telemetry.md`: `AudioFailed`
 - [x] T011 README status line; `make check` (SC-001)
 - [ ] T012 Deploy and live check of the email link and player (SC-002), or list as unverified

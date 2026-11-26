@@ -84,3 +84,34 @@ test("a session that expires sends you to sign-in", async () => {
   render(<App />)
   expect(await screen.findByLabelText("Password")).toBeInTheDocument()
 })
+
+test("shows saved ratings and switches one", async () => {
+  const calls = mockApi({
+    "GET digests": { body: { days, latest: { ...latest, feedback: { "1": "up" } } } },
+    "POST feedback": { body: { day: days[0], item: 0, rating: "down", title: "Story 1" } },
+  })
+  render(<App />)
+  await screen.findByText("Newest intro")
+  const [first, second] = screen.getAllByRole("listitem")
+  expect(within(second).getByRole("button", { name: "Useful" })).toHaveAttribute("aria-pressed", "true")
+  expect(within(first).getByRole("button", { name: "Useful" })).toHaveAttribute("aria-pressed", "false")
+  await userEvent.click(within(first).getByRole("button", { name: "Not for me" }))
+  expect(within(first).getByRole("button", { name: "Not for me" })).toHaveAttribute("aria-pressed", "true")
+  expect(calls.find((c) => c.route === "POST feedback")?.body).toEqual({ day: days[0], item: 0, rating: "down" })
+  await userEvent.click(within(second).getByRole("button", { name: "Useful" })) // already the rating: nothing sent
+  expect(calls.filter((c) => c.route === "POST feedback")).toHaveLength(1)
+})
+
+test("a rating that fails to save is put back and explained", async () => {
+  mockApi({
+    "GET digests": { body: { days, latest: { ...latest, feedback: { "0": "up" } } } },
+    "POST feedback": { status: 500, body: { error: "Internal error" } },
+  })
+  render(<App />)
+  await screen.findByText("Newest intro")
+  const first = screen.getAllByRole("listitem")[0]
+  await userEvent.click(within(first).getByRole("button", { name: "Not for me" }))
+  expect(await screen.findByRole("alert")).toHaveTextContent("Rating not saved: Internal error")
+  expect(within(first).getByRole("button", { name: "Useful" })).toHaveAttribute("aria-pressed", "true")
+  expect(within(first).getByRole("button", { name: "Not for me" })).toHaveAttribute("aria-pressed", "false")
+})

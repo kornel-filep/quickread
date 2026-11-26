@@ -67,8 +67,3 @@ def url(key):
     return s3.generate_presigned_url(
         "get_object", Params={"Bucket": os.environ["AUDIO_BUCKET"], "Key": key}, ExpiresIn=URL_SECONDS
     )
-
-
-def web_url():
-    """The web view's Function URL (ends with '/'). Read at run time: tofu cannot pass it to the daily Lambda."""
-    return boto3.client("lambda").get_function_url_config(FunctionName="quickread-web")["FunctionUrl"]
