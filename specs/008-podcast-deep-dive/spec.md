@@ -40,7 +40,9 @@ faithfulness to its article.
 
 ### Edge Cases
 
-- Digest with stories in only one or two topics: one segment per topic (1 or 2 segments).
+- Digest with stories in only one or two topics: still 2-3 segments, covering every topic before one repeats
+  (found live on 2026-11-26: all 10 stories were "Electric vehicles" and the first rule gave a one-story episode).
+  Only a one-story digest gets one segment.
 - Fallback digest (digest agent unavailable): skip the podcast agent, read the digest.
 - The run is already slow (over 4 minutes before the podcast step): skip the podcast agent so the Lambda cannot time out.
 - Article cannot be read or is withheld by the guardrail: the agent uses the story's summary (and says less).
@@ -50,8 +52,9 @@ faithfulness to its article.
 
 - **FR-001**: A `podcast` agent on the existing runtime takes the day's digest stories and the reader's topics, may
   read up to 3 full articles of those stories, and submits an intro, 2-3 segments (one story each) and an outro.
-- **FR-002**: Validation: segments name digest stories, each once, each from a different topic; the number of
-  segments is between min(2, topics) and min(3, topics); each segment is 150-3,000 characters; the whole script is at
+- **FR-002**: Validation: segments name digest stories, each once; the number of segments is between
+  min(2, stories) and min(3, stories), and they cover min(segments, topics) different topics (a topic repeats only
+  when the day has fewer topics than segments); each segment is 150-3,000 characters; the whole script is at
   most 10,000 characters; no links; no number that is not in the story's title, summary or read article; no
   non-interest keyword. Invalid scripts go back to the model (3 tries).
 - **FR-003**: With a guardrail, each segment must be grounded in its story's sources (as summaries are).

@@ -27,10 +27,10 @@ def validate(script, items, topics, sources=None):
         return None, ["the podcast must be an object with 'intro', 'segments' and 'outro'"]
     by_url = {it["url"]: it for it in items}
     n_topics = len({topic_of(it) for it in items})
-    lo, hi = min(2, n_topics), min(MAX_SEGMENTS, n_topics)
+    lo, hi = min(2, len(by_url)), min(MAX_SEGMENTS, len(by_url))
     raw = script.get("segments")
     if not isinstance(raw, list) or not lo <= len(raw) <= hi:
-        return None, [f"segments must be a list of {lo}-{hi} entries, one story each from a different topic"]
+        return None, [f"segments must be a list of {lo}-{hi} entries, one story each"]
     intro, outro = str(script.get("intro") or "").strip(), str(script.get("outro") or "").strip()
     errors, segments, used_topics = [], [], set()
     if not 1 <= len(intro) <= INTRO_CHARS:
@@ -45,8 +45,8 @@ def validate(script, items, topics, sources=None):
         if not item:
             errors.append(f"segment {i}: url is not one of today's stories")
             continue
-        if topic_of(item) in used_topics:
-            errors.append(f"segment {i}: another segment already covers the topic '{item.get('topic')}'")
+        if item["url"] in {s["url"] for s in segments}:
+            errors.append(f"segment {i}: another segment already covers this story")
             continue
         used_topics.add(topic_of(item))
         if not SEGMENT_CHARS[0] <= len(body) <= SEGMENT_CHARS[1]:
@@ -56,6 +56,9 @@ def validate(script, items, topics, sources=None):
                 f"segment {i}: numbers {list(dict.fromkeys(missing))} are not in this story's article; say only what it says"
             )
         segments.append({"url": item["url"], "title": item["title"], "topic": item.get("topic", ""), "script": body})
+    if len(used_topics) < min(len(segments), n_topics):  # a topic repeats only on a day with fewer topics
+        errors.append(f"the segments must cover {min(len(segments), n_topics)} different topics; repeat a topic only "
+                      "when today has fewer topics than segments")  # fmt: skip
     if sources is not None and (missing := dg.numbers_missing(f"{intro} {outro}", "\n".join(sources.values()))):
         errors.append(f"intro/outro: numbers {list(dict.fromkeys(missing))} are not in any article")
     spoken = " ".join([intro, outro, *(s["script"] for s in segments)])

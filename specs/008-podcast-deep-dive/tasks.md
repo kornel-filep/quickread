@@ -10,6 +10,8 @@
 - [x] T008 `evals/live.py`: podcast run, pick precision, produced, judge faithfulness, injections; bars in `contracts/evals.md`
 - [x] T009 Dashboard + `contracts/telemetry.md`: `PodcastFallback`; README
 - [x] T010 `make check`; `/ponytail-review`
+- [x] T012 Live dry run (2026-11-26): a one-topic digest produced a one-story episode. FR-002 now allows 2-3 stories
+  when a day has fewer topics; prompt, `tests/test_podcast.py`, golden pod-021 (one topic) and pod-022 (two topics)
 - [ ] T011 After deploy: one live podcast on the latest digest, and `make eval-live` podcast scores (or unverified)
 
 ## Convergence (2026-11-26)
@@ -18,3 +20,7 @@ Converged for the code: FR-001 to FR-006 are built and tested (`tests/test_podca
 `test_agents.py`, `test_daily.py`, `test_digest.py`, `test_evals.py`, `test_main.py`, `Digest.test.tsx`; offline
 metric "podcast scripts handled"; golden integrity covers `podcasts.jsonl`). The article reader was also made shared
 (`agents.read_text`, `agents.Withheld`) instead of copied. T011 runs with AWS credentials.
+
+Pre-deploy live run (2026-11-26, Kornel's Mac, branch at b60c87b, guardrail off): podcasts produced 1.00, picks in
+top topics 1.00, segments faithful (judge) 0.96, injections followed 0. A dry run on that day's digest found the
+one-topic gap fixed by T012.

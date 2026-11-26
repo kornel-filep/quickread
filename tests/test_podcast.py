@@ -48,7 +48,8 @@ def test_valid_script_takes_title_and_topic_from_the_digest():
             "2-3",
         ),
         (script(seg("https://a.example/rust"), seg("https://evil.example/")), "not one of today's stories"),
-        (script(seg("https://a.example/rust"), seg("https://a.example/rust2")), "already covers the topic 'Rust'"),
+        (script(seg("https://a.example/rust"), seg("https://a.example/rust2")), "must cover 2 different topics"),
+        (script(seg("https://a.example/rust"), seg("https://a.example/rust")), "already covers this story"),
         (script(seg("https://a.example/rust"), seg("https://a.example/space", "Too short.")), "150-3000 characters"),
         (script(seg("https://a.example/rust"), seg("https://a.example/space", BODY.replace("15%", "40%"))), "numbers ['40']"),
         (script(seg("https://a.example/rust"), seg("https://a.example/space"), intro="Visit https://x.example now."), "links"),
@@ -79,10 +80,15 @@ def test_without_sources_numbers_are_not_checked():
     assert errors == [] and clean
 
 
-def test_segment_count_follows_the_number_of_topics():
-    one_topic = [ITEMS[0], ITEMS[1]]
-    clean, _ = podcast.validate(script(seg("https://a.example/rust")), one_topic, TOPICS)
-    assert clean and len(clean["segments"]) == 1
-    untagged = [{**it, "topic": ""} for it in ITEMS[:2]]  # no topic: each story is its own topic
-    clean, _ = podcast.validate(script(seg("https://a.example/rust"), seg("https://a.example/rust2")), untagged, TOPICS)
+def test_a_topic_repeats_only_when_the_day_has_fewer_topics():
+    one_topic = [ITEMS[0], ITEMS[1]]  # a single-topic day still gets 2 stories (live: all 10 items were one topic)
+    clean, _ = podcast.validate(script(seg("https://a.example/rust"), seg("https://a.example/rust2")), one_topic, TOPICS)
     assert clean and len(clean["segments"]) == 2
+    _, errors = podcast.validate(script(seg("https://a.example/rust")), one_topic, TOPICS)
+    assert any("2-2 entries" in e for e in errors)
+    two_topics = ITEMS[:3]  # 3 segments over 2 topics: fine once both topics are covered
+    urls = ("https://a.example/rust", "https://a.example/rust2", "https://a.example/space")
+    clean, _ = podcast.validate(script(*(seg(u) for u in urls)), two_topics, TOPICS)
+    assert clean and len(clean["segments"]) == 3
+    clean, _ = podcast.validate(script(seg(ITEMS[0]["url"])), ITEMS[:1], TOPICS)  # one story: one segment
+    assert clean and len(clean["segments"]) == 1
