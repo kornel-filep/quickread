@@ -56,7 +56,7 @@ def test_valid_script_takes_title_and_topic_from_the_digest():
         (script(seg("https://a.example/rust"), seg("https://a.example/space"), intro="Also bitcoin."), "non-interest 'Crypto'"),
         (script(seg("https://a.example/rust"), seg("https://a.example/space"), intro=""), "intro must be"),
         (script(seg("https://a.example/rust"), seg("https://a.example/space"), outro="x" * 301), "outro must be"),
-        (script(seg("https://a.example/rust"), seg("https://a.example/space"), intro="We have 3 stories."), "intro/outro"),
+        (script(seg("https://a.example/rust"), seg("https://a.example/space"), intro="We have 3 stories."), "intro: numbers"),
     ],
 )
 def test_rejections(bad, error):
