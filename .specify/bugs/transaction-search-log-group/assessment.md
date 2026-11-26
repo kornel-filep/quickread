@@ -35,6 +35,11 @@ Switching the trace segment destination to CloudWatch Logs makes X-Ray create th
 After #10 the deploy failed on `logs:PutRetentionPolicy` on `aws/spans` (run 45859170567). AWS's prerequisites list
 `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutRetentionPolicy` on both log groups.
 
+## Third failure
+
+After #11: `application-signals:StartDiscovery` (run 45861272764). UpdateTraceSegmentDestination also starts Application Signals
+discovery; the same prerequisites page lists it with the service-linked role and CloudTrail channel actions.
+
 ## Remediation
 
 Allow `logs:CreateLogGroup` on exactly those two AWS-named log groups; add a ci plan test; re-apply `infra/ci` by hand; re-run the deploy.
