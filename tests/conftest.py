@@ -134,10 +134,28 @@ def result_text(r):
 
 
 class FakeLLM:
-    def __init__(self, turns, stop=None):
+    def __init__(self, turns, stop=None, flag=(), ungrounded=()):
         self.turns = list(turns)  # each turn: list of content blocks
         self.stop = stop
         self.requests = []
+        self.flag, self.ungrounded, self.guard_calls = flag, ungrounded, []  # fake guardrail: substrings that trip it
+
+    def apply_guardrail(self, **kw):
+        self.guard_calls.append(kw)
+        texts = [c["text"]["text"] for c in kw["content"]]
+        if kw["source"] == "INPUT":
+            return {"action": "GUARDRAIL_INTERVENED" if any(f in texts[0] for f in self.flag) else "NONE", "assessments": []}
+        hit = any(u in texts[-1] for u in self.ungrounded)
+        grounding = {
+            "type": "GROUNDING",
+            "threshold": 0.7,
+            "score": 0.31 if hit else 0.93,
+            "action": "BLOCKED" if hit else "NONE",
+        }
+        return {
+            "action": "GUARDRAIL_INTERVENED" if hit else "NONE",
+            "assessments": [{"contextualGroundingPolicy": {"filters": [grounding]}}],
+        }
 
     def converse(self, **kw):
         self.requests.append({**kw, "messages": list(kw.get("messages", []))})  # snapshot: the loop mutates the list
@@ -147,3 +165,8 @@ class FakeLLM:
 
 
 NOW = datetime(2026, 11, 26, 6, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def guardrail(monkeypatch):
+    monkeypatch.setenv("GUARDRAIL_ID", "gr-test")

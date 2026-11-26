@@ -1,5 +1,8 @@
 # Contract: web view (Lambda Function URL) — replaces 001's `contracts/web.md`
 
+Owner ratings (`/rate/...`, `POST /api/rate`, `POST /api/feedback`, `feedback` in digest responses) are added by
+`specs/007-digest-feedback/contracts/web-api.md`.
+
 ## Static files (no session needed; they contain no data)
 
 | Method | Path | Result |

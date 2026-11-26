@@ -43,6 +43,11 @@ with Amazon Titan Text Embeddings V2 and stored in Amazon S3 Vectors. The daily 
 sent in the last 30 days (even under a new link and headline), and the web chat answers "what happened with X this
 week?" from the stories it finds. Golden dedup pairs and recall questions score both live.
 
+Owner feedback (spec: [`specs/007-digest-feedback`](specs/007-digest-feedback/spec.md)): every story in the email and
+the web view has 👍/👎. Email links are signed, so rating needs no sign-in. Ratings are stored in DynamoDB, counted in
+CloudWatch (`FeedbackUseful`, `FeedbackNotUseful`, approval % on the dashboard), and can be exported as draft golden
+cases, so real judgements grow the eval set.
+
 ## Commands
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+ (web UI) and, for infrastructure checks, [OpenTofu](https://opentofu.org/).
@@ -51,7 +56,8 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+
 |---|---|
 | `make check` | Linters (ruff, mypy, oxlint, shellcheck, tflint, checkov), unit tests, offline evals (golden set: ranking, filtering, reference summaries; topic-change scenarios; adversarial agent output), web UI tests and build, and OpenTofu fmt/validate/test. No AWS needed. |
 | `make lint` | Only the linters. |
-| `make eval-live` | The golden set against the real agents on Bedrock, with a judge model. Needs AWS credentials. Add `ARGS="--publish --report build/eval-report.json"` to chart the scores in CloudWatch and keep a JSON report. |
+| `make eval-live` | The golden set against the real agents on Bedrock, with a judge model. Needs AWS credentials. Add `ARGS="--publish --report build/eval-report.json"` to chart the scores in CloudWatch and keep a JSON report. With an `aws login` session, run `eval "$(aws configure export-credentials --format env)"` first (boto3 cannot read that login without `botocore[crt]`). |
+| `make feedback-drafts` | The owner's 👍/👎 ratings as draft golden ranking cases in `build/feedback-drafts.jsonl`, to review and add to the golden set. Needs AWS credentials. |
 | `make build` | Builds `build/quickread.zip` (Lambdas, with the web UI) and `build/agent.zip` (AgentCore Runtime, plus ADOT). |
 | `cd web && npm run dev` | The web UI on localhost (API calls need a deployed backend; tests mock them). |
 
