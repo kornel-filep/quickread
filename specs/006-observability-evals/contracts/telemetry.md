@@ -1,0 +1,42 @@
+# Contract: telemetry
+
+## Spans written by QuickRead (`quickread/agents.py`, tracer `quickread.agents`)
+
+| span name | when | attributes |
+|---|---|---|
+| `invoke_agent {agent}` (`digest`, `topics`) | one per agent run (`agents.run`) | `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`, `gen_ai.system=aws.bedrock`, `gen_ai.provider.name=aws.bedrock`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` (summed over turns), `quickread.agent.turns`, `session.id` (when known). Status ERROR with the exception when the run raises. |
+| `execute_tool {tool}` | one per tool call | `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.type=function`; on a tool error: status ERROR (message ≤ 200 chars) and `error.type`. |
+
+Spans written by libraries (not QuickRead code): Lambda invocation and AWS SDK calls (ADOT layer), the
+runtime's `POST /invocations` server span, and `chat {model}` for each Bedrock `Converse` call
+(`gen_ai.usage.*`, `gen_ai.response.finish_reasons`).
+
+Never in any span, log or metric: the web password, session cookies, the cookie key.
+
+## Metrics
+
+| namespace | metric | source |
+|---|---|---|
+| `QuickRead` | `Collected`, `AlreadySent`, `Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback`, `AgentSeconds` | EMF line, daily Lambda, once per run that reaches the agent step or finds no candidates |
+| `QuickRead` | `ChatFailed` | EMF line, web Lambda, per failed chat |
+| `QuickRead/Evals` | one per eval metric, dimension `Suite=golden` | `evals/live.py --publish` |
+| `AWS/Lambda`, `AWS/Bedrock`, `bedrock-agentcore`, Application Signals | native | AWS |
+
+## Alarms (all → SNS `quickread-alerts` → owner email)
+
+| alarm | condition |
+|---|---|
+| `quickread-daily-failed` | `AWS/Lambda Errors` (quickread-daily) Sum ≥ 1 in 1 h |
+| `quickread-daily-missing` | `AWS/Lambda Invocations` (quickread-daily) Sum < 1 in 24 h; missing data = breaching |
+| `quickread-digest-fallback` | `QuickRead DigestFallback` Max ≥ 1 in 1 h |
+| `quickread-web-errors` | `AWS/Lambda Errors` (quickread-web) Sum ≥ 1 in 1 h |
+| `quickread-chat-failed` | `QuickRead ChatFailed` Sum ≥ 1 in 1 h |
+
+## Logs
+
+| log group | retention | content |
+|---|---|---|
+| `/aws/lambda/quickread-{daily,web}` | 30 d | Lambda JSON logs + EMF lines |
+| `/aws/bedrock/quickread/model-invocations` | 30 d | every model call's text input/output (Bedrock invocation logging) |
+| `aws/spans` | managed by Transaction Search | every span |
+| `/aws/bedrock-agentcore/runtimes/…` | created by AgentCore (shortcut: no retention set; the runtime creates it) | runtime stdout + OTEL logs |
