@@ -106,30 +106,33 @@ locals {
   alarms = {
     daily-failed = {
       description = "The daily digest run raised an error (a failure email was attempted too)."
-      namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600
+      namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600, periods = 1
       dimensions  = { FunctionName = aws_lambda_function.fn["daily"].function_name }
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
     daily-missing = {
-      description = "The daily digest did not run in the last 24 hours."
-      namespace   = "AWS/Lambda", metric = "Invocations", stat = "Sum", period = 86400
+      # 26 one-hour periods, all empty: a rolling window longer than a day, so a run a few minutes late or a slow
+      # metric never alarms (one 24 h bucket would be empty every day until the run lands). CloudWatch evaluates
+      # windows over a day hourly ("multi-day alarm").
+      description = "The daily digest did not run in the last 26 hours."
+      namespace   = "AWS/Lambda", metric = "Invocations", stat = "Sum", period = 3600, periods = 26
       dimensions  = { FunctionName = aws_lambda_function.fn["daily"].function_name }
       comparison  = "LessThanThreshold", threshold = 1, missing = "breaching"
     }
     digest-fallback = {
       description = "The digest agent failed and the email fell back to the keyword list."
-      namespace   = "QuickRead", metric = "DigestFallback", stat = "Maximum", period = 3600, dimensions = {}
+      namespace   = "QuickRead", metric = "DigestFallback", stat = "Maximum", period = 3600, periods = 1, dimensions = {}
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
     web-errors = {
       description = "The web Lambda raised an error."
-      namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600
+      namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600, periods = 1
       dimensions  = { FunctionName = aws_lambda_function.fn["web"].function_name }
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
     chat-failed = {
       description = "A topics chat from the web view failed."
-      namespace   = "QuickRead", metric = "ChatFailed", stat = "Sum", period = 3600, dimensions = {}
+      namespace   = "QuickRead", metric = "ChatFailed", stat = "Sum", period = 3600, periods = 1, dimensions = {}
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
   }
@@ -144,7 +147,8 @@ resource "aws_cloudwatch_metric_alarm" "main" {
   dimensions          = each.value.dimensions
   statistic           = each.value.stat
   period              = each.value.period
-  evaluation_periods  = 1
+  evaluation_periods  = each.value.periods
+  datapoints_to_alarm = each.value.periods
   comparison_operator = each.value.comparison
   threshold           = each.value.threshold
   treat_missing_data  = each.value.missing

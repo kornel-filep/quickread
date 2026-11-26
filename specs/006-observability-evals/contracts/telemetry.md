@@ -27,7 +27,7 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 | alarm | condition |
 |---|---|
 | `quickread-daily-failed` | `AWS/Lambda Errors` (quickread-daily) Sum ≥ 1 in 1 h |
-| `quickread-daily-missing` | `AWS/Lambda Invocations` (quickread-daily) Sum < 1 in 24 h; missing data = breaching |
+| `quickread-daily-missing` | `AWS/Lambda Invocations` (quickread-daily) Sum < 1 in each of 26 one-hour periods (rolling, longer than a day so a late run never alarms); missing data = breaching |
 | `quickread-digest-fallback` | `QuickRead DigestFallback` Max ≥ 1 in 1 h |
 | `quickread-web-errors` | `AWS/Lambda Errors` (quickread-web) Sum ≥ 1 in 1 h |
 | `quickread-chat-failed` | `QuickRead ChatFailed` Sum ≥ 1 in 1 h |

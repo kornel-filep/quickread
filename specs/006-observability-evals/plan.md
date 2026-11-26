@@ -140,7 +140,7 @@ shadow them. So `build.sh` builds `quickread.zip` (no OpenTelemetry) for the Lam
   captures `print()` as plain text even in JSON log mode, so CloudWatch extracts the metrics.
 - Lambda `logging_config` = JSON, app level INFO, system level WARN.
 - Alarms (SNS topic `quickread-alerts`, email subscription to `var.email`): `daily-failed` (Lambda Errors),
-  `daily-missing` (Invocations < 1 in 24 h, missing data breaching), `digest-fallback` (EMF DigestFallback),
+  `daily-missing` (no Invocations in a rolling 26 h window of hourly periods, missing data breaching), `digest-fallback` (EMF DigestFallback),
   `web-errors` (Lambda Errors), `chat-failed` (EMF ChatFailed).
 - Dashboard `quickread`: daily-run numbers, eval scores, Bedrock model metrics via `SEARCH` (robust to the
   exact ModelId dimension), AgentCore runtime metrics via `SEARCH`, Lambda errors/duration, and a Logs Insights

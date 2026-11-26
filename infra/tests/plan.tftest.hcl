@@ -86,7 +86,7 @@ run "plan" {
     error_message = "every alarm must email the owner"
   }
   assert {
-    condition     = aws_cloudwatch_metric_alarm.main["daily-missing"].treat_missing_data == "breaching" && aws_sns_topic_subscription.owner.endpoint == "owner@example.com"
+    condition     = aws_cloudwatch_metric_alarm.main["daily-missing"].treat_missing_data == "breaching" && aws_cloudwatch_metric_alarm.main["daily-missing"].period * aws_cloudwatch_metric_alarm.main["daily-missing"].evaluation_periods > 86400 && aws_sns_topic_subscription.owner.endpoint == "owner@example.com"
     error_message = "a missing daily run must alarm, to the owner"
   }
   assert {
