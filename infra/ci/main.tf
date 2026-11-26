@@ -1,0 +1,112 @@
+# The identity GitHub Actions deploys with (specs/005-deploy-on-merge). Applied by hand from Kornel's
+# machine, never by the deploy itself, so a merged change cannot widen these permissions.
+
+locals {
+  account = data.aws_caller_identity.me.account_id
+  arn     = "arn:aws:%s:${var.region}:${local.account}:%s"
+  state   = "arn:aws:s3:::quickread-tofu-state-${local.account}"
+}
+
+resource "aws_iam_openid_connect_provider" "github" {
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+# Named outside role/quickread-*, the only roles this role may change.
+resource "aws_iam_role" "deploy" {
+  name = "github-deploy-quickread"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          "token.actions.githubusercontent.com:sub" = "repo:kornel-filep/quickread:ref:refs/heads/main"
+        }
+      }
+    }]
+  })
+}
+
+# Service-wide actions, but only on the resource names infra/main.tf creates: the AWS provider reads many
+# APIs per resource and a missing one fails a deploy on main. IAM is listed action by action.
+# shortcut: no permissions boundary, so a merged change can create a quickread-* role with more access
+# than this one; add a boundary on every stack role if anyone besides Kornel can merge to main.
+resource "aws_iam_role_policy" "deploy" {
+  name = "deploy-quickread"
+  role = aws_iam_role.deploy.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "StateList"
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = local.state
+      },
+      {
+        Sid      = "StateObject" # the main stack's state and its lock file only, not ci.tfstate
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource = "${local.state}/quickread/terraform.tfstate*"
+      },
+      {
+        Sid      = "CodeBucket"
+        Effect   = "Allow"
+        Action   = "s3:*"
+        Resource = ["arn:aws:s3:::quickread-code-*", "arn:aws:s3:::quickread-code-*/*"]
+      },
+      {
+        Sid    = "Roles"
+        Effect = "Allow"
+        Action = [
+          "iam:GetRole", "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole", "iam:UpdateAssumeRolePolicy",
+          "iam:TagRole", "iam:UntagRole", "iam:ListRoleTags",
+          "iam:GetRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:ListRolePolicies",
+          "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole",
+        ]
+        Resource = "arn:aws:iam::${local.account}:role/quickread-*"
+      },
+      {
+        Sid      = "PassRoles"
+        Effect   = "Allow"
+        Action   = "iam:PassRole"
+        Resource = "arn:aws:iam::${local.account}:role/quickread-*"
+        Condition = {
+          StringEquals = {
+            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com"]
+          }
+        }
+      },
+      {
+        Sid    = "StackResources"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:*", "secretsmanager:*", "ses:*", "bedrock-agentcore:*", "lambda:*", "logs:*",
+          "scheduler:*", "budgets:*", "resource-groups:*",
+        ]
+        Resource = [
+          format(local.arn, "dynamodb", "table/quickread"),
+          format(local.arn, "dynamodb", "table/quickread/*"),
+          format(local.arn, "secretsmanager", "secret:quickread/*"),
+          format(local.arn, "ses", "identity/*"),
+          format(local.arn, "bedrock-agentcore", "*"),
+          format(local.arn, "lambda", "function:quickread-*"),
+          format(local.arn, "logs", "log-group:/aws/lambda/quickread-*"),
+          format(local.arn, "scheduler", "schedule/default/quickread-*"),
+          "arn:aws:budgets::${local.account}:budget/quickread-*",
+          format(local.arn, "resource-groups", "group/quickread"),
+        ]
+      },
+      {
+        Sid      = "DescribeLogGroups" # account-level API the log group resource uses to read itself
+        Effect   = "Allow"
+        Action   = "logs:DescribeLogGroups"
+        Resource = format(local.arn, "logs", "log-group:*")
+      },
+    ]
+  })
+}

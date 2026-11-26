@@ -16,9 +16,11 @@ if ! command -v tofu >/dev/null 2>&1; then
   exit 0
 fi
 tofu -chdir=infra fmt -check -recursive
-if tofu -chdir=infra init -backend=false -input=false >/dev/null 2>&1; then
-  tofu -chdir=infra validate -no-color
-  tofu -chdir=infra test -no-color
-else
-  echo "SKIPPED: tofu init could not download providers"
-fi
+for dir in infra infra/ci; do # infra/ci: the GitHub deploy role (specs/005-deploy-on-merge)
+  if tofu -chdir=$dir init -backend=false -input=false >/dev/null 2>&1; then
+    tofu -chdir=$dir validate -no-color
+    tofu -chdir=$dir test -no-color
+  else
+    echo "SKIPPED: tofu init could not download providers for $dir"
+  fi
+done
