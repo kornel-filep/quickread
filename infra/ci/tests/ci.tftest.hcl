@@ -53,4 +53,13 @@ run "plan" {
     ])
     error_message = "the deploy role may only touch the main stack's state object, not ci.tfstate"
   }
+  assert {
+    # enabling Transaction Search (aws_xray_trace_segment_destination) creates aws/spans with the caller's rights
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      contains(flatten([s.Resource]), "arn:aws:logs:eu-central-1:123456789012:log-group:aws/spans")
+      if contains(flatten([s.Action]), "logs:CreateLogGroup")
+    ])
+    error_message = "the deploy role must be able to create the aws/spans log group (Transaction Search)"
+  }
 }

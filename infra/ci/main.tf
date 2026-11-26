@@ -132,6 +132,15 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "*"
       },
       {
+        Sid    = "TransactionSearchLogGroups" # UpdateTraceSegmentDestination creates these two AWS-named log groups itself
+        Effect = "Allow"
+        Action = "logs:CreateLogGroup"
+        Resource = [
+          format(local.arn, "logs", "log-group:aws/spans"),
+          format(local.arn, "logs", "log-group:/aws/application-signals/data"),
+        ]
+      },
+      {
         Sid      = "AdotLayer" # the AWS-published ADOT layer the Lambdas use
         Effect   = "Allow"
         Action   = "lambda:GetLayerVersion"
