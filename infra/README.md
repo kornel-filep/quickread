@@ -38,6 +38,35 @@ tofu output web_url
 aws lambda invoke --function-name quickread-daily /dev/stdout   # run today's digest now
 ```
 
+## Deploy from GitHub (every merge to main)
+
+The `deploy` job in `.github/workflows/check.yml` runs after `check` passes on a push to `main` (or a
+manual run of the workflow on `main`): `make build`, then `tofu init` and `tofu apply -auto-approve` here.
+It signs in to AWS with GitHub OIDC as the role `github-deploy-quickread`; no AWS keys are stored in
+GitHub. Deploys queue, never overlap, and share the state lock with a local apply.
+
+The role and the OIDC provider are in `infra/ci/`, a separate root module with its own state
+(`quickread/ci.tfstate`). The deploy cannot read or apply it, so a merged change cannot widen the role's
+permissions. Change `infra/ci/` by hand from a machine with admin credentials.
+
+One-time bootstrap (after the one above, from `infra/ci/`):
+
+```bash
+aws iam list-open-id-connect-providers   # if token.actions.githubusercontent.com is listed, run the import below after init
+tofu init -backend-config=../backend.hcl -backend-config=key=quickread/ci.tfstate
+# tofu import aws_iam_openid_connect_provider.github <that provider's ARN>
+tofu apply
+tofu output -raw role_arn
+```
+
+Then in GitHub, **Settings → Secrets and variables → Actions**:
+
+- Variables tab: `AWS_ROLE_ARN` = the `role_arn` output. Until it is set the `deploy` job is skipped.
+- Secrets tab: `TFVARS` = the whole content of your `infra/terraform.tfvars` (update it when that file
+  changes). The bucket in `backend.hcl` is derived from the account at run time.
+
+Start the first deploy from **Actions → check → Run workflow** on `main`.
+
 ## Find every resource
 
 Every resource carries the tag `Project = quickread` (provider `default_tags`), and the apply creates the

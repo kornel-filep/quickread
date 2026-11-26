@@ -1,0 +1,47 @@
+# Offline plan with a mocked provider: the deploy role only trusts main and cannot edit itself.
+mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_resource "aws_iam_openid_connect_provider" {
+    defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+}
+
+run "plan" {
+  command = plan
+
+  assert {
+    condition = jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals == {
+      "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub" = "repo:kornel-filep/quickread:ref:refs/heads/main"
+    }
+    error_message = "only main of kornel-filep/quickread may assume the deploy role"
+  }
+  assert {
+    condition     = !startswith(aws_iam_role.deploy.name, "quickread-")
+    error_message = "the deploy role must be outside role/quickread-*, or it could widen its own permissions"
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Resource == "arn:aws:iam::123456789012:role/quickread-*"
+      if anytrue([for a in flatten([s.Action]) : startswith(a, "iam:")])
+    ])
+    error_message = "IAM actions must be limited to role/quickread-*"
+  }
+  assert {
+    condition = !anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      anytrue([for a in flatten([s.Action]) : contains(["iam:*", "iam:AttachRolePolicy", "*"], a)])
+    ])
+    error_message = "no managed-policy attach or IAM wildcard"
+  }
+  assert {
+    condition = !anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      anytrue([for r in flatten([s.Resource]) : strcontains(r, "quickread-tofu-state-123456789012/") && !strcontains(r, "/quickread/terraform.tfstate")])
+    ])
+    error_message = "the deploy role may only touch the main stack's state object, not ci.tfstate"
+  }
+}
