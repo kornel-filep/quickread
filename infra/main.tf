@@ -246,7 +246,22 @@ locals {
         local.invoke_runtime,
       ]
     }
+    # Scores a sample of each day's digest with the golden judge (specs/007-live-quality-evals).
+    judge = {
+      handler = "quickread.judge.handler"
+      timeout = 300
+      memory  = 256
+      env     = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
+      statements = [
+        { actions = ["dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
+        { # the judge only: the eu. profile routes to Nova Pro in any EU region
+          actions   = ["bedrock:InvokeModel"]
+          resources = ["arn:aws:bedrock:*::foundation-model/${trimprefix(local.judge_model, "eu.")}", "${format(local.arn_pfx, "bedrock")}:inference-profile/${local.judge_model}"]
+        },
+      ]
+    }
   }
+  judge_model = "eu.amazon.nova-pro-v1:0"
 }
 
 resource "aws_iam_role" "fn" {
@@ -373,7 +388,7 @@ resource "aws_iam_role_policy" "scheduler" {
   role = aws_iam_role.scheduler.id
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.fn["daily"].arn }]
+    Statement = [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = [aws_lambda_function.fn["daily"].arn, aws_lambda_function.fn["judge"].arn] }]
   })
 }
 
@@ -391,6 +406,26 @@ resource "aws_scheduler_schedule" "daily" {
     role_arn = aws_iam_role.scheduler.arn
     retry_policy {
       maximum_retry_attempts = 0 # a failed run already emailed a notice; a retry could double-send
+    }
+  }
+}
+
+# Two hours after the digest by default; a failed run alarms (judge-failed) and can be rerun by hand with {"day": ...}.
+resource "aws_scheduler_schedule" "judge" {
+  name                         = "quickread-judge"
+  schedule_expression          = var.judge_schedule
+  schedule_expression_timezone = var.timezone
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.fn["judge"].arn
+    role_arn = aws_iam_role.scheduler.arn
+    input    = "{}"
+    retry_policy {
+      maximum_retry_attempts = 0 # a retry after a late failure could publish the day's scores twice
     }
   }
 }

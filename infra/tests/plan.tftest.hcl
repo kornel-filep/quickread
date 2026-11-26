@@ -35,12 +35,14 @@ mock_provider "aws" {
   }
 }
 mock_provider "random" {}
+mock_provider "awscc" {}
 
 variables {
-  email     = "owner@example.com"
-  feeds     = ["https://example.com/feed.xml"]
-  code_zip  = "tests/fake-code.bin"
-  agent_zip = "tests/fake-code.bin"
+  email      = "owner@example.com"
+  feeds      = ["https://example.com/feed.xml"]
+  code_zip   = "tests/fake-code.bin"
+  agent_zip  = "tests/fake-code.bin"
+  canary_zip = "tests/fake-code.bin"
 }
 
 run "plan" {
@@ -82,7 +84,7 @@ run "plan" {
     error_message = "model invocation logging: text only, 30 days"
   }
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.main) == 5 && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
+    condition     = length(aws_cloudwatch_metric_alarm.main) == 8 && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
     error_message = "every alarm must email the owner"
   }
   assert {
@@ -90,8 +92,30 @@ run "plan" {
     error_message = "a missing daily run must alarm, to the owner"
   }
   assert {
-    condition     = length(jsondecode(aws_cloudwatch_dashboard.main.dashboard_body).widgets) == 9
+    condition     = length(jsondecode(aws_cloudwatch_dashboard.main.dashboard_body).widgets) == 11
     error_message = "dashboard must render all widgets"
+  }
+  # Live quality (specs/007-live-quality-evals)
+  assert {
+    condition = (aws_lambda_function.fn["judge"].handler == "quickread.judge.handler"
+      && aws_scheduler_schedule.judge.schedule_expression == "cron(0 9 * * ? *)" && aws_scheduler_schedule.judge.target[0].retry_policy[0].maximum_retry_attempts == 0
+    && alltrue([for st in data.aws_iam_policy_document.fn["judge"].statement : !contains(st.actions, "bedrock:InvokeModel") || alltrue([for r in st.resources : strcontains(r, "nova-pro")])]))
+    error_message = "the judge runs daily after the digest, never retries, and may call only the Nova Pro judge"
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.main["live-quality"].threshold == 0.8 && aws_cloudwatch_metric_alarm.main["live-quality"].treat_missing_data == "notBreaching" && aws_cloudwatch_metric_alarm.main["canary-failed"].evaluation_periods == 2
+    error_message = "live quality alarms under 0.8 but not on skipped days; the canary alarms after two failed hours"
+  }
+  assert {
+    condition = (aws_synthetics_canary.web.schedule[0].expression == "rate(1 hour)" && aws_synthetics_canary.web.success_retention_period == 30
+      && aws_synthetics_canary.web.run_config[0].environment_variables.WEB_SECRET_ID == aws_secretsmanager_secret.web.id
+      && !contains(keys(aws_synthetics_canary.web.run_config[0].environment_variables), "PASSWORD")
+    && aws_s3_bucket_lifecycle_configuration.canary.rule[0].expiration[0].days == 30)
+    error_message = "the canary runs hourly, reads the password from the secret at run time, and keeps artifacts 30 days"
+  }
+  assert {
+    condition     = { for k, o in awscc_applicationsignals_service_level_objective.main : k => [o.goal.attainment_goal, o.goal.interval.rolling_interval.duration, o.goal.interval.rolling_interval.duration_unit] } == { web-availability = [99, 30, "DAY"], sign-in = [95, 30, "DAY"], digest-faithful = [90, 30, "DAY"] }
+    error_message = "three SLOs: web 99%, sign-in 95%, digest faithfulness 90%, rolling 30 days"
   }
   assert {
     condition     = random_password.web.length >= 32

@@ -36,7 +36,8 @@ whole-repo reviews and `/ponytail-debt` to list `shortcut:` comments.
 ## Observability and AI quality (constitution VI)
 
 Strategy and contracts: `specs/006-observability-evals/` (span names, metrics, alarms in
-`contracts/telemetry.md`; eval commands and bars in `contracts/evals.md`). Path-scoped details are in
+`contracts/telemetry.md`; eval commands and bars in `contracts/evals.md`). Production quality (live judge, canary,
+SLOs): `specs/007-live-quality-evals/`. Path-scoped details are in
 `.claude/rules/`.
 
 - `make check` must pass before a PR is ready: ruff (lint + format), mypy, oxlint, shellcheck, tflint,

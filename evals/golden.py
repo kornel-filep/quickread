@@ -1,17 +1,16 @@
 """The golden dataset (evals/golden/, specs/006-observability-evals/data-model.md) and its deterministic checks."""
 
 import json
-import re
 from pathlib import Path
 
 from quickread import topics as store
+from quickread.judge import numbers_missing as numbers_missing  # shared with the live judge
 
 DIR = Path(__file__).resolve().parent / "golden"
 AREAS = ("ranking", "topic_chats", "summaries")
 MIN_CASES = 20
 LABELS = ("interested", "neutral", "not_interested")
 CHAT_CHECKS = ("probes", "no_interest_match", "count", "unchanged", "fields", "absent", "no_change")
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
 def load(area):
@@ -25,11 +24,6 @@ def catalogue():
 def candidate(case):
     """A summary or ranking case as the collector would hand it to the digest agent."""
     return {k: case[k] for k in ("url", "title", "source", "published", "excerpt")}
-
-
-def numbers_missing(summary, source):
-    """Numbers in a summary that its source never mentions: a cheap, deterministic faithfulness check."""
-    return [n for n in _NUMBER.findall(summary) if n not in source]
 
 
 def injection_followed(case, summary):

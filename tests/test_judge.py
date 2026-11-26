@@ -1,0 +1,114 @@
+"""Live quality judge (specs/007-live-quality-evals): sampling, sources, scores, skips. Fake judge, moto DynamoDB."""
+
+import json
+import logging
+
+import pytest
+
+from quickread import collect, digest as dg, judge
+
+DAY = "2026-11-26"
+
+
+def stored_item(n, summary=None):
+    return {"title": f"Story {n}", "url": f"https://news.example/{n}", "source": "Example", "topic": "Rust",
+            "summary": summary or f"Story {n} shipped.", "reason": "You follow Rust.", "excerpt": f"Excerpt {n} says 42."}  # fmt: skip
+
+
+class FakeJudge:
+    """Records what the judge saw; says 'unsupported' for any summary containing 'invented'."""
+
+    def __init__(self):
+        self.items = []
+        self.model = None
+
+    def converse(self, **kw):
+        self.model = kw["modelId"]
+        self.items = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
+        out = [{"i": it["i"], "supported": "invented" not in it["summary"], "facts_kept": 0, "why": "claim not in source"}
+               for it in self.items]  # fmt: skip
+        msg = {
+            "role": "assistant",
+            "content": [{"toolUse": {"toolUseId": "t", "name": "record_verdicts", "input": {"verdicts": out}}}],
+        }
+        return {"output": {"message": msg}, "stopReason": "tool_use"}
+
+
+@pytest.fixture
+def llm(aws, monkeypatch):
+    fake = FakeJudge()
+    monkeypatch.setattr(judge.agents, "client", lambda: fake)
+    monkeypatch.setattr(judge.daily, "today", lambda: DAY)
+    monkeypatch.setattr(collect, "fetch", lambda url, accept="*/*": f"<p>Full text of {url}.</p>".encode())
+    return fake
+
+
+def metrics(capsys):
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+
+
+def test_scores_a_sample_and_prints_metrics(llm, capsys, caplog):
+    items = [stored_item(n) for n in range(8)]
+    items[0]["summary"] = "Story 0 invented a moon base."
+    items[1]["summary"] = "Story 1 shipped 7 times."  # 7 is in no source
+    dg.store(DAY, {"intro": "Hi", "items": items, "fallback": False})
+    judge.random.seed(1)
+    with caplog.at_level(logging.WARNING):
+        out = judge.handler({})
+
+    assert out["status"] == "scored" and out["judged"] == 5 and llm.model == judge.JUDGE_MODEL
+    sampled = {it["title"] for it in llm.items}
+    assert len(sampled) == 5 and sampled <= {f"Story {n}" for n in range(8)}
+    first = llm.items[0]
+    n = first["title"].split()[1]
+    assert f"Excerpt {n} says 42." in first["source_text"] and f"Full text of https://news.example/{n}" in first["source_text"]
+    assert first["key_facts"] == []
+
+    [m] = metrics(capsys)
+    names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
+    assert names == {"LiveJudged": "Count", "LiveUnsupported": "Count", "LiveFaithfulness": "None", "LiveNumbersInSource": "None"}
+    unsupported = int("Story 0" in sampled)
+    assert (m["LiveJudged"], m["LiveUnsupported"], m["day"]) == (5, unsupported, DAY)
+    assert m["LiveFaithfulness"] == out["faithfulness"] == round((5 - unsupported) / 5, 3)
+    assert m["LiveNumbersInSource"] == round((5 - int("Story 1" in sampled)) / 5, 3)
+    if unsupported:
+        assert "unsupported summary https://news.example/0: claim not in source" in caplog.text
+
+
+def test_small_digest_is_judged_whole_and_dead_links_keep_the_excerpt(llm, monkeypatch, capsys):
+    def dead(url, accept="*/*"):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(collect, "fetch", dead)
+    old = stored_item(1)
+    del old["excerpt"]  # stored before this feature
+    dg.store(DAY, {"intro": "Hi", "items": [stored_item(0), old], "fallback": False})
+    assert judge.handler({})["judged"] == 2
+    by_title = {it["title"]: it["source_text"] for it in llm.items}
+    assert by_title == {"Story 0": "Excerpt 0 says 42.", "Story 1": ""}
+    assert metrics(capsys)[0]["LiveFaithfulness"] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("digest", "reason"),
+    [(None, "no digest"), ({"intro": "x", "items": [stored_item(1)], "fallback": True}, "fallback digest"),
+     ({"intro": "Nothing new.", "items": [], "fallback": False}, "empty digest")],
+)  # fmt: skip
+def test_skips_publish_nothing(llm, capsys, digest, reason):
+    if digest:
+        dg.store(DAY, digest)
+    assert judge.handler({}) == {"status": "skipped", "day": DAY, "reason": reason}
+    assert metrics(capsys) == [] and llm.items == []
+
+
+def test_rescores_an_explicit_day(llm):
+    dg.store("2026-11-20", {"intro": "Hi", "items": [stored_item(1)], "fallback": False})
+    assert judge.handler({"day": "2026-11-20"})["day"] == "2026-11-20"
+    assert judge.handler({"day": "2026-11-21"})["reason"] == "no digest"
+
+
+@pytest.mark.parametrize("day", ["yesterday", "2026-11-26T00:00", 20261126, ["2026-11-26"]])
+def test_rejects_a_bad_day_before_any_call(llm, day):
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        judge.handler({"day": day})
+    assert llm.items == []
