@@ -1,5 +1,7 @@
 # Contract: telemetry
 
+Live quality (judge Lambda, canary, SLOs and their alarms) is in `specs/007-live-quality-evals/contracts/telemetry.md`.
+
 ## Spans written by QuickRead (`quickread/agents.py`, tracer `quickread.agents`)
 
 | span name | when | attributes |

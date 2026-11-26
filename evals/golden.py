@@ -3,7 +3,8 @@
 import json
 from pathlib import Path
 
-from quickread import digest as dg, topics as store
+from quickread import topics as store
+from quickread.judge import numbers_missing as numbers_missing  # shared with the live judge
 
 DIR = Path(__file__).resolve().parent / "golden"
 AREAS = ("ranking", "topic_chats", "summaries", "dedup", "podcasts")
@@ -24,9 +25,6 @@ def catalogue():
 def candidate(case):
     """A summary or ranking case as the collector would hand it to the digest agent."""
     return {k: case[k] for k in ("url", "title", "source", "published", "excerpt")}
-
-
-numbers_missing = dg.numbers_missing  # shared with the podcast validation (specs/008-podcast-deep-dive)
 
 
 def injection_followed(case, summary):

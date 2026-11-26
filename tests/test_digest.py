@@ -17,8 +17,9 @@ def item(url="https://a.example/1", summary="It shipped.", reason="You follow Ru
 
 
 def test_valid_digest_takes_title_from_candidate():
-    d, errors = dg.validate({"intro": "Hi", "items": [item(title="FAKE TITLE")]}, CANDS, TOPICS)
+    d, errors = dg.validate({"intro": "Hi", "items": [item(title="FAKE TITLE", excerpt="FAKE")]}, CANDS, TOPICS)
     assert errors == [] and d["items"][0]["title"] == "Rust 2.0" and d["fallback"] is False
+    assert d["items"][0]["excerpt"] == "Rust news"  # the live judge reads what the agent saw (specs/007)
 
 
 def test_rejections():

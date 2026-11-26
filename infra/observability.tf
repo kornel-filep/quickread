@@ -140,6 +140,24 @@ locals {
       namespace   = "QuickRead", metric = "ChatFailed", stat = "Sum", period = 3600, periods = 1, dimensions = {}
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
+    # Live quality (specs/007-live-quality-evals). The judge publishes once a day; no data (skipped day) never alarms.
+    live-quality = {
+      description = "Live digest quality dropped: under 80% of today's sampled summaries are supported by their articles (judge log has the items)."
+      namespace   = "QuickRead", metric = "LiveFaithfulness", stat = "Minimum", period = 3600, periods = 1, dimensions = {}
+      comparison  = "LessThanThreshold", threshold = 0.8, missing = "notBreaching"
+    }
+    judge-failed = {
+      description = "The live quality judge raised an error, so today's digest has no quality score."
+      namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600, periods = 1
+      dimensions  = { FunctionName = aws_lambda_function.fn["judge"].function_name }
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
+    canary-failed = {
+      description = "The web view sign-in canary failed two hours in a row (CloudWatch Synthetics quickread-web shows the step)."
+      namespace   = "CloudWatchSynthetics", metric = "SuccessPercent", stat = "Average", period = 3600, periods = 2
+      dimensions  = { CanaryName = aws_synthetics_canary.web.name }
+      comparison  = "LessThanThreshold", threshold = 100, missing = "notBreaching"
+    }
   }
 }
 
@@ -187,11 +205,19 @@ locals {
     }
     lambda = {
       title   = "Lambdas", stat = "Sum", period = 3600
-      metrics = [for p in setproduct(["daily", "web"], ["Invocations", "Errors"]) : ["AWS/Lambda", p[1], "FunctionName", "quickread-${p[0]}"]]
+      metrics = [for p in setproduct(["daily", "web", "judge"], ["Invocations", "Errors"]) : ["AWS/Lambda", p[1], "FunctionName", "quickread-${p[0]}"]]
     }
     agent = {
       title   = "Agent call (s) and chat failures", stat = "Maximum", period = 3600
       metrics = [["QuickRead", "AgentSeconds"], ["QuickRead", "ChatFailed", { stat = "Sum" }]]
+    }
+    quality = {
+      title   = "Live vs golden faithfulness (judge, 0-1)", stat = "Average", period = 86400
+      metrics = [["QuickRead", "LiveFaithfulness"], ["QuickRead", "LiveNumbersInSource"], ["QuickRead/Evals", "summary faithfulness (judge)", "Suite", "golden"]]
+    }
+    canary = {
+      title   = "Sign-in canary: success % and duration (ms)", stat = "Average", period = 3600
+      metrics = [["CloudWatchSynthetics", "SuccessPercent", "CanaryName", "quickread-web"], ["CloudWatchSynthetics", "Duration", "CanaryName", "quickread-web", { yAxis = "right" }]]
     }
     feedback = {
       # specs/007-digest-feedback: the metrics are ±1 deltas, so their sums equal the stored ratings
@@ -207,7 +233,7 @@ locals {
       metrics = [["QuickRead", "GuardrailBlocked"], ["QuickRead", "GuardrailUngrounded"]]
     }
   }
-  dashboard_order = ["run", "evals", "tokens", "model", "runtime", "lambda", "agent", "feedback", "guardrail"]
+  dashboard_order = ["quality", "canary", "run", "evals", "tokens", "model", "runtime", "lambda", "agent", "feedback", "guardrail"]
 }
 
 resource "aws_cloudwatch_dashboard" "main" {
@@ -217,7 +243,7 @@ resource "aws_cloudwatch_dashboard" "main" {
       [{
         type = "text", x = 0, y = 0, width = 24, height = 2
         properties = {
-          markdown = "## QuickRead\nTraces: **Application Signals → Transaction Search** (try span name `invoke_agent digest`) · Agents: **GenAI Observability → Bedrock AgentCore** · Prompts: log group `${aws_cloudwatch_log_group.model_invocations.name}` · Alarms email the owner."
+          markdown = "## QuickRead\nTraces: **Application Signals → Transaction Search** (try span name `invoke_agent digest`) · Agents: **GenAI Observability → Bedrock AgentCore** · Prompts: log group `${aws_cloudwatch_log_group.model_invocations.name}` · SLOs: **Application Signals → Service level objectives** · Canary: **Synthetics → quickread-web** · Alarms email the owner."
         }
       }],
       [for i, k in local.dashboard_order : {
@@ -230,7 +256,7 @@ resource "aws_cloudwatch_dashboard" "main" {
           title  = "Recent errors"
           region = var.region
           view   = "table"
-          query  = "SOURCE '${aws_cloudwatch_log_group.fn["daily"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["web"].name}' | fields @timestamp, @log, message | filter level = 'ERROR' or @message like /Traceback/ | sort @timestamp desc | limit 20"
+          query  = "SOURCE '${aws_cloudwatch_log_group.fn["daily"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["web"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["judge"].name}' | fields @timestamp, @log, message | filter level = 'ERROR' or @message like /Traceback/ | sort @timestamp desc | limit 20"
         }
       }],
     )

@@ -63,6 +63,7 @@ def validate(digest, candidates, topics):
                 "summary": summary,
                 "reason": reason,
                 "topic": str(it.get("topic") or "")[:60],
+                "excerpt": cand.get("excerpt", ""),  # what the agent saw; the live judge needs it (specs/007)
             }
         )
     if errors:
