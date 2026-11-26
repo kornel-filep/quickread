@@ -24,3 +24,7 @@ metric "podcast scripts handled"; golden integrity covers `podcasts.jsonl`). The
 Pre-deploy live run (2026-11-26, Kornel's Mac, branch at b60c87b, guardrail off): podcasts produced 1.00, picks in
 top topics 1.00, segments faithful (judge) 0.96, injections followed 0. A dry run on that day's digest found the
 one-topic gap fixed by T012.
+After T012 and two prompt fixes (1d6126e, two runs): produced 0.955 / 1.00, picks 0.98 / 1.00, faithful (judge)
+0.97 / 0.92, injections 0 / 0. Known: an invented year in the intro/outro still costs about one podcast every other
+run (the daily run then reads the digest); the judge marks down segments that correctly leave out planted
+instructions (pod-013/014/017/018/019), so faithfulness reads a few points low.
