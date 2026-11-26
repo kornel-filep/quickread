@@ -203,8 +203,10 @@ _TOPIC_FIELDS = {
     "weight": {"type": "integer", "enum": [1, 2, 3]},
 }
 
-SESSIONS = {}  # shortcut: chat history lives in the runtime session's memory, lost when it ends; move to AgentCore Memory if that hurts.
-ASKED_REMOVAL = {}  # session -> topic id the reader was asked about; removal is allowed only on a later turn
+SESSIONS: dict[
+    str, list
+] = {}  # shortcut: chat history lives in the runtime session's memory, lost when it ends; move to AgentCore Memory if that hurts.
+ASKED_REMOVAL: dict[str, str] = {}  # session -> topic id the reader was asked about; removal is allowed only on a later turn
 
 
 def _update(topic_id, **changes):

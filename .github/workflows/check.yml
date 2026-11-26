@@ -20,7 +20,13 @@ jobs:
       - uses: opentofu/setup-opentofu@v1
         with:
           tofu_version: 1.12.0
-      - run: make check
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.66.0
+          github_token: ${{ github.token }} # tflint --init downloads the AWS ruleset from GitHub
+      - run: make check # shellcheck is preinstalled on ubuntu-latest; checkov runs through uvx
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   # Every merge to main applies infra/ (specs/005-deploy-on-merge). Skipped until the bootstrap sets AWS_ROLE_ARN.
   deploy:
@@ -65,3 +71,28 @@ jobs:
           sed "s/<account-id>/$ACCOUNT/" backend.hcl.example > backend.hcl
           tofu init -input=false -backend-config=backend.hcl
           tofu apply -input=false -auto-approve
+
+  # Golden set against Bedrock after each deploy (specs/006-observability-evals). Opt-in: set the repository
+  # variable LIVE_EVALS to true once infra/ci grants the role Bedrock + PutMetricData. A failure here never
+  # undoes the deploy; it turns this run red and the scores dip on the CloudWatch dashboard.
+  eval-live:
+    needs: deploy
+    if: vars.LIVE_EVALS == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - run: make eval-live ARGS="--publish --report build/eval-report.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: build/eval-report.json
+          if-no-files-found: ignore

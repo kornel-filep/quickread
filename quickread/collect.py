@@ -51,7 +51,7 @@ _opener = urllib.request.build_opener(_CheckedRedirects)
 def fetch(url, accept="*/*"):
     """GET a public http(s) URL with a timeout and a size cap. Returns bytes."""
     check_public(url)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})  # noqa: S310 - check_public allows http(s) only
     with _opener.open(req, timeout=TIMEOUT) as resp:
         data = resp.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:

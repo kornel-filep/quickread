@@ -30,6 +30,7 @@ export function useData<T>(path: string | null) {
   const [state, setState] = useState<{ data?: T; error?: string; loading: boolean }>({ loading: path !== null })
   useEffect(() => {
     if (path === null) {
+      // oxlint-disable-next-line react/set-state-in-effect -- resets the state when the request is dropped
       setState({ loading: false })
       return
     }
