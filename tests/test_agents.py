@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from conftest import FakeLLM, result_text, text, tool
 
@@ -23,9 +25,60 @@ def test_loop_turn_cap_and_refusal():
     with pytest.raises(agents.AgentError, match="turns"):
         agents.run(FakeLLM([[tool("t")]] * 3), "s", [], {"t": ("", {}, lambda: "ok")}, max_turns=3)
 
-    for stop in ("max_tokens", "content_filtered", "malformed_tool_use"):
+    for stop in ("max_tokens", "content_filtered"):
         with pytest.raises(agents.AgentError, match=stop):
             agents.run(FakeLLM([[text("partial")]], stop=stop), "s", [], {})
+
+
+class FlakyLLM(FakeLLM):
+    """Answers the first `bad` calls with a malformed stop, then plays the script."""
+
+    def __init__(self, turns, bad):
+        super().__init__(turns)
+        self.bad = bad
+
+    def converse(self, **kw):
+        if self.bad:
+            self.bad -= 1
+            self.requests.append({**kw, "messages": list(kw["messages"])})
+            return {
+                "output": {"message": {"role": "assistant", "content": [text("{broken")]}},
+                "stopReason": "malformed_model_output",
+            }
+        return super().converse(**kw)
+
+
+def test_malformed_turn_is_retried_with_a_note_then_gives_up():
+    msgs = [{"role": "user", "content": [text("hi")]}]
+    llm = FlakyLLM([[text("done")]], bad=agents.MALFORMED_RETRIES)
+    assert agents.run(llm, "s", msgs, {}) == "done"
+    assert [m["role"] for m in msgs] == ["user", "assistant"]  # the broken turns were dropped
+    assert agents.RETRY_NOTE in result_text_or_text(llm.requests[-1]["messages"][-1])
+
+    with pytest.raises(agents.AgentError, match="malformed_model_output"):
+        agents.run(
+            FlakyLLM([[text("done")]], bad=agents.MALFORMED_RETRIES + 1), "s", [{"role": "user", "content": [text("hi")]}], {}
+        )
+
+
+def result_text_or_text(msg):
+    return " ".join(b.get("text", "") for b in msg["content"])
+
+
+def test_requests_are_greedy_and_schemas_have_no_additional_properties():
+    llm = FakeLLM([[tool("submit_digest", **GOOD)], [text("ok")]])
+    agents.run_digest_agent(CANDS, TOPICS, llm)
+    assert llm.requests[0]["inferenceConfig"]["temperature"] == 0
+    assert "additionalProperties" not in json.dumps(llm.requests[0]["toolConfig"])
+
+
+def test_digest_agent_is_reminded_once_to_submit():
+    llm = FakeLLM([[text("Here is your digest: ...")], [tool("submit_digest", **GOOD)], [text("ok")]])
+    out = agents.run_digest_agent(CANDS, TOPICS, llm)
+    assert out["digest"] and "submit_digest" in llm.requests[1]["messages"][-1]["content"][0]["text"]
+
+    out = agents.run_digest_agent(CANDS, TOPICS, FakeLLM([[text("no")], [text("still no")]]))
+    assert out["error"] == "the agent finished without submitting a valid digest"
 
 
 def test_digest_agent_fixes_invalid_submit():
@@ -40,10 +93,6 @@ def test_digest_agent_gives_up_after_three_bad_submits():
     bad = {"intro": "x", "items": []}
     out = agents.run_digest_agent(CANDS, TOPICS, FakeLLM([[tool("submit_digest", **bad)]] * 3))
     assert out["digest"] is None and "validation" in out["error"]
-
-
-def test_digest_agent_without_submit():
-    assert agents.run_digest_agent(CANDS, TOPICS, FakeLLM([[text("I refuse")]]))["digest"] is None
 
 
 def test_read_article_only_reads_candidates(monkeypatch):
@@ -66,10 +115,10 @@ def test_read_article_only_reads_candidates(monkeypatch):
 
 def test_read_article_cap(monkeypatch):
     monkeypatch.setattr(agents.collect, "fetch", lambda url, accept="": b"text")
-    turns = [[tool("read_article", url="https://a.example/1")]] * (agents.MAX_READS + 1) + [[text("ok")]]
+    turns = [[tool("read_article", url="https://a.example/1")]] * (agents.MAX_READS + 1) + [[text("ok")]] * 2
     llm = FakeLLM(turns)
     agents.run_digest_agent(CANDS, TOPICS, llm)
-    assert "limit" in result_text(llm.requests[-1]["messages"][-1]["content"][0])
+    assert "limit" in result_text(llm.requests[agents.MAX_READS + 1]["messages"][-1]["content"][0])
 
 
 def test_topics_agent_tools_and_history(aws):
