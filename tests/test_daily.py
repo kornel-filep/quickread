@@ -106,3 +106,28 @@ def test_run_emits_one_metrics_line(setup, capsys):
                      "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds"}  # fmt: skip
     assert (m["DigestItems"], m["DigestFallback"], m["day"]) == (3, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
+
+
+def test_email_carries_signed_rating_links(setup, monkeypatch):
+    import re
+
+    from quickread import feedback
+
+    monkeypatch.setattr(feedback, "web_url", lambda: "https://web.example/")
+    daily.handler()
+    [msg] = sent_emails()
+    links = re.findall(r"https://web\.example/rate/(\S+?)/(\d+)/(up|down)/([0-9a-f]{32})", msg.body)
+    assert len(links) == 3 * 2  # 3 stories x 2 ratings (moto keeps the HTML part; the text part is tested in test_digest)
+    assert all(feedback.valid("k" * 32, d, int(i), r, s) for d, i, r, s in links)
+
+
+def test_email_goes_out_without_links_when_they_cannot_be_built(setup, monkeypatch):
+    from quickread import feedback
+
+    def boom():
+        raise PermissionError("no lambda:GetFunctionUrlConfig")
+
+    monkeypatch.setattr(feedback, "web_url", boom)
+    assert daily.handler()["status"] == "sent"
+    [msg] = sent_emails()
+    assert "/rate/" not in msg.body and "Rust 2.0 roadmap" in msg.body

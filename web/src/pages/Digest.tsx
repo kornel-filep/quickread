@@ -1,6 +1,7 @@
-import { ExternalLink, MessageCircle, Newspaper } from "lucide-react"
+import { ExternalLink, MessageCircle, Newspaper, ThumbsDown, ThumbsUp } from "lucide-react"
+import { useContext, useState } from "react"
 
-import { useData, type Digest, type Item } from "@/api"
+import { api, SignedOut, SignedOutContext, useData, type Digest, type Item, type Rating, type Ratings } from "@/api"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -9,8 +10,8 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 
-type List = { days: string[]; latest: { day: string; digest: Digest } | null }
-type One = { day: string; digest: Digest }
+type One = { day: string; digest: Digest; feedback?: Ratings }
+type List = { days: string[]; latest: One | null }
 
 export const longDate = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" })
@@ -26,6 +27,22 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
   const shown = day ? one.data : list.data?.latest
   const loading = list.loading || one.loading
   const error = list.error ?? one.error
+  const signedOut = useContext(SignedOutContext)
+  const [rated, setRated] = useState<Record<string, Rating | undefined>>({}) // this visit's changes, by "day#item"
+  const [rateError, setRateError] = useState("")
+
+  async function rate(day: string, item: number, rating: Rating, before?: Rating) {
+    const key = `${day}#${item}`
+    setRated((r) => ({ ...r, [key]: rating })) // optimistic; put back on failure
+    setRateError("")
+    try {
+      await api("feedback", { day, item, rating })
+    } catch (e) {
+      setRated((r) => ({ ...r, [key]: before }))
+      if (e instanceof SignedOut) signedOut()
+      else setRateError(`Rating not saved: ${(e as Error).message}`)
+    }
+  }
 
   if (!loading && !error && !list.data?.days.length) {
     return (
@@ -82,10 +99,25 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
       {!loading && !error && shown && (
         <>
           {shown.digest.intro && <p className="text-pretty leading-relaxed text-muted-foreground">{shown.digest.intro}</p>}
+          {rateError && (
+            <p role="alert" className="text-sm text-destructive">
+              {rateError}
+            </p>
+          )}
           <ol className="grid gap-4">
-            {shown.digest.items.map((item, i) => (
-              <ItemCard key={`${item.url}-${i}`} item={item} n={i + 1} />
-            ))}
+            {shown.digest.items.map((item, i) => {
+              const key = `${shown.day}#${i}`
+              const rating = key in rated ? rated[key] : shown.feedback?.[String(i)]
+              return (
+                <ItemCard
+                  key={`${item.url}-${i}`}
+                  item={item}
+                  n={i + 1}
+                  rating={rating}
+                  onRate={(r) => r !== rating && rate(shown.day, i, r, rating)}
+                />
+              )
+            })}
           </ol>
         </>
       )}
@@ -93,7 +125,7 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
   )
 }
 
-function ItemCard({ item, n }: { item: Item; n: number }) {
+function ItemCard({ item, n, rating, onRate }: { item: Item; n: number; rating?: Rating; onRate: (r: Rating) => void }) {
   return (
     <li>
       <Card className="gap-3">
@@ -120,6 +152,25 @@ function ItemCard({ item, n }: { item: Item; n: number }) {
             <span className="font-medium">Why: </span>
             {item.reason}
           </p>
+          <div className="flex gap-1" role="group" aria-label={`Rate story ${n}`}>
+            {(
+              [
+                ["up", "Useful", ThumbsUp],
+                ["down", "Not for me", ThumbsDown],
+              ] as const
+            ).map(([value, label, Icon]) => (
+              <Button
+                key={value}
+                variant={rating === value ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={rating === value}
+                onClick={() => onRate(value)}
+              >
+                <Icon className={rating === value ? "fill-current" : undefined} />
+                {label}
+              </Button>
+            ))}
+          </div>
         </CardContent>
       </Card>
     </li>
