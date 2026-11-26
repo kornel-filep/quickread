@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, collect, digest as dg, obs, rank, topics as store
+from quickread import agents, collect, digest as dg, feedback, obs, rank, topics as store, web
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -16,6 +16,16 @@ log.setLevel(logging.INFO)
 
 def today():
     return datetime.now(ZoneInfo(os.environ.get("TIMEZONE", "Europe/Budapest"))).date().isoformat()
+
+
+def rating_links(day):
+    """link(item, rating) -> signed rating URL, or None when it cannot be built: the email goes out anyway (FR-010)."""
+    try:
+        base, key = feedback.web_url(), web.secret()["cookie_key"]
+    except Exception as e:  # noqa: BLE001 - never lose the digest email over its rating links
+        log.warning("no rating links today: %s", type(e).__name__)
+        return None
+    return lambda item, rating: f"{base.rstrip('/')}/rate/{day}/{item}/{rating}/{feedback.sig(key, day, item, rating)}"
 
 
 def handler(event=None, context=None):
@@ -76,7 +86,7 @@ def run(day):
         digest["intro"] += f" ({len(errors)} feed(s) could not be read today.)"
     if not dg.store(day, digest):
         return {"status": "already sent", "day": day}
-    dg.send(*dg.render(digest, day))
+    dg.send(*dg.render(digest, day, rating_links(day)))
     dg.mark_sent([i["url"] for i in digest["items"]])
     obs.emf(
         {"Collected": len(items), "AlreadySent": len(sent), "Candidates": len(candidates), "DigestItems": len(digest["items"]),

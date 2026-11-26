@@ -1,5 +1,5 @@
 import { LogOut, MessageCircle, Newspaper, Tags } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 
 import { api, SignedOutContext } from "@/api"
 import { Button } from "@/components/ui/button"
@@ -7,6 +7,7 @@ import { TabsBtn, TabsProvider } from "@/components/ui/tab"
 import Chat, { type Line } from "@/pages/Chat"
 import DigestPage from "@/pages/Digest"
 import Login from "@/pages/Login"
+import Rate, { parseRateLink } from "@/pages/Rate"
 import Topics from "@/pages/Topics"
 
 function usePath() {
@@ -35,7 +36,9 @@ export default function App() {
   const [signedIn, setSignedIn] = useState(true) // optimistic: the first 401 from the API flips it
   const [chat, setChat] = useState<Line[]>([])
   const signedOut = useCallback(() => setSignedIn(false), [])
+  const rateLink = useMemo(() => parseRateLink(path), [path])
 
+  if (rateLink) return <Rate link={rateLink} go={go} />
   if (!signedIn || path === "/login") {
     return (
       <Login

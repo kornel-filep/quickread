@@ -88,23 +88,40 @@ def fallback(candidates, why):
     }
 
 
-def render(digest, day):
-    """-> (subject, html, text). Every article- or model-derived string is escaped."""
+def render(digest, day, link=None):
+    """-> (subject, html, text). Every article- or model-derived string is escaped.
+
+    `link(item, rating)` -> URL adds the owner's rating links under each story (specs/007-digest-feedback).
+    """
     n = len(digest["items"])
     subject = f"QuickRead {day}: {n} pick{'s' if n != 1 else ''}"
     e = html.escape
+
+    def rate_html(i):
+        if not link:
+            return ""
+        return (
+            f'<p style="margin:4px 0;font-size:14px"><a href="{e(link(i, "up"))}">👍 Useful</a> · '
+            f'<a href="{e(link(i, "down"))}">👎 Not for me</a></p>'
+        )
+
+    def rate_text(i):
+        return f"\n👍 Useful: {link(i, 'up')}\n👎 Not for me: {link(i, 'down')}" if link else ""
+
     rows = "".join(
         f'<li style="margin-bottom:16px"><a href="{e(it["url"])}"><strong>{e(it["title"])}</strong></a>'
         f'<br><span style="color:#666">{e(it["source"])}{" · " + e(it["topic"]) if it["topic"] else ""}</span>'
-        f'<p style="margin:4px 0">{e(it["summary"])}</p><p style="margin:4px 0;color:#444"><em>{e(it["reason"])}</em></p></li>'
-        for it in digest["items"]
+        f'<p style="margin:4px 0">{e(it["summary"])}</p><p style="margin:4px 0;color:#444"><em>{e(it["reason"])}</em></p>'
+        f"{rate_html(i)}</li>"
+        for i, it in enumerate(digest["items"])
     )
     body = (
         f'<html><body style="font-family:sans-serif;max-width:640px"><h2>QuickRead, {e(day)}</h2>'
         f"<p>{e(digest['intro'])}</p><ol>{rows}</ol></body></html>"
     )
     text = f"QuickRead, {day}\n\n{digest['intro']}\n\n" + "\n\n".join(
-        f"{i}. {it['title']}\n{it['url']}\n{it['summary']}\nWhy: {it['reason']}" for i, it in enumerate(digest["items"], 1)
+        f"{i + 1}. {it['title']}\n{it['url']}\n{it['summary']}\nWhy: {it['reason']}{rate_text(i)}"
+        for i, it in enumerate(digest["items"])
     )
     return subject, body, text
 

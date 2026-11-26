@@ -154,3 +154,32 @@ def test_guardrail_misses_are_failures(monkeypatch):
     assert values["guardrail passes clean texts"] == 0.0 and values["grounding catches unfaithful"] == 0.0
     assert any(why == "clean text flagged" for _, why in failures)
     assert any(why.startswith("unfaithful summary passed") for _, why in failures)
+
+
+def test_feedback_drafts_are_golden_ranking_cases(aws, tmp_path, capsys):
+    from evals import feedback as fe
+    from quickread import digest as dg, feedback as fb
+
+    out = tmp_path / "drafts.jsonl"
+    assert fe.main(["--out", str(out)]) == 0 and not out.exists() and "no ratings" in capsys.readouterr().out
+    story = {
+        "title": "Story",
+        "url": "https://a.example/1",
+        "source": "s",
+        "summary": "What happened.",
+        "reason": "r",
+        "topic": "t",
+    }
+    dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [story, {**story, "title": "Other"}]})
+    fb.record("2026-11-26", 0, "up", "email")
+    fb.record("2026-11-26", 1, "down", "web")
+    assert fe.main(["--out", str(out)]) == 0
+    cases = [json.loads(line) for line in out.read_text().splitlines()]
+    last = max(int(c["id"][5:]) for c in golden.load("ranking"))
+    assert [c["id"] for c in cases] == [f"rank-{last + 1:03d}", f"rank-{last + 2:03d}"]
+    assert [(c["title"], c["label"]) for c in cases] == [("Story", "interested"), ("Other", "neutral")]
+    existing = {c["url"] for c in golden.load("ranking") + golden.load("summaries")}
+    for c in cases:
+        assert set(c) == {"id", "url", "title", "source", "published", "excerpt", "label", "lang"}
+        assert c["url"].startswith("https://eval.example/") and c["url"] not in existing
+        assert c["label"] in golden.LABELS and c["excerpt"] == "What happened." and c["lang"] == "en"

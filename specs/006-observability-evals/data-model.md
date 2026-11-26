@@ -50,7 +50,7 @@ The topic catalogue used by ranking and summary cases: a list of topics in the s
 One per run, namespace `QuickRead`, no dimensions, unit Count unless noted: `Collected`, `AlreadySent`,
 `Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback` (0/1), `AgentSeconds` (Seconds), `GuardrailBlocked`,
 `GuardrailUngrounded`. Property `day`.
-Web chat: `ChatFailed` (1 per failed chat).
+Web chat: `ChatFailed` (1 per failed chat). Owner ratings: `FeedbackUseful`, `FeedbackNotUseful` (deltas, `specs/007-digest-feedback/data-model.md`).
 
 ## Eval metrics (CloudWatch, `--publish`)
 
