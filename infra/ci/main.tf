@@ -128,6 +128,20 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "*"
       },
       {
+        # CreateCanary has Lambda read AWS's runtime library with the caller's rights (.specify/bugs/synthetics-library-access)
+        Sid      = "SyntheticsLibrary"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:GetObjectVersion"]
+        Resource = "arn:aws:s3:::aws-synthetics-library-*"
+      },
+      {
+        Sid       = "SyntheticsLibraryKms" # same as CloudWatchSyntheticsFullAccess: decrypt only through S3
+        Effect    = "Allow"
+        Action    = "kms:Decrypt"
+        Resource  = "arn:aws:kms:*:*:key/*"
+        Condition = { StringLike = { "kms:ViaService" = "s3.${var.region}.amazonaws.com" } }
+      },
+      {
         Sid    = "SyntheticsRuntimeLayers" # the AWS-published runtime layers a canary is built on
         Effect = "Allow"
         Action = "lambda:GetLayerVersion"

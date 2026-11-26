@@ -71,4 +71,20 @@ run "plan" {
     ])
     error_message = "enabling Transaction Search needs application-signals:StartDiscovery"
   }
+  assert {
+    # CreateCanary reads AWS's Synthetics runtime library with the caller's rights (.specify/bugs/synthetics-library-access)
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      contains(flatten([s.Action]), "s3:GetObjectVersion") && contains(flatten([s.Resource]), "arn:aws:s3:::aws-synthetics-library-*")
+    ])
+    error_message = "the deploy role must be able to read the Synthetics runtime library"
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      try(s.Condition.StringLike["kms:ViaService"], "") == "s3.eu-central-1.amazonaws.com"
+      if contains(flatten([s.Action]), "kms:Decrypt")
+    ])
+    error_message = "kms:Decrypt only through S3"
+  }
 }
