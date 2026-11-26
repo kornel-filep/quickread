@@ -13,6 +13,7 @@ aws s3api create-bucket --bucket quickread-tofu-state-$ACCOUNT --region eu-centr
 aws s3api put-bucket-versioning --bucket quickread-tofu-state-$ACCOUNT --versioning-configuration Status=Enabled
 aws s3api put-public-access-block --bucket quickread-tofu-state-$ACCOUNT \
   --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-tagging --bucket quickread-tofu-state-$ACCOUNT --tagging 'TagSet=[{Key=Project,Value=quickread}]'
 sed "s/<account-id>/$ACCOUNT/" backend.hcl.example > backend.hcl
 cp terraform.tfvars.example terraform.tfvars   # then set email and feeds
 ```
@@ -36,6 +37,19 @@ aws secretsmanager get-secret-value --secret-id quickread/web --query SecretStri
 tofu output web_url
 aws lambda invoke --function-name quickread-daily /dev/stdout   # run today's digest now
 ```
+
+## Find every resource
+
+Every resource carries the tag `Project = quickread` (provider `default_tags`), and the apply creates the
+resource group `quickread` that collects them.
+
+- Console: `tofu output resource_group_url`, or **Resource Groups & Tag Editor → Saved resource groups →
+  quickread** in eu-central-1.
+- Not in the group (checked 2026-11-26): the IAM roles and the budget (global), the AgentCore runtime
+  (tagged, but Resource Groups does not list that type yet) and the EventBridge schedule (no tags). Find
+  them under IAM → Roles (`quickread-*`), Billing → Budgets, Bedrock AgentCore → Runtimes and
+  EventBridge → Schedules (`quickread-daily`); Tag Editor with Regions "Global" also shows roles and budget.
+- CLI: `aws resource-groups list-group-resources --group quickread --region eu-central-1`
 
 ## Notes
 
