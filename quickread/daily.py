@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, audio, collect, digest as dg, feedback, memory, obs, rank, topics as store, web
+from quickread import agents, audio, collect, digest as dg, feedback, memory, obs, podcast, rank, topics as store, web
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -28,6 +28,28 @@ def rating_links(day):
     return lambda item, rating: f"{base.rstrip('/')}/rate/{day}/{item}/{rating}/{feedback.sig(key, day, item, rating)}"
 
 
+PODCAST_START_SECONDS, PODCAST_TIMEOUT = 240, 240  # with Polly's 360 s wait, the run stays under the 900 s timeout
+
+
+def episode(day, digest, topics, run_started):
+    """-> (text for Polly, titles it covers, fell back). The podcast agent's deep dive (specs/008-podcast-deep-dive),
+    or the digest read aloud when the digest is a fallback, the run is already slow, or the podcast fails."""
+    if digest["fallback"] or time.monotonic() - run_started > PODCAST_START_SECONDS:
+        return audio.script(digest, day), [], True
+    try:
+        answer = agents.invoke_runtime(
+            {"agent": "podcast", "items": digest["items"], "topics": topics}, f"podcast-{day}-{uuid.uuid4()}", PODCAST_TIMEOUT
+        )
+        # The runtime checked the numbers against the articles; the Lambda re-checks everything else.
+        script, problems = podcast.validate(answer.get("podcast"), digest["items"], topics)
+        if script is None:
+            raise ValueError("; ".join(problems if answer.get("podcast") else [answer.get("error") or "no podcast"]))
+    except Exception:  # noqa: BLE001 - the digest read aloud is still worth sending
+        log.exception("podcast failed; reading the digest instead")
+        return audio.script(digest, day), [], True
+    return podcast.text(script, day), [s["title"] for s in script["segments"]], False
+
+
 def handler(event=None, context=None):
     day = today()
     try:
@@ -39,6 +61,7 @@ def handler(event=None, context=None):
 
 
 def run(day):
+    run_started = time.monotonic()
     if dg.get(day):
         return {"status": "already sent", "day": day}
     topics = store.list_topics()
@@ -88,10 +111,13 @@ def run(day):
         digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
     if errors:
         digest["intro"] += f" ({len(errors)} feed(s) could not be read today.)"
-    listen, audio_failed = None, False
+    listen, audio_failed, podcast_fallback = None, False, False
     if digest["items"]:
         try:
-            digest["audio"] = audio.synthesize(digest, day)
+            text, titles, podcast_fallback = episode(day, digest, topics, run_started)
+            digest["audio"] = audio.synthesize(text, day)
+            if titles:
+                digest["audio_stories"] = titles
             listen = f"{feedback.web_url()}digest/{day}"
         except Exception:  # noqa: BLE001 - audio is extra; the email still goes out (specs/007-polly-audio-digest FR-006)
             log.exception("audio digest failed")
@@ -110,7 +136,7 @@ def run(day):
          "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
          "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
          "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0),
-         "AudioFailed": int(audio_failed)},
+         "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback)},
         units={"AgentSeconds": "Seconds"},
         day=day,
     )  # fmt: skip

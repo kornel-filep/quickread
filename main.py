@@ -18,6 +18,10 @@ def handle(payload, session_id):
             if not isinstance(payload.get("candidates"), list) or not isinstance(payload.get("topics"), list):
                 return {"error": "digest needs 'candidates' and 'topics' lists"}
             return agents.run_digest_agent(payload["candidates"], payload["topics"], session_id=session_id)
+        if payload.get("agent") == "podcast":
+            if not isinstance(payload.get("items"), list) or not isinstance(payload.get("topics"), list):
+                return {"error": "podcast needs 'items' and 'topics' lists"}
+            return agents.run_podcast_agent(payload["items"], payload["topics"], session_id=session_id)
         if payload.get("agent") == "topics":
             return {"reply": agents.run_topics_agent(payload.get("message"), session_id or "default")}
         return {"error": "unknown agent"}

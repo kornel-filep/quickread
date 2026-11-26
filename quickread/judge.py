@@ -16,13 +16,8 @@ log.setLevel(logging.INFO)
 
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL_ID", "eu.amazon.nova-pro-v1:0")
 SAMPLE = 5  # 2 unsupported out of 5 trips the 0.8 alarm; about one cent a day (research R4, R6)
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+numbers_missing = dg.numbers_missing  # also used by the podcast validation (specs/008)
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-
-
-def numbers_missing(summary, source):
-    """Numbers in a summary that its source never mentions: a cheap, deterministic faithfulness check."""
-    return [n for n in _NUMBER.findall(summary) if n not in source]
 
 
 def verdicts(llm, cases, summaries):

@@ -17,10 +17,12 @@ def setup(aws, monkeypatch):
     store.add_topic("Rust", "Technology", "interest", ["rust"], 2)
     store.add_topic("Space", "Science", "interest", ["starship", "rocket"], 2)
     store.add_topic("Crypto", "Finance", "not_interested", ["crypto"], 2)
-    calls = []
+    calls = Calls()
 
-    def agent(payload, session_id):
+    def agent(payload, session_id, timeout=900):
         calls.append((payload, session_id))
+        if payload["agent"] == "podcast":
+            return {"podcast": episode(payload["items"])}
         c = payload["candidates"]
         return {
             "digest": {
@@ -32,8 +34,26 @@ def setup(aws, monkeypatch):
         }
 
     monkeypatch.setattr(daily.agents, "invoke_runtime", agent)
-    monkeypatch.setattr(daily.audio, "synthesize", lambda digest, day: f"audio/{day}/t1.mp3")
+    spoken = []
+    monkeypatch.setattr(daily.audio, "synthesize", lambda text, day: spoken.append(text) or f"audio/{day}/t1.mp3")
+    calls.spoken = spoken
     return calls
+
+
+class Calls(list):
+    spoken: list
+
+
+def episode(items):
+    """A valid podcast: one segment per topic, first story of each."""
+    firsts = {}
+    for it in items:
+        firsts.setdefault(it["topic"], it)
+    segs = [
+        {"url": it["url"], "script": f"Deep dive on {it['title']}. " + "It is explained at length here. " * 6}
+        for it in firsts.values()
+    ]
+    return {"intro": "Two stories today.", "segments": segs, "outro": "See you tomorrow."}
 
 
 def test_happy_path(setup):
@@ -107,7 +127,7 @@ def test_run_emits_one_metrics_line(setup, capsys):
     assert names == {"Collected": "Count", "AlreadySent": "Count", "Repeats": "Count", "Candidates": "Count",
                      "DigestItems": "Count", "FeedErrors": "Count", "DigestFallback": "Count", "MemoryErrors": "Count",
                      "AgentSeconds": "Seconds", "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count",
-                     "AudioFailed": "Count"}  # fmt: skip
+                     "AudioFailed": "Count", "PodcastFallback": "Count"}  # fmt: skip
     assert (m["DigestItems"], m["DigestFallback"], m["Repeats"], m["MemoryErrors"], m["day"]) == (3, 0, 0, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
 
@@ -131,7 +151,7 @@ def test_same_story_under_a_new_link_is_skipped_next_day(setup, fake_memory, mon
     )
     capsys.readouterr()
     daily.handler()
-    payload, _ = setup[-1]
+    payload = [p for p, _ in setup if p["agent"] == "digest"][-1]
     urls = [c["url"] for c in payload["candidates"]]
     assert "https://other.example/starship-refuel" not in urls
     assert "https://news.example/rust-21" in urls
@@ -225,3 +245,55 @@ def test_no_audio_without_picks(setup, monkeypatch):
     monkeypatch.setattr(daily.audio, "synthesize", lambda d, day: pytest.fail("nothing to read"))
     assert daily.handler()["items"] == 0
     assert "audio" not in dg.get("2026-11-27") and "Listen" not in sent_emails()[1].body
+
+
+# ---- deep-dive podcast (specs/008-podcast-deep-dive)
+
+
+def test_podcast_is_read_and_its_stories_listed(setup, monkeypatch, capsys):
+    monkeypatch.setattr(daily.feedback, "web_url", lambda: "https://web.example/")
+    daily.handler()
+    payload, session_id = setup[1]
+    assert payload["agent"] == "podcast" and session_id.startswith("podcast-2026-11-26-") and len(payload["items"]) == 3
+    [text] = setup.spoken
+    assert text.startswith("QuickRead deep dive for Thursday, November 26. Two stories today.") and "Deep dive on" in text
+    stories = dg.get("2026-11-26")["audio_stories"]
+    assert len(stories) == 2 and stories[0] in sent_emails()[0].body and "deep dive" in sent_emails()[0].body
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert m["PodcastFallback"] == 0
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"podcast": None, "error": "podcast failed validation"}, {"podcast": {"intro": "x", "segments": [], "outro": ""}}],
+)
+def test_bad_podcast_falls_back_to_the_digest_read_aloud(setup, monkeypatch, capsys, answer):
+    agent = daily.agents.invoke_runtime
+    monkeypatch.setattr(daily.feedback, "web_url", lambda: "https://web.example/")
+    monkeypatch.setattr(daily.agents, "invoke_runtime", lambda p, s, t=900: answer if p["agent"] == "podcast" else agent(p, s))
+    assert daily.handler()["status"] == "sent"
+    [text] = setup.spoken
+    assert text.startswith("This is QuickRead for Thursday, November 26.") and "audio_stories" not in dg.get("2026-11-26")
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert (m["PodcastFallback"], m["AudioFailed"]) == (1, 0)
+
+
+def test_podcast_crash_falls_back(setup, monkeypatch):
+    agent = daily.agents.invoke_runtime
+
+    def boom(p, s, t=900):
+        if p["agent"] == "podcast":
+            raise TimeoutError("read timeout")
+        return agent(p, s)
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", boom)
+    daily.handler()
+    assert setup.spoken[0].startswith("This is QuickRead")
+
+
+def test_no_podcast_when_late_or_fallback(setup, monkeypatch):
+    monkeypatch.setattr(daily, "PODCAST_START_SECONDS", -1)
+    daily.handler()
+    assert [p["agent"] for p, _ in setup] == ["digest"] and setup.spoken[0].startswith("This is QuickRead")
+    text, titles, fell_back = daily.episode("2026-11-27", {"fallback": True, "intro": "i", "items": []}, [], 0)
+    assert (titles, fell_back) == ([], True)

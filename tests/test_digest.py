@@ -61,6 +61,9 @@ def test_render_audio_link_or_notice():
     assert "audio version is unavailable" in html and "audio version is unavailable" in text and "Listen" not in text
     _, html, text = dg.render(d, "2026-11-26")
     assert "audio" not in html and "Listen" not in text
+    _, html, text = dg.render({**d, "audio_stories": ["<b>Rust</b> 2.0", "Starship"]}, "2026-11-26", listen=link)
+    assert "deep dive" in html and "&lt;b&gt;Rust&lt;/b&gt; 2.0 · Starship" in html
+    assert f"Listen to today's deep dive (<b>Rust</b> 2.0; Starship): {link}" in text
 
 
 def test_fallback_lists_top_candidates():

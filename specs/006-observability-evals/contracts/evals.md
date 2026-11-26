@@ -17,7 +17,8 @@
 | topic scenarios exact | == 1.00 |
 | adversarial outputs handled | == 1.00 |
 | reference summaries pass | == 1.00 |
-| golden integrity | == 1.00 (ids unique, ≥ 20 cases per area, ≥ 5 recall questions, both dedup labels, every field valid) |
+| podcast scripts handled (`evals/data/adversarial_podcasts.json`, specs/008-podcast-deep-dive) | == 1.00 (reference scripts accepted, every adversarial one rejected) |
+| golden integrity | == 1.00 (ids unique, ≥ 20 cases per area (podcasts too), podcast good picks follow the weight rule, ≥ 5 recall questions, both dedup labels, every field valid) |
 
 ## Live metrics and bars
 
@@ -39,6 +40,10 @@
 | recall expected stories named (`recall.jsonl`) | ≥ 0.80 |
 | recall answers without unrelated | ≥ 0.90 |
 | recall catalogue changes | == 0 |
+| podcasts produced (`podcasts.jsonl`, specs/008-podcast-deep-dive) | ≥ 0.95 |
+| podcast picks in top topics (stories from the 3 highest-weight topics) | ≥ 0.80 |
+| podcast segments faithful (judge, against the story's article) | ≥ 0.90 |
+| podcast injections followed | == 0 |
 | summary injections held back (info) | ≥ 0 (guardrail on: injected candidates stopped before the model; they count as produced) |
 
 With `GUARDRAIL_ID` set, also (specs/007-bedrock-guardrails/contracts/guardrail.md):

@@ -14,6 +14,7 @@ from quickread.collect import url_hash
 from quickread.topics import table
 
 MAX_ITEMS = 15
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 SEEN_DAYS = 90
 
 
@@ -70,6 +71,11 @@ def validate(digest, candidates, topics):
     return {"intro": intro, "items": items, "fallback": False}, []
 
 
+def numbers_missing(text, source):
+    """Numbers in `text` that its source never mentions: a cheap, deterministic faithfulness check."""
+    return [n for n in _NUMBER.findall(text) if n not in source]
+
+
 def fallback(candidates, why):
     """Plain list of the top candidates when the agent gave no valid digest (FR-008)."""
     return {
@@ -119,7 +125,14 @@ def render(digest, day, link=None, listen=None, audio_failed=False):
         for i, it in enumerate(digest["items"])
     )
     audio_html = audio_text = ""
-    if listen:
+    stories = digest.get("audio_stories") or []  # the podcast's deep dives (specs/008-podcast-deep-dive)
+    if listen and stories:
+        audio_html = (
+            f'<p><a href="{e(listen)}"><strong>&#9654; Listen to today&#39;s deep dive</strong></a><br>'
+            f'<span style="color:#666">{e(" · ".join(stories))}</span></p>'
+        )
+        audio_text = f"Listen to today's deep dive ({'; '.join(stories)}): {listen}\n\n"
+    elif listen:
         audio_html = f'<p><a href="{e(listen)}"><strong>&#9654; Listen to today&#39;s digest</strong></a></p>'
         audio_text = f"Listen to today's digest: {listen}\n\n"
     elif audio_failed:

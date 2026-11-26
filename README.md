@@ -50,7 +50,10 @@ cases, so real judgements grow the eval set.
 
 Audio digest (spec: [`specs/007-polly-audio-digest`](specs/007-polly-audio-digest/spec.md)): Amazon Polly (generative
 voice) reads each digest aloud into a private S3 bucket. The email has a "Listen" link to that day's page in the web view,
-which plays the MP3 through a 1-hour presigned URL.
+which plays the MP3 through a 1-hour presigned URL. Since [`specs/008-podcast-deep-dive`](specs/008-podcast-deep-dive/spec.md)
+the audio is a short deep-dive podcast: a podcast agent picks 2-3 stories from different topics, reads their full
+articles and writes a spoken script that says only what the articles say (validated and, with the guardrail, grounded);
+if it fails, Polly reads the digest instead.
 
 ## Commands
 
