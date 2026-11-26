@@ -18,7 +18,7 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 
 | namespace | metric | source |
 |---|---|---|
-| `QuickRead` | `Collected`, `AlreadySent`, `Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback`, `AgentSeconds` | EMF line, daily Lambda, once per run that reaches the agent step or finds no candidates |
+| `QuickRead` | `Collected`, `AlreadySent`, `Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback`, `AgentSeconds`, `AudioFailed` (specs/007-polly-audio-digest) | EMF line, daily Lambda, once per run that reaches the agent step or finds no candidates |
 | `QuickRead` | `GuardrailBlocked`, `GuardrailUngrounded` | same daily EMF line: articles the guardrail held back, summaries it sent back or dropped (specs/007-bedrock-guardrails) |
 | `QuickRead` | `ChatFailed` | EMF line, web Lambda, per failed chat |
 | `QuickRead` | `FeedbackUseful`, `FeedbackNotUseful` | EMF line, web Lambda, per rating change: each −1/0/+1 against the previous rating, so sums equal the stored ratings; properties `day`, `channel` (email/web), `topic` (`specs/007-digest-feedback`). Dashboard: weekly sums and `Approval %`. No alarm. |

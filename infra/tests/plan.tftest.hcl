@@ -122,6 +122,12 @@ run "plan" {
     error_message = "the daily Lambda must be able to find the web URL for the email's rating links"
   }
   assert {
+    condition = (aws_s3_bucket_public_access_block.audio.block_public_acls && aws_s3_bucket_public_access_block.audio.block_public_policy
+      && aws_s3_bucket_public_access_block.audio.ignore_public_acls && aws_s3_bucket_public_access_block.audio.restrict_public_buckets
+    && aws_lambda_function.fn["daily"].environment[0].variables.AUDIO_BUCKET == aws_s3_bucket.audio.id && aws_lambda_function.fn["web"].environment[0].variables.AUDIO_BUCKET == aws_s3_bucket.audio.id)
+    error_message = "the audio bucket must be private and reach both Lambdas (specs/007-polly-audio-digest)"
+  }
+  assert {
     condition     = random_password.web.length >= 32
     error_message = "web password must be long"
   }
