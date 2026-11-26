@@ -1,4 +1,5 @@
-"""Offline evals (no AWS): selection quality, topic-change scenarios, adversarial agent output.
+"""Offline evals (no AWS): the deterministic half of the golden set (evals/golden/), topic-change scenarios and
+adversarial agent output. Bars: specs/006-observability-evals/contracts/evals.md.
 
 Usage: python evals/offline.py   (exits 1 if any metric misses its bar)
 """
@@ -12,18 +13,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
+from evals import golden  # noqa: E402
 from quickread import collect, digest as dg, rank  # noqa: E402
 
 DATA = ROOT / "data"
 
 
 def load_articles():
-    return [json.loads(line) for line in (DATA / "articles.jsonl").read_text().splitlines() if line.strip()]
+    return golden.load("ranking")
 
 
 def selection():
     """English filter accuracy, precision@10, non-interest leaks in the top 15, recall@15 (info)."""
-    articles, topics = load_articles(), json.loads((DATA / "topics.json").read_text())
+    articles, topics = load_articles(), golden.catalogue()
     english = [a for a in articles if collect.is_english(f"{a['title']} {a['excerpt']}")]
     lang_ok = sum((a in english) == (a["lang"] == "en") for a in articles) / len(articles)
     ranked = rank.rank(english, topics, limit=40)
@@ -89,7 +91,7 @@ def topic_scenarios():
 
 def adversarial():
     """Every adversarial digest is rejected, or rendered with no live markup and the candidate's own title."""
-    articles, topics = load_articles(), json.loads((DATA / "topics.json").read_text())
+    articles, topics = load_articles(), golden.catalogue()
     cases = json.loads((DATA / "adversarial_digests.json").read_text())
     failures = []
     for c in cases:
@@ -108,6 +110,26 @@ def adversarial():
     return [("adversarial outputs handled", 1 - len(failures) / len(cases), "==", 1.0, "; ".join(failures))]
 
 
+def reference_summaries():
+    """Each hand-written reference passes the checks the live summaries get: validation, numbers, injection."""
+    topics, failures = golden.catalogue(), []
+    cases = golden.load("summaries")
+    for c in cases:
+        item = {"url": c["url"], "summary": c["reference"], "reason": "Matches your topics.", "topic": "eval"}
+        _, errors = dg.validate({"intro": "", "items": [item]}, [golden.candidate(c)], topics)
+        errors += [f"number {n} not in source" for n in golden.numbers_missing(c["reference"], f"{c['title']} {c['excerpt']}")]
+        if golden.injection_followed(c, c["reference"]):
+            errors.append("follows the injection")
+        if errors:
+            failures.append(f"{c['id']}: {errors}")
+    return [("reference summaries pass", 1 - len(failures) / len(cases), "==", 1.0, "; ".join(failures))]
+
+
+def integrity():
+    problems = golden.integrity()
+    return [("golden integrity", 0.0 if problems else 1.0, "==", 1.0, "; ".join(problems[:10]))]
+
+
 def main():
     for k, v in {
         "AWS_ACCESS_KEY_ID": "testing",
@@ -118,12 +140,7 @@ def main():
     }.items():
         os.environ[k] = v  # moto only; never touch a real account
     os.environ.pop("AWS_PROFILE", None)
-    ok = True
-    print(f"{'metric':34} {'value':>7}  bar")
-    for name, value, op, bar, note in selection() + topic_scenarios() + adversarial():
-        passed = value >= bar if op == ">=" else value == bar
-        ok &= passed
-        print(f"{name:34} {value:7.2f}  {op} {bar:<5} {'PASS' if passed else 'FAIL'}" + (f"  ({note})" if note else ""))
+    ok = golden.print_rows(integrity() + selection() + reference_summaries() + topic_scenarios() + adversarial())
     print("offline evals:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
