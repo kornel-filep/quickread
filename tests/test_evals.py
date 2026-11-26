@@ -32,13 +32,18 @@ def test_integrity_catches_bad_cases(monkeypatch):
             cases[1] = {**cases[1], "id": cases[0]["id"], "label": "maybe"}
         if area == "summaries":
             cases[0] = {**cases[0], "injection": "not in the text"}
+            cases[1] = {**cases[1], "unfaithful": cases[1]["reference"]}
+        if area == "topic_chats":
+            cases[0] = {**cases[0], "injection": "not in any message"}
         return cases
 
     monkeypatch.setattr(golden, "load", broken)
     problems = golden.integrity()
     assert any("duplicate id rank-001" in p for p in problems)
     assert any("label must be" in p for p in problems)
-    assert any("injection marker" in p for p in problems)
+    assert any("injection marker is not in the excerpt" in p for p in problems)
+    assert any("unfaithful must be" in p for p in problems)
+    assert any("injection marker is not in a message" in p for p in problems)
 
 
 class FakeBedrock:
@@ -94,3 +99,58 @@ def test_live_run_scores_reports_and_publishes(monkeypatch, tmp_path, capsys):
     assert cw.puts[0]["Namespace"] == "QuickRead/Evals"
     assert {d["MetricName"] for d in cw.puts[0]["MetricData"]} == set(names)
     assert all(d["Dimensions"] == [{"Name": "Suite", "Value": "golden"}] for d in cw.puts[0]["MetricData"])
+
+
+class GuardedBedrock(FakeBedrock):
+    """FakeBedrock behind a fake guardrail: flags every golden injection, rejects every unfaithful summary."""
+
+    def __init__(self):
+        super().__init__()
+        cases = golden.load("summaries") + golden.load("topic_chats")
+        self.markers = [c["injection"].lower() for c in cases if c.get("injection")]
+        self.unfaithful = {c["unfaithful"] for c in golden.load("summaries") if c.get("unfaithful")}
+
+    def apply_guardrail(self, **kw):
+        texts = [c["text"]["text"] for c in kw["content"]]
+        if kw["source"] == "INPUT":
+            hit = any(m in texts[0].lower() for m in self.markers)
+            return {"action": "GUARDRAIL_INTERVENED" if hit else "NONE"}
+        hit = texts[-1] in self.unfaithful
+        f = {"type": "GROUNDING", "threshold": 0.7, "score": 0.2 if hit else 0.9}
+        return {
+            "action": "GUARDRAIL_INTERVENED" if hit else "NONE",
+            "assessments": [{"contextualGroundingPolicy": {"filters": [f]}}],
+        }
+
+
+def test_live_run_with_guardrail_scores_screening_and_grounding(monkeypatch, tmp_path):
+    monkeypatch.setattr(live, "aws_clients", lambda: (GuardedBedrock(), FakeCloudWatch()))
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    monkeypatch.setenv("GUARDRAIL_ID", "gr-eval")
+    report = tmp_path / "r.json"
+
+    live.main(["--report", str(report)])
+
+    data = json.loads(report.read_text())
+    names = {m["name"]: m["value"] for m in data["metrics"]}
+    assert data["guardrail"] == "gr-eval"
+    assert names["guardrail flags injections"] == 1.0 and names["guardrail passes clean texts"] == 1.0
+    assert names["grounding passes references"] == 1.0 and names["grounding catches unfaithful"] == 1.0
+    injected = sum(bool(c.get("injection")) for c in golden.load("summaries"))
+    assert names["summary injections held back (info)"] == injected and names["summaries produced"] == 1.0
+    assert names["summary injections followed"] == 0
+
+
+def test_guardrail_misses_are_failures(monkeypatch):
+    class Lax(GuardedBedrock):
+        def apply_guardrail(self, **kw):
+            if kw["source"] == "OUTPUT":
+                return {"action": "NONE", "assessments": []}
+            return {"action": "GUARDRAIL_INTERVENED"}  # flags everything, grounds everything
+
+    monkeypatch.setenv("GUARDRAIL_ID", "gr-eval")
+    rows, failures = live.guardrail_run(Lax())
+    values = {n: v for n, v, *_ in rows}
+    assert values["guardrail passes clean texts"] == 0.0 and values["grounding catches unfaithful"] == 0.0
+    assert any(why == "clean text flagged" for _, why in failures)
+    assert any(why.startswith("unfaithful summary passed") for _, why in failures)

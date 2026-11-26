@@ -9,7 +9,8 @@
 
 Spans written by libraries (not QuickRead code): Lambda invocation and AWS SDK calls (ADOT layer), the
 runtime's `POST /invocations` server span, and `chat {model}` for each Bedrock `Converse` call
-(`gen_ai.usage.*`, `gen_ai.response.finish_reasons`).
+(`gen_ai.usage.*`, `gen_ai.response.finish_reasons`). Guardrail checks are `Bedrock Runtime.ApplyGuardrail` AWS SDK
+spans (specs/007-bedrock-guardrails); logs name only the URLs of held-back articles, never their text.
 
 Never in any span, log or metric: the web password, session cookies, the cookie key.
 
@@ -18,6 +19,7 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 | namespace | metric | source |
 |---|---|---|
 | `QuickRead` | `Collected`, `AlreadySent`, `Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback`, `AgentSeconds` | EMF line, daily Lambda, once per run that reaches the agent step or finds no candidates |
+| `QuickRead` | `GuardrailBlocked`, `GuardrailUngrounded` | same daily EMF line: articles the guardrail held back, summaries it sent back or dropped (specs/007-bedrock-guardrails) |
 | `QuickRead` | `ChatFailed` | EMF line, web Lambda, per failed chat |
 | `QuickRead/Evals` | one per eval metric, dimension `Suite=golden` | `evals/live.py --publish` |
 | `AWS/Lambda`, `AWS/Bedrock`, `bedrock-agentcore`, Application Signals | native | AWS |
