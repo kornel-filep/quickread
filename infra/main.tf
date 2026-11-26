@@ -48,6 +48,27 @@ resource "aws_secretsmanager_secret_version" "web" {
   secret_string = jsonencode({ password = random_password.web.result, cookie_key = random_password.cookie_key.result })
 }
 
+# Semantic memory of sent stories (specs/007-semantic-memory): Titan V2 embeddings, queried by the daily run (dedup)
+# and the topics agent (search_news). Encrypted at rest with S3-managed keys by default.
+resource "aws_s3vectors_vector_bucket" "memory" {
+  vector_bucket_name = "quickread-memory"
+}
+
+resource "aws_s3vectors_index" "stories" {
+  vector_bucket_name = aws_s3vectors_vector_bucket.memory.vector_bucket_name
+  index_name         = "stories"
+  data_type          = "float32"
+  dimension          = 1024 # quickread/memory.py DIMENSION
+  distance_metric    = "cosine"
+  metadata_configuration {
+    non_filterable_metadata_keys = ["url", "title", "source", "summary"] # sent_at and day stay filterable
+  }
+}
+
+locals {
+  embed_model = "arn:aws:bedrock:${var.bedrock_region}::foundation-model/amazon.titan-embed-text-v2:0"
+}
+
 resource "aws_sesv2_email_identity" "owner" {
   email_identity = var.email
 }
@@ -199,7 +220,13 @@ data "aws_iam_policy_document" "agent" {
       "arn:aws:bedrock:*::foundation-model/anthropic.*",
       "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
       "${format(local.arn_pfx, "bedrock")}:inference-profile/*",
+      local.embed_model,
     ]
+  }
+  statement {
+    # topics agent: search_news reads the story memory (GetVectors is needed for metadata and filters)
+    actions   = ["s3vectors:QueryVectors", "s3vectors:GetVectors"]
+    resources = [aws_s3vectors_index.stories.index_arn]
   }
   statement {
     # the guardrail, and its EU profile in each region it routes to
@@ -253,6 +280,7 @@ resource "aws_bedrockagentcore_agent_runtime" "agents" {
     TABLE_NAME     = aws_dynamodb_table.main.name
     MODEL_ID       = var.model_id
     BEDROCK_REGION = var.bedrock_region
+    MEMORY_BUCKET  = aws_s3vectors_vector_bucket.memory.vector_bucket_name
     GUARDRAIL_ID   = aws_bedrock_guardrail.agents.guardrail_id
     # shortcut: the working draft, i.e. what tofu last applied; publish numbered versions if rollbacks are ever needed
     GUARDRAIL_VERSION = aws_bedrock_guardrail.agents.version
@@ -284,9 +312,11 @@ locals {
       timeout = 900
       memory  = 512
       env = {
-        FEEDS    = jsonencode(var.feeds)
-        EMAIL    = var.email
-        TIMEZONE = var.timezone
+        FEEDS          = jsonencode(var.feeds)
+        EMAIL          = var.email
+        TIMEZONE       = var.timezone
+        MEMORY_BUCKET  = aws_s3vectors_vector_bucket.memory.vector_bucket_name
+        BEDROCK_REGION = var.bedrock_region
         # rating links in the email (specs/007-digest-feedback): the web URL is looked up by name at send time, because
         # referencing aws_lambda_function_url.web here is a cycle through this for_each resource
         WEB_FUNCTION  = "quickread-web"
@@ -296,6 +326,8 @@ locals {
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
         { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn] },
+        { actions = ["s3vectors:QueryVectors", "s3vectors:GetVectors", "s3vectors:PutVectors"], resources = [aws_s3vectors_index.stories.index_arn] },
+        { actions = ["bedrock:InvokeModel"], resources = [local.embed_model] },
         { actions = ["lambda:GetFunctionUrlConfig"], resources = ["${format(local.arn_pfx, "lambda")}:function:quickread-web"] },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         local.invoke_runtime,

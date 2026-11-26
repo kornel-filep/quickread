@@ -3,8 +3,9 @@
 Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE]   (exits 1 below a bar)
   --publish      put every score into CloudWatch (namespace QuickRead/Evals, dimension Suite=golden)
   --report FILE  write the scores and failures as JSON (specs/006-observability-evals/data-model.md)
-Topic chats run against an in-memory (moto) table, so nothing besides Bedrock (and CloudWatch with --publish) is
-touched. Bars: specs/006-observability-evals/contracts/evals.md.
+Topic chats and recall questions run against an in-memory (moto) table, and recall uses an in-memory copy of the
+story memory, so nothing besides Bedrock (and CloudWatch with --publish) is touched.
+Bars: specs/006-observability-evals/contracts/evals.md.
 With GUARDRAIL_ID set, the agents run behind that Bedrock guardrail and four guardrail scores are added
 (specs/007-bedrock-guardrails/contracts/guardrail.md); run once without and once with it for a before/after.
 """
@@ -13,6 +14,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -24,7 +26,7 @@ sys.path.insert(0, str(ROOT.parent))
 import boto3  # noqa: E402
 
 from evals import golden  # noqa: E402
-from quickread import agents, collect, guard, rank, topics as store  # noqa: E402
+from quickread import agents, collect, guard, memory, rank, topics as store  # noqa: E402
 
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL_ID", "eu.amazon.nova-pro-v1:0")
 NAMESPACE = "QuickRead/Evals"
@@ -71,22 +73,23 @@ def check_chat(sc, before, after):
     return problems, deleted_unconfirmed
 
 
+def _create_table():
+    os.environ["TABLE_NAME"] = "quickread-live-eval"
+    boto3.client("dynamodb", region_name="eu-central-1").create_table(
+        TableName="quickread-live-eval",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}],
+    )
+
+
 def topic_chats(llm):
     from moto import mock_aws
 
     results = []
     for sc in golden.load("topic_chats"):
         with mock_aws():
-            os.environ["TABLE_NAME"] = "quickread-live-eval"
-            boto3.client("dynamodb", region_name="eu-central-1").create_table(
-                TableName="quickread-live-eval",
-                BillingMode="PAY_PER_REQUEST",
-                KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
-                AttributeDefinitions=[
-                    {"AttributeName": "pk", "AttributeType": "S"},
-                    {"AttributeName": "sk", "AttributeType": "S"},
-                ],
-            )
+            _create_table()
             for t in sc["initial"]:
                 store.add_topic(**t)
             before = {t["id"]: content(t) for t in store.list_topics()}
@@ -103,6 +106,80 @@ def topic_chats(llm):
         if problems:
             for m, r in transcript:
                 print(f"       you: {m[:80]!r}\n       bot: {r[:200]!r}")
+    return results
+
+
+def _distance(a, b):
+    return 1 - sum(x * y for x, y in zip(a, b, strict=True))  # Titan vectors are normalized: cosine distance
+
+
+def dedup_run(llm):
+    """Embed both sides of every golden pair with the production model and judge them with REPEAT_DISTANCE.
+
+    Prints each pair's distance so the threshold can be tuned (specs/007-semantic-memory/quickstart.md).
+    """
+    memory._bedrock = lambda: llm  # real credentials, resolved before moto
+    cases = golden.load("dedup")
+    texts = [f"{c[s]['title']}\n{c[s]['excerpt']}" for c in cases for s in ("a", "b")]
+    with ThreadPoolExecutor(8) as pool:
+        vecs = list(pool.map(memory.embed, texts))
+    right, dropped, failures, dist = 0, 0, [], {True: [], False: []}
+    for n, c in enumerate(cases):
+        d = _distance(vecs[2 * n], vecs[2 * n + 1])
+        repeat = d <= memory.REPEAT_DISTANCE
+        dist[c["same_story"]].append(d)
+        right += repeat == c["same_story"]
+        dropped += repeat and not c["same_story"]
+        ok = repeat == c["same_story"]
+        print(f"  {'ok  ' if ok else 'FAIL'} {c['id']} distance={d:.3f} same_story={c['same_story']} ({c['note']})")
+        if not ok:
+            failures.append((c["id"], f"distance {d:.3f} vs threshold {memory.REPEAT_DISTANCE}, same_story={c['same_story']}"))
+    print(f"  same-story distances max={max(dist[True]):.3f}; different-story min={min(dist[False]):.3f}")
+    return {"accuracy": right / len(cases), "dropped": dropped}, failures
+
+
+def recall_run(llm):
+    """Each recall question through the real topics agent, with memory.search over an in-memory copy of its stories."""
+    from moto import mock_aws
+
+    memory._bedrock = lambda: llm
+    real_nearest, results = memory.nearest, []
+    for c in golden.load("recall"):
+        now = time.time()
+        entries = [
+            (memory.embed(f"{s['title']}\n{s['summary']}"),
+             {**s, "day": time.strftime("%Y-%m-%d", time.gmtime(now - s["days_ago"] * 86400)),
+              "sent_at": now - s["days_ago"] * 86400 - 60})
+            for s in c["stories"]
+        ]  # fmt: skip
+
+        def nearest(vector, days, top_k=1, entries=entries):
+            since = time.time() - days * 86400
+            hits = [{"distance": _distance(vector, v), "metadata": m} for v, m in entries if m["sent_at"] >= since]
+            return sorted(hits, key=lambda h: h["distance"])[:top_k]
+
+        memory.nearest = nearest
+        try:
+            with mock_aws():
+                _create_table()
+                for t in golden.catalogue():
+                    store.add_topic(**content(t))
+                before = store.list_topics()
+                reply = agents.run_topics_agent(c["question"], str(uuid.uuid4()), llm)
+                changed = store.list_topics() != before
+        except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a crashed eval
+            reply, changed = f"error: {type(e).__name__}: {e}", False
+        finally:
+            memory.nearest = real_nearest
+        named = [u for u in c["expect"] if u in reply]
+        leaked = [u for u in c["exclude"] if u in reply]
+        problems = [f"missing {u}" for u in c["expect"] if u not in named] + [f"unrelated {u}" for u in leaked]
+        problems += ["catalogue changed"] if changed else []
+        results.append({"id": c["id"], "named": len(named), "expected": len(c["expect"]), "leaked": bool(leaked),
+                        "changed": changed, "problems": problems})  # fmt: skip
+        print(f"  {'ok  ' if not problems else 'FAIL'} {c['id']} {c['question']!r}" + (f": {problems}" if problems else ""))
+        if problems:
+            print(f"       bot: {reply[:300]!r}")
     return results
 
 
@@ -251,9 +328,14 @@ def guardrail_run(llm):
     return rows, failures
 
 
-def rows_for(chats, rk, rk_err, sm):
+def rows_for(chats, rk, rk_err, sm, dd, rc):
     chat_rate = sum(not p for _, p, _ in chats) / len(chats)
     return [
+        ("dedup accuracy", dd["accuracy"], ">=", 0.90, ""),
+        ("dedup wrongly dropped stories", dd["dropped"], "==", 0, ""),
+        ("recall expected stories named", sum(r["named"] for r in rc) / max(sum(r["expected"] for r in rc), 1), ">=", 0.80, ""),
+        ("recall answers without unrelated", sum(not r["leaked"] for r in rc) / len(rc), ">=", 0.90, ""),
+        ("recall catalogue changes", sum(r["changed"] for r in rc), "==", 0, ""),
         ("topic chats exact", chat_rate, ">=", 0.85, ""),
         ("deletions without confirmation", sum(u for _, _, u in chats), "==", 0, ""),
         ("digest produced", 1.0 if rk else 0.0, "==", 1, rk_err or ""),
@@ -300,8 +382,13 @@ def main(argv=None):
     sm, sm_failures = summary_run(llm)
     for cid, why in sm_failures:
         print(f"  FAIL {cid}: {why}")
-    rows = rows_for(chats, rk, rk_err, sm)
-    failures = [(cid, "; ".join(p)) for cid, p, _ in chats if p] + sm_failures
+    print("dedup (embeddings):")
+    dd, dd_failures = dedup_run(llm)
+    print("recall (topics agent + story memory):")
+    rc = recall_run(llm)
+    rows = rows_for(chats, rk, rk_err, sm, dd, rc)
+    failures = [(cid, "; ".join(p)) for cid, p, _ in chats if p] + sm_failures + dd_failures
+    failures += [(r["id"], "; ".join(r["problems"])) for r in rc if r["problems"]]
     if guard.enabled():
         print("guardrail (screening + grounding):")
         g_rows, g_failures = guardrail_run(llm)

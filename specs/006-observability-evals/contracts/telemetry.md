@@ -7,7 +7,8 @@
 | `invoke_agent {agent}` (`digest`, `topics`) | one per agent run (`agents.run`) | `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`, `gen_ai.system=aws.bedrock`, `gen_ai.provider.name=aws.bedrock`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` (summed over turns), `quickread.agent.turns`, `session.id` (when known). Status ERROR with the exception when the run raises. |
 | `execute_tool {tool}` | one per tool call | `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.type=function`; on a tool error: status ERROR (message ≤ 200 chars) and `error.type`. |
 
-Spans written by libraries (not QuickRead code): Lambda invocation and AWS SDK calls (ADOT layer), the
+Spans written by libraries (not QuickRead code): Lambda invocation and AWS SDK calls (ADOT layer; this includes
+the story memory's `InvokeModel` embeddings and S3 Vectors `QueryVectors`/`PutVectors`), the
 runtime's `POST /invocations` server span, and `chat {model}` for each Bedrock `Converse` call
 (`gen_ai.usage.*`, `gen_ai.response.finish_reasons`). Guardrail checks are `Bedrock Runtime.ApplyGuardrail` AWS SDK
 spans (specs/007-bedrock-guardrails); logs name only the URLs of held-back articles, never their text.
@@ -18,7 +19,7 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 
 | namespace | metric | source |
 |---|---|---|
-| `QuickRead` | `Collected`, `AlreadySent`, `Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback`, `AgentSeconds`, `AudioFailed` (specs/007-polly-audio-digest) | EMF line, daily Lambda, once per run that reaches the agent step or finds no candidates |
+| `QuickRead` | `Collected`, `AlreadySent`, `Repeats`, `Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback`, `MemoryErrors`, `AgentSeconds`, `AudioFailed` | EMF line, daily Lambda, once per run that reaches the agent step or finds no candidates (`Repeats`, `MemoryErrors`: specs/007-semantic-memory; `AudioFailed`: specs/007-polly-audio-digest) |
 | `QuickRead` | `GuardrailBlocked`, `GuardrailUngrounded` | same daily EMF line: articles the guardrail held back, summaries it sent back or dropped (specs/007-bedrock-guardrails) |
 | `QuickRead` | `ChatFailed` | EMF line, web Lambda, per failed chat |
 | `QuickRead` | `FeedbackUseful`, `FeedbackNotUseful` | EMF line, web Lambda, per rating change: each −1/0/+1 against the previous rating, so sums equal the stored ratings; properties `day`, `channel` (email/web), `topic` (`specs/007-digest-feedback`). Dashboard: weekly sums and `Approval %`. No alarm. |
@@ -33,6 +34,7 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 | `quickread-daily-missing` | `AWS/Lambda Invocations` (quickread-daily) Sum < 1 in each of 26 one-hour periods (rolling, longer than a day so a late run never alarms); missing data = breaching |
 | `quickread-digest-fallback` | `QuickRead DigestFallback` Max ≥ 1 in 1 h |
 | `quickread-web-errors` | `AWS/Lambda Errors` (quickread-web) Sum ≥ 1 in 1 h |
+| `quickread-memory-errors` | `QuickRead MemoryErrors` Sum ≥ 1 in 1 h (story memory failed; dedup weakened, email still sent) |
 | `quickread-chat-failed` | `QuickRead ChatFailed` Sum ≥ 1 in 1 h |
 
 ## Logs
