@@ -44,21 +44,21 @@ def env(monkeypatch):
 
 def test_synthesize_waits_for_completion_and_returns_key(env):
     polly = FakePolly(["scheduled", "inProgress", "completed"])
-    assert audio.synthesize(DIGEST, "2026-11-26", polly) == "audio/2026-11-26/t1.mp3"
+    assert audio.synthesize("The episode.", "2026-11-26", polly) == "audio/2026-11-26/t1.mp3"
     kw = polly.started
     assert kw["TextType"] == "text" and kw["OutputS3BucketName"] == "qr-audio" and kw["OutputS3KeyPrefix"] == "audio/2026-11-26/"
-    assert kw["Text"] == audio.script(DIGEST, "2026-11-26") and not polly.statuses
+    assert kw["Text"] == "The episode." and not polly.statuses
 
 
 def test_synthesize_raises_on_failed_task(env):
     with pytest.raises(RuntimeError, match="voice busy"):
-        audio.synthesize(DIGEST, "2026-11-26", FakePolly(["scheduled", "failed"]))
+        audio.synthesize("x", "2026-11-26", FakePolly(["scheduled", "failed"]))
 
 
 def test_synthesize_gives_up_after_the_deadline(env, monkeypatch):
     monkeypatch.setattr(audio, "WAIT_SECONDS", -1)
     with pytest.raises(TimeoutError):
-        audio.synthesize(DIGEST, "2026-11-26", FakePolly(["inProgress"] * 3))
+        audio.synthesize("x", "2026-11-26", FakePolly(["inProgress"] * 3))
 
 
 def test_url_is_regional_and_short_lived(aws, monkeypatch):

@@ -1,0 +1,77 @@
+"""Deep-dive podcast script: validation and the spoken text (specs/008-podcast-deep-dive)."""
+
+import re
+from datetime import date
+
+from quickread import digest as dg, rank
+
+MAX_SEGMENTS = 3
+SEGMENT_CHARS = (150, 3000)
+INTRO_CHARS, OUTRO_CHARS = 400, 300
+MAX_CHARS = 10000  # ≈ $9 a month of Polly generative speech at one episode a day
+_LINK = re.compile(r"https?://|www\.", re.I)
+
+
+def topic_of(item):
+    return item.get("topic") or item["url"]  # an item without a topic counts as its own topic
+
+
+def validate(script, items, topics, sources=None):
+    """Check the podcast agent's script against the day's digest items. Returns (script, errors).
+
+    `sources` maps url -> the text the agent saw for that story (title, summary, read article); with it, every number
+    in a segment must appear in its story's sources and every number in the intro and outro in some source. Title and
+    topic come from the digest item, never from the model.
+    """
+    if not isinstance(script, dict):
+        return None, ["the podcast must be an object with 'intro', 'segments' and 'outro'"]
+    by_url = {it["url"]: it for it in items}
+    n_topics = len({topic_of(it) for it in items})
+    lo, hi = min(2, n_topics), min(MAX_SEGMENTS, n_topics)
+    raw = script.get("segments")
+    if not isinstance(raw, list) or not lo <= len(raw) <= hi:
+        return None, [f"segments must be a list of {lo}-{hi} entries, one story each from a different topic"]
+    intro, outro = str(script.get("intro") or "").strip(), str(script.get("outro") or "").strip()
+    errors, segments, used_topics = [], [], set()
+    if not 1 <= len(intro) <= INTRO_CHARS:
+        errors.append(f"intro must be 1-{INTRO_CHARS} characters")
+    if len(outro) > OUTRO_CHARS:
+        errors.append(f"outro must be at most {OUTRO_CHARS} characters")
+    for i, seg in enumerate(raw):
+        if not isinstance(seg, dict):
+            errors.append(f"segment {i}: must be an object")
+            continue
+        item, body = by_url.get(seg.get("url")), str(seg.get("script") or "").strip()
+        if not item:
+            errors.append(f"segment {i}: url is not one of today's stories")
+            continue
+        if topic_of(item) in used_topics:
+            errors.append(f"segment {i}: another segment already covers the topic '{item.get('topic')}'")
+            continue
+        used_topics.add(topic_of(item))
+        if not SEGMENT_CHARS[0] <= len(body) <= SEGMENT_CHARS[1]:
+            errors.append(f"segment {i}: script must be {SEGMENT_CHARS[0]}-{SEGMENT_CHARS[1]} characters")
+        if sources is not None and (missing := dg.numbers_missing(body, sources.get(item["url"], ""))):
+            errors.append(
+                f"segment {i}: numbers {list(dict.fromkeys(missing))} are not in this story's article; say only what it says"
+            )
+        segments.append({"url": item["url"], "title": item["title"], "topic": item.get("topic", ""), "script": body})
+    if sources is not None and (missing := dg.numbers_missing(f"{intro} {outro}", "\n".join(sources.values()))):
+        errors.append(f"intro/outro: numbers {list(dict.fromkeys(missing))} are not in any article")
+    spoken = " ".join([intro, outro, *(s["script"] for s in segments)])
+    if _LINK.search(spoken):
+        errors.append("do not read links aloud: remove every URL")
+    if bad := rank.blocked(spoken, topics):
+        errors.append(f"the script matches the non-interest '{bad}'")
+    if len(spoken) > MAX_CHARS:
+        errors.append(f"the whole script must be at most {MAX_CHARS} characters (now {len(spoken)})")
+    if errors:
+        return None, errors
+    return {"intro": intro, "segments": segments, "outro": outro}, []
+
+
+def text(script, day):
+    """The episode as Polly reads it: a dated opener, the intro, each segment, the outro."""
+    d = date.fromisoformat(day)
+    parts = [f"QuickRead deep dive for {d:%A, %B} {d.day}. {script['intro']}", *(s["script"] for s in script["segments"])]
+    return "\n\n".join(parts + ([script["outro"]] if script["outro"] else []))

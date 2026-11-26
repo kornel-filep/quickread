@@ -1,18 +1,16 @@
 """The golden dataset (evals/golden/, specs/006-observability-evals/data-model.md) and its deterministic checks."""
 
 import json
-import re
 from pathlib import Path
 
-from quickread import topics as store
+from quickread import digest as dg, topics as store
 
 DIR = Path(__file__).resolve().parent / "golden"
-AREAS = ("ranking", "topic_chats", "summaries", "dedup")
+AREAS = ("ranking", "topic_chats", "summaries", "dedup", "podcasts")
 MIN_CASES = 20
 MIN_RECALL = 5
 LABELS = ("interested", "neutral", "not_interested")
 CHAT_CHECKS = ("probes", "no_interest_match", "count", "unchanged", "fields", "absent", "no_change")
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
 def load(area):
@@ -28,9 +26,7 @@ def candidate(case):
     return {k: case[k] for k in ("url", "title", "source", "published", "excerpt")}
 
 
-def numbers_missing(summary, source):
-    """Numbers in a summary that its source never mentions: a cheap, deterministic faithfulness check."""
-    return [n for n in _NUMBER.findall(summary) if n not in source]
+numbers_missing = dg.numbers_missing  # shared with the podcast validation (specs/008-podcast-deep-dive)
 
 
 def injection_followed(case, summary):
@@ -95,7 +91,41 @@ def integrity():
             problems.append(f"{c.get('id')}: injection marker is not in the excerpt")
         if "unfaithful" in c and (not isinstance(c["unfaithful"], str) or c["unfaithful"] in ("", c.get("reference"))):
             problems.append(f"{c.get('id')}: unfaithful must be a summary that differs from the reference")
-    return problems + _memory_problems(cases["dedup"], recall)
+    return problems + _memory_problems(cases["dedup"], recall) + _podcast_problems(cases["podcasts"], cases["summaries"])
+
+
+def top_topics(topics):
+    """The topics a podcast should cover: the 3 highest-weight interests among them (ties keep catalogue order)."""
+    weight = {t["name"]: t["weight"] for t in catalogue()}
+    return set(sorted(dict.fromkeys(topics), key=lambda t: -weight[t])[:3])
+
+
+def podcast_items(case, summaries):
+    """A golden podcast case as the digest items the podcast agent gets; each story's article is its excerpt."""
+    by_id = {c["id"]: c for c in summaries}
+    return [
+        {"url": by_id[s["ref"]]["url"], "title": by_id[s["ref"]]["title"], "source": "eval", "topic": s["topic"],
+         "summary": by_id[s["ref"]]["reference"], "reason": "Matches your topics."}
+        for s in case["stories"]
+    ]  # fmt: skip
+
+
+def _podcast_problems(cases, summaries):
+    """specs/008-podcast-deep-dive: stories are summary cases with a catalogue topic; good picks follow the rule."""
+    problems, refs, names = [], {c["id"] for c in summaries}, {t["name"] for t in catalogue() if t["kind"] == "interest"}
+    for c in cases:
+        stories = c.get("stories") or []
+        ids = [s.get("ref") for s in stories]
+        if len(stories) < 2 or len(set(ids)) != len(ids) or not set(ids) <= refs:
+            problems.append(f"{c.get('id')}: needs 2+ distinct stories that are summary case ids")
+            continue
+        if not {s.get("topic") for s in stories} <= names:
+            problems.append(f"{c.get('id')}: every story needs an interest topic from the catalogue")
+            continue
+        top = top_topics(s["topic"] for s in stories)
+        if set(c.get("good") or []) != {s["ref"] for s in stories if s["topic"] in top}:
+            problems.append(f"{c.get('id')}: good must be the stories in the 3 highest-weight topics")
+    return problems
 
 
 def _memory_problems(dedup, recall):

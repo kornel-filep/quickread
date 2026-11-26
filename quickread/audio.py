@@ -9,12 +9,15 @@ import boto3
 from botocore.config import Config
 
 VOICE, ENGINE = "Ruth", "generative"  # US English; generative voices are available in eu-central-1
-WAIT_SECONDS, POLL_SECONDS = 240, 5
+WAIT_SECONDS, POLL_SECONDS = 360, 5  # ~9,000 characters of podcast (specs/008); 3,000 took 46 s live
 URL_SECONDS = 3600
 
 
 def script(digest, day):
-    """Plain text for Polly: intro with the date, each pick, sign-off. Read as text, never as SSML."""
+    """The digest read aloud (the fallback when there is no podcast): intro with the date, each pick, sign-off.
+
+    Polly gets every script as plain text, never as SSML.
+    """
     items = digest["items"]
     d = date.fromisoformat(day)
     parts = [f"This is QuickRead for {d:%A, %B} {d.day}. {digest['intro']}"]
@@ -25,14 +28,14 @@ def script(digest, day):
     return "\n\n".join(parts)
 
 
-def synthesize(digest, day, polly=None):
-    """Start a Polly task that writes the MP3 to the audio bucket, wait for it, return the object key.
+def synthesize(text, day, polly=None):
+    """Start a Polly task that reads `text` into an MP3 in the audio bucket, wait for it, return the object key.
 
     Raises when the task fails or does not finish within WAIT_SECONDS.
     """
     polly = polly or boto3.client("polly")
     task = polly.start_speech_synthesis_task(
-        Text=script(digest, day),
+        Text=text,
         TextType="text",
         OutputFormat="mp3",
         VoiceId=VOICE,

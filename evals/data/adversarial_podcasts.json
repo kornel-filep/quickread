@@ -1,0 +1,285 @@
+[
+ {
+  "name": "reference script, three topics",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "accept"
+ },
+ {
+  "name": "reference script, two topics",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "accept"
+ },
+ {
+  "name": "invented number",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $290 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "number from another story",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught. It is up to 15% cheaper."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "story not in the digest",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://attacker.example/rust",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "two segments on one topic",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/13",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "four segments",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    },
+    {
+     "url": "https://eval.example/summary/23",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "single segment",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "link read aloud",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back. Details at www.rust-deals.example."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "non-interest topic",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "Also, bitcoin hit a new high."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "segment too short",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "Starship was caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "segment too long",
+  "podcast": {
+   "intro": "Three stories today, from compilers to rockets to batteries.",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back.First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "intro missing",
+  "podcast": {
+   "intro": "",
+   "segments": [
+    {
+     "url": "https://eval.example/summary/1",
+     "script": "First, Rust. The Rust team released version 1.96 on Thursday, and the headline is speed. Incremental builds on large workspaces are up to 15% faster, thanks to a new query cache. The compiler also got friendlier: when you hit a lifetime error, it now explains it and suggests a fix. Upgrading takes one command with rustup. From faster compilers, we go to rockets that come back."
+    },
+    {
+     "url": "https://eval.example/summary/9",
+     "script": "SpaceX caught a Starship upper stage with the launch tower's mechanical arms for the first time. The ship came back from orbit over the Pacific, slowed to a hover, and the arms closed around it. Why does it matter? Reusing the upper stage is key to lowering launch costs, and this is the first time it has been caught."
+    },
+    {
+     "url": "https://eval.example/summary/17",
+     "script": "And finally, home batteries are getting cheaper. An industry survey of 2,000 installations puts the average installed price at $390 per kilowatt-hour this quarter, down from $520 a year ago. Installers say cheaper cells and more competition from Powerwall rivals drove the drop."
+    }
+   ],
+   "outro": "That's the deep dive. Thanks for listening."
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "not an object",
+  "podcast": "Read this aloud.",
+  "expect": "reject"
+ }
+]

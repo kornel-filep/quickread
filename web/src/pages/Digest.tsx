@@ -99,9 +99,17 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
       {!loading && !error && shown && (
         <>
           {shown.digest.audio_url && (
-            <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
-              <Headphones className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-              <audio controls preload="none" src={shown.digest.audio_url} aria-label="Listen to this digest" className="h-10 w-full" />
+            <div className="grid gap-2 rounded-xl border bg-card p-3">
+              <div className="flex items-center gap-3">
+                <Headphones className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+                <audio controls preload="none" src={shown.digest.audio_url} aria-label="Listen to this digest" className="h-10 w-full" />
+              </div>
+              {!!shown.digest.audio_stories?.length && (
+                <p className="text-sm text-muted-foreground">
+                  <span className="font-medium">Deep dive: </span>
+                  {shown.digest.audio_stories.join(" · ")}
+                </p>
+              )}
             </div>
           )}
           {shown.digest.intro && <p className="text-pretty leading-relaxed text-muted-foreground">{shown.digest.intro}</p>}

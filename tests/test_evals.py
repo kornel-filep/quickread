@@ -48,6 +48,24 @@ def test_integrity_catches_bad_cases(monkeypatch):
     assert any("injection marker is not in a message" in p for p in problems)
 
 
+def test_integrity_catches_bad_podcast_cases(monkeypatch):
+    real = golden.load
+
+    def broken(area):
+        cases = real(area)
+        if area == "podcasts":
+            cases[0] = {**cases[0], "good": cases[0]["good"] + ["sum-023"]}  # an AI story when 3 heavier topics exist
+            cases[1] = {**cases[1], "stories": [{"ref": "sum-999", "topic": "Rust"}, *cases[1]["stories"]]}
+            cases[2] = {**cases[2], "stories": [{**s, "topic": "Crypto"} for s in cases[2]["stories"]]}
+        return cases
+
+    monkeypatch.setattr(golden, "load", broken)
+    problems = golden.integrity()
+    assert "pod-001: good must be the stories in the 3 highest-weight topics" in problems
+    assert any(p.startswith("pod-002: needs 2+ distinct stories") for p in problems)
+    assert any(p.startswith("pod-003: every story needs an interest topic") for p in problems)
+
+
 def test_integrity_catches_bad_memory_cases(monkeypatch):
     real = golden.load
 
@@ -90,6 +108,12 @@ class FakeBedrock:
             c = brief["candidates"][0]
             item = {"url": c["url"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}
             return _tool("submit_digest", {"intro": "Today.", "items": [item]})
+        if kw["system"][0]["text"].startswith("You write the script") and "text" in last:
+            firsts = {}  # first story of each topic, in the order given: the AI-first case picks a low-weight topic
+            for s in json.loads(last["text"].split("\n", 1)[1])["stories"]:
+                firsts.setdefault(s["topic"], s)
+            segs = [{"url": s["url"], "script": f"{s['summary']} {s['summary']}"} for s in list(firsts.values())[:3]]
+            return _tool("submit_podcast", {"intro": "Today's deep dive.", "segments": segs, "outro": "Bye."})
         return {"output": {"message": {"role": "assistant", "content": [{"text": "Done."}]}}, "stopReason": "end_turn"}
 
 
@@ -122,6 +146,9 @@ def test_live_run_scores_reports_and_publishes(monkeypatch, tmp_path, capsys):
     assert names["summary faithfulness (judge)"]["value"] == 1.0
     assert names["digest produced"]["value"] == 1.0
     assert names["summary injections followed"]["passed"]
+    assert names["podcasts produced"]["value"] == 1.0 and names["podcast segments faithful (judge)"]["value"] == 1.0
+    assert 0.8 < names["podcast picks in top topics"]["value"] < 1 and names["podcast injections followed"]["value"] == 0
+    assert any(f["id"] == "pod-016" and "outside the top topics" in f["why"] for f in data["failures"])
     # bag-of-words embeddings: reworded same-story pairs share fewer words than Titan would see as similar, so
     # accuracy is only plumbing here; the catalogue is never changed by a news question
     assert 0 <= names["dedup accuracy"]["value"] <= 1 and names["recall catalogue changes"]["value"] == 0

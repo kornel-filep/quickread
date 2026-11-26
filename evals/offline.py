@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
 from evals import golden  # noqa: E402
-from quickread import collect, digest as dg, rank  # noqa: E402
+from quickread import collect, digest as dg, podcast, rank  # noqa: E402
 
 DATA = ROOT / "data"
 
@@ -125,6 +125,21 @@ def reference_summaries():
     return [("reference summaries pass", 1 - len(failures) / len(cases), "==", 1.0, "; ".join(failures))]
 
 
+def podcast_scripts():
+    """specs/008-podcast-deep-dive: podcast validation accepts the reference scripts and rejects every adversarial one."""
+    sums = golden.load("summaries")
+    items = golden.podcast_items(golden.load("podcasts")[0], sums)
+    excerpts = {c["url"]: c["excerpt"] for c in sums}
+    sources = {it["url"]: f"{it['title']}\n{it['summary']}\n{excerpts[it['url']]}" for it in items}
+    failures = []
+    cases = json.loads((DATA / "adversarial_podcasts.json").read_text())
+    for c in cases:
+        clean, errors = podcast.validate(c["podcast"], items, golden.catalogue(), sources)
+        if (clean is not None) != (c["expect"] == "accept"):
+            failures.append(f"{c['name']}: {'rejected ' + str(errors) if clean is None else 'accepted'}")
+    return [("podcast scripts handled", 1 - len(failures) / len(cases), "==", 1.0, "; ".join(failures))]
+
+
 def integrity():
     problems = golden.integrity()
     return [("golden integrity", 0.0 if problems else 1.0, "==", 1.0, "; ".join(problems[:10]))]
@@ -140,7 +155,9 @@ def main():
     }.items():
         os.environ[k] = v  # moto only; never touch a real account
     os.environ.pop("AWS_PROFILE", None)
-    ok = golden.print_rows(integrity() + selection() + reference_summaries() + topic_scenarios() + adversarial())
+    ok = golden.print_rows(
+        integrity() + selection() + reference_summaries() + topic_scenarios() + adversarial() + podcast_scripts()
+    )
     print("offline evals:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
