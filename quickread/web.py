@@ -14,7 +14,7 @@ from pathlib import Path
 
 import boto3
 
-from quickread import agents, digest as dg, topics as store
+from quickread import agents, digest as dg, obs, topics as store
 
 SESSION_SECONDS = 7 * 86400
 STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/build.sh
@@ -117,11 +117,16 @@ def api(method, path, data, sid):
         message = message.strip() if isinstance(message, str) else ""
         if not 1 <= len(message) <= 2000:
             return respond(400, {"error": "Message must be 1 to 2000 characters."})
+        failure = None
         try:
             answer = agents.invoke_runtime({"agent": "topics", "message": message}, f"web-{sid}")
             reply = answer.get("reply") or f"Sorry, that failed: {answer.get('error', 'no reply')}"
+            failure = None if answer.get("reply") else "agent"
         except Exception as ex:  # noqa: BLE001 - show the owner a short reason instead of a 500
             reply = f"Sorry, the assistant is unavailable: {type(ex).__name__}"
+            failure = type(ex).__name__
+        if failure:
+            obs.emf({"ChatFailed": 1}, reason=failure)  # the reason only: never the message, cookie or password
         return respond(200, {"reply": reply})
     return respond(404, {"error": "Not found."})
 

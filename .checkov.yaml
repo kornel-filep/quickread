@@ -2,6 +2,7 @@
 # Remove a skip when the reason stops being true.
 directory: [infra]
 framework: [terraform]
+skip-path: [tests] # tofu test files are not Terraform configurations
 compact: true
 quiet: true
 skip-download: true  # no calls to the Prisma Cloud API; the bundled checks are enough

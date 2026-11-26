@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from conftest import sent_emails
 from test_collect import fake_fetch
@@ -92,3 +94,15 @@ def test_failure_sends_notice_and_raises(setup, monkeypatch):
         daily.handler()
     assert "failed" in sent_emails()[0].subject
     assert dg.get("2026-11-26") is None
+
+
+def test_run_emits_one_metrics_line(setup, capsys):
+    daily.handler()
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    [m] = lines
+    assert m["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "QuickRead"
+    names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
+    assert names == {"Collected": "Count", "AlreadySent": "Count", "Candidates": "Count", "DigestItems": "Count",
+                     "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds"}  # fmt: skip
+    assert (m["DigestItems"], m["DigestFallback"], m["day"]) == (3, 0, "2026-11-26")
+    assert all(isinstance(m[k], int | float) for k in names)

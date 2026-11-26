@@ -172,3 +172,25 @@ def test_hashed_assets_are_cached(built):
 
 def test_non_get_outside_api_is_refused(built):
     assert req("POST", "/login", body="password=x", content_type="application/x-www-form-urlencoded")["statusCode"] == 405
+
+
+def emf_lines(capsys):
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+
+
+def test_failed_chat_emits_a_metric_without_secrets(cookie, monkeypatch, capsys):
+    monkeypatch.setattr(web.agents, "invoke_runtime", lambda p, s: {"reply": "Done."})
+    req("POST", "/api/chat", {"message": "hi"}, cookie=cookie)
+    assert emf_lines(capsys) == []  # a good chat is not a failure
+
+    def boom(p, s):
+        raise ConnectionError("x")
+
+    monkeypatch.setattr(web.agents, "invoke_runtime", boom)
+    req("POST", "/api/chat", {"message": "my secret message"}, cookie=cookie)
+    monkeypatch.setattr(web.agents, "invoke_runtime", lambda p, s: {"error": "boom"})
+    req("POST", "/api/chat", {"message": "hi"}, cookie=cookie)
+    lines = emf_lines(capsys)
+    assert [(m["ChatFailed"], m["reason"]) for m in lines] == [(1, "ConnectionError"), (1, "agent")]
+    raw = json.dumps(lines)
+    assert PASSWORD not in raw and cookie not in raw and "secret message" not in raw

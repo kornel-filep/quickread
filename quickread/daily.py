@@ -3,11 +3,12 @@
 import json
 import logging
 import os
+import time
 import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, collect, digest as dg, rank, topics as store
+from quickread import agents, collect, digest as dg, obs, rank, topics as store
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -45,9 +46,11 @@ def run(day):
     candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=int(os.environ.get("MAX_CANDIDATES", "40")))
     log.info("collected=%d already_sent=%d candidates=%d feed_errors=%s", len(items), len(sent), len(candidates), errors)
 
+    agent_seconds = 0.0
     if not candidates:
         digest = {"intro": "Nothing new matched your topics today.", "items": [], "fallback": False}
     else:
+        started = time.monotonic()
         try:
             # runtimeSessionId must be at least 33 characters
             answer = agents.invoke_runtime(
@@ -56,6 +59,7 @@ def run(day):
         except Exception as e:  # noqa: BLE001 - the owner still gets the fallback email (FR-008)
             log.exception("digest agent call failed")
             answer = {"digest": None, "error": f"{type(e).__name__}: {e}"}
+        agent_seconds = time.monotonic() - started
         digest, problems = (
             dg.validate(answer.get("digest"), candidates, topics)
             if answer.get("digest")
@@ -71,4 +75,10 @@ def run(day):
         return {"status": "already sent", "day": day}
     dg.send(*dg.render(digest, day))
     dg.mark_sent([i["url"] for i in digest["items"]])
+    obs.emf(
+        {"Collected": len(items), "AlreadySent": len(sent), "Candidates": len(candidates), "DigestItems": len(digest["items"]),
+         "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]), "AgentSeconds": round(agent_seconds, 3)},
+        units={"AgentSeconds": "Seconds"},
+        day=day,
+    )  # fmt: skip
     return {"status": "sent", "day": day, "items": len(digest["items"]), "fallback": digest["fallback"]}

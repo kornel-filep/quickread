@@ -45,7 +45,19 @@ variable "monthly_budget_usd" {
 }
 
 variable "code_zip" {
-  description = "Built by scripts/build.sh."
+  description = "The Lambdas' zip, built by scripts/build.sh."
   type        = string
   default     = "../build/quickread.zip"
+}
+
+variable "agent_zip" {
+  description = "The AgentCore Runtime's zip (with ADOT), built by scripts/build.sh."
+  type        = string
+  default     = "../build/agent.zip"
+}
+
+variable "adot_layer_arn" {
+  description = "AWS Distro for OpenTelemetry Python Lambda layer (Application Signals). Latest: aws lambda list-layer-versions --layer-name AWSOpenTelemetryDistroPython --region eu-central-1"
+  type        = string
+  default     = "arn:aws:lambda:eu-central-1:615299751070:layer:AWSOpenTelemetryDistroPython:30"
 }

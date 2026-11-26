@@ -33,9 +33,18 @@ run "plan" {
   assert {
     condition = !anytrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
-      anytrue([for a in flatten([s.Action]) : contains(["iam:*", "iam:AttachRolePolicy", "*"], a)])
+      anytrue([for a in flatten([s.Action]) : contains(["iam:*", "*"], a)])
     ])
-    error_message = "no managed-policy attach or IAM wildcard"
+    error_message = "no IAM wildcard"
+  }
+  assert {
+    # attaching is allowed for exactly one AWS managed policy (Application Signals), never e.g. AdministratorAccess
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      try(s.Condition.ArnEquals["iam:PolicyARN"], "") == "arn:aws:iam::aws:policy/CloudWatchLambdaApplicationSignalsExecutionRolePolicy"
+      if anytrue([for a in flatten([s.Action]) : contains(["iam:AttachRolePolicy", "iam:PutRolePermissionsBoundary"], a)])
+    ])
+    error_message = "managed-policy attach must be limited to the Application Signals execution policy"
   }
   assert {
     condition = !anytrue([

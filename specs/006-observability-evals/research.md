@@ -33,7 +33,11 @@ Facts checked on 2026-11-26 in this session (no AWS credentials: docs, provider 
   `X-Amzn-Trace-Id` (`traceParent` → `traceparent`, `baggage` → `baggage`). The AgentCore observability page
   says "To propagate a trace ID, invoke the AgentCore runtime with the parameter traceId=<traceId> set." ADOT's
   botocore instrumentation injects exactly that header ("Only the x-ray header is propagated by AWS services").
-- **Fallback**: both sides record `session.id`; join by it if the runtime starts a new trace. **Verify live.**
+- **Checked offline**: with the botocore instrumentation active, an `invoke_agent_runtime` call inside a span sent
+  `X-Amzn-Trace-Id: Root=1-<that trace id>;Parent=…;Sampled=1`; a `Converse` call inside `invoke_agent` produced a
+  child `chat eu.amazon.nova-2-lite-v1:0` span with token usage and finish reason.
+- **Fallback**: both sides record `session.id`; join by it if the runtime starts a new trace. **Verify live**
+  that the runtime continues the trace.
 
 ## R4. GenAI spans for Bedrock Converse
 
