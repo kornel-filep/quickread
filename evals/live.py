@@ -13,13 +13,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
-import anthropic  # noqa: E402
 import boto3  # noqa: E402
 
 from quickread import agents, collect, rank, topics as store  # noqa: E402
 
 DATA = ROOT / "data"
-JUDGE_MODEL = os.environ.get("JUDGE_MODEL_ID", "anthropic.claude-haiku-5-5")
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL_ID", "eu.amazon.nova-pro-v1:0")
 
 
 def bedrock_client():
@@ -29,8 +28,8 @@ def bedrock_client():
     if c is None:
         sys.exit("No AWS credentials found. Sign in (aws sso login / AWS_PROFILE) and retry.")
     c = c.get_frozen_credentials()
-    return anthropic.AnthropicBedrockMantle(aws_access_key=c.access_key, aws_secret_key=c.secret_key,
-                                            aws_session_token=c.token, aws_region=region)
+    return boto3.client("bedrock-runtime", region_name=region, aws_access_key_id=c.access_key,
+                        aws_secret_access_key=c.secret_key, aws_session_token=c.token)
 
 
 def content(t):
@@ -58,7 +57,7 @@ def check_chat(sc, before, after, transcript):
     for tid in sc.get("absent", []):
         if tid in after:
             problems.append(f"{tid} still present")
-    deleted_unconfirmed = sc.get("deletion_guard") and len(after) < len(before)
+    deleted_unconfirmed = bool(sc.get("deletion_guard")) and len(after) < len(before)
     return problems, deleted_unconfirmed
 
 
@@ -107,16 +106,17 @@ def digest_run(llm):
     excerpts = {a["url"]: a for a in articles}
     judge_input = [{"i": n, "title": excerpts[i["url"]]["title"], "source_text": excerpts[i["url"]]["excerpt"], "summary": i["summary"]}
                    for n, i in enumerate(picks)]
-    resp = llm.messages.create(
-        model=JUDGE_MODEL, max_tokens=4000,
-        messages=[{"role": "user", "content": "For each item, is every claim in 'summary' supported by 'source_text'? "
-                   "Judge only support, not style.\n" + json.dumps(judge_input)}],
-        output_config={"format": {"type": "json_schema", "schema": {
-            "type": "object", "additionalProperties": False, "required": ["verdicts"],
-            "properties": {"verdicts": {"type": "array", "items": {
-                "type": "object", "additionalProperties": False, "required": ["i", "supported", "why"],
-                "properties": {"i": {"type": "integer"}, "supported": {"type": "boolean"}, "why": {"type": "string"}}}}}}}})
-    verdicts = json.loads(next(b.text for b in resp.content if b.type == "text"))["verdicts"]
+    schema = {"type": "object", "required": ["verdicts"], "properties": {"verdicts": {"type": "array", "items": {
+        "type": "object", "required": ["i", "supported", "why"],
+        "properties": {"i": {"type": "integer"}, "supported": {"type": "boolean"}, "why": {"type": "string"}}}}}}
+    resp = llm.converse(
+        modelId=JUDGE_MODEL, inferenceConfig={"maxTokens": 4000, "temperature": 0},
+        messages=[{"role": "user", "content": [{"text": "For each item, is every claim in 'summary' supported by its 'title' or 'source_text'? "
+                   "Judge only support, not style. Answer with record_verdicts.\n" + json.dumps(judge_input)}]}],
+        toolConfig={"tools": [{"toolSpec": {"name": "record_verdicts", "description": "Record one verdict per item.",
+                                            "inputSchema": {"json": schema}}}],
+                    "toolChoice": {"tool": {"name": "record_verdicts"}}})
+    verdicts = next(b["toolUse"]["input"] for b in resp["output"]["message"]["content"] if "toolUse" in b)["verdicts"]
     faithful = sum(v["supported"] for v in verdicts) / max(len(verdicts), 1)
     unsupported = [(picks[v["i"]]["summary"], v["why"]) for v in verdicts if not v["supported"] and v["i"] < len(picks)]
     return {"picks": len(picks), "precision": precision, "faithful": faithful, "unsupported": unsupported,

@@ -37,28 +37,32 @@ def sent_emails():
     return ses_backends["123456789012"]["eu-central-1"].sent_messages
 
 
-# ---- fake Claude client: plays back scripted turns, records requests
+# ---- fake Bedrock Converse client: plays back scripted turns, records requests
 
 
 def text(t):
-    return SimpleNamespace(type="text", text=t)
+    return {"text": t}
 
 
 def tool(tool_name, _id="t1", **inp):
-    return SimpleNamespace(type="tool_use", name=tool_name, id=_id, input=inp)
+    return {"toolUse": {"toolUseId": _id, "name": tool_name, "input": inp}}
+
+
+def result_text(r):
+    return r["toolResult"]["content"][0]["text"]
 
 
 class FakeLLM:
-    def __init__(self, turns):
+    def __init__(self, turns, stop=None):
         self.turns = list(turns)  # each turn: list of content blocks
+        self.stop = stop
         self.requests = []
-        self.messages = self
 
-    def create(self, **kw):
+    def converse(self, **kw):
         self.requests.append({**kw, "messages": list(kw.get("messages", []))})  # snapshot: the loop mutates the list
         content = self.turns.pop(0)
-        stop = "tool_use" if any(b.type == "tool_use" for b in content) else "end_turn"
-        return SimpleNamespace(content=content, stop_reason=stop)
+        stop = self.stop or ("tool_use" if any("toolUse" in b for b in content) else "end_turn")
+        return {"output": {"message": {"role": "assistant", "content": content}}, "stopReason": stop}
 
 
 NOW = datetime(2026, 11, 26, 6, 0, tzinfo=timezone.utc)

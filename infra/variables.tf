@@ -30,7 +30,7 @@ variable "schedule" {
 
 variable "model_id" {
   type    = string
-  default = "anthropic.claude-opus-5-5"
+  default = "eu.amazon.nova-2-lite-v1:0"
 }
 
 variable "bedrock_region" {

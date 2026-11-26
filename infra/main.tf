@@ -137,13 +137,9 @@ data "aws_iam_policy_document" "agent" {
     actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
     resources = [
       "arn:aws:bedrock:*::foundation-model/anthropic.*",
+      "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
       "${format(local.arn_pfx, "bedrock")}:inference-profile/*",
     ]
-  }
-  statement {
-    # shortcut: Mantle's resource ARN format is not documented where we checked; scope it once confirmed at deploy.
-    actions   = ["bedrock-mantle:CreateInference"]
-    resources = ["*"]
   }
   statement {
     actions   = ["s3:GetObject", "s3:GetObjectVersion"]

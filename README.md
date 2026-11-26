@@ -24,8 +24,8 @@ Every change follows spec-driven development with [Spec Kit](https://github.com/
 ## Status
 
 MVP built (spec: [`specs/001-mvp-daily-digest`](specs/001-mvp-daily-digest/spec.md)): RSS collection, keyword
-pre-ranking with hard non-interest filters, a digest agent and a topics agent on AgentCore Runtime (Claude on
-Amazon Bedrock), a daily SES email, and a password-protected web view with the topics chat. Not yet deployed.
+pre-ranking with hard non-interest filters, a digest agent and a topics agent on AgentCore Runtime (Amazon Nova 2 Lite on
+Amazon Bedrock, via the Converse API), a daily SES email, and a password-protected web view with the topics chat. Deployed to eu-central-1.
 
 ## Commands
 
