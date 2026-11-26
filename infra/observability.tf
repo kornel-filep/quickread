@@ -130,6 +130,11 @@ locals {
       dimensions  = { FunctionName = aws_lambda_function.fn["web"].function_name }
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
+    memory-errors = {
+      description = "The story memory (embeddings or S3 Vectors) failed during the daily run, so repeat-story dedup was weakened."
+      namespace   = "QuickRead", metric = "MemoryErrors", stat = "Sum", period = 3600, periods = 1, dimensions = {}
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
     chat-failed = {
       description = "A topics chat from the web view failed."
       namespace   = "QuickRead", metric = "ChatFailed", stat = "Sum", period = 3600, periods = 1, dimensions = {}
@@ -162,7 +167,7 @@ locals {
   dashboard_metric = {
     run = {
       title   = "Daily run", stat = "Sum", period = 86400
-      metrics = [for m in ["Collected", "AlreadySent", "Candidates", "DigestItems", "FeedErrors", "DigestFallback"] : ["QuickRead", m]]
+      metrics = [for m in ["Collected", "AlreadySent", "Repeats", "Candidates", "DigestItems", "FeedErrors", "DigestFallback", "MemoryErrors"] : ["QuickRead", m]]
     }
     evals = {
       title   = "Golden set scores (make eval-live --publish)", stat = "Average", period = 86400

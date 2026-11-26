@@ -1,4 +1,4 @@
-"""Daily run (Lambda): collect -> rank -> digest agent -> validate -> store -> email."""
+"""Daily run (Lambda): collect -> rank -> drop repeat stories -> digest agent -> validate -> store -> email -> remember."""
 
 import json
 import logging
@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, collect, digest as dg, obs, rank, topics as store
+from quickread import agents, collect, digest as dg, memory, obs, rank, topics as store
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -44,7 +44,11 @@ def run(day):
     items, errors = collect.collect(json.loads(os.environ["FEEDS"]))
     sent = dg.already_sent([i["url"] for i in items])
     candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=int(os.environ.get("MAX_CANDIDATES", "40")))
-    log.info("collected=%d already_sent=%d candidates=%d feed_errors=%s", len(items), len(sent), len(candidates), errors)
+    candidates, repeats, vectors, memory_errors = memory.drop_repeats(candidates)
+    log.info(
+        "collected=%d already_sent=%d repeats=%d candidates=%d feed_errors=%s memory_errors=%d",
+        len(items), len(sent), len(repeats), len(candidates), errors, memory_errors,
+    )  # fmt: skip
 
     agent_seconds = 0.0
     if not candidates:
@@ -75,9 +79,15 @@ def run(day):
         return {"status": "already sent", "day": day}
     dg.send(*dg.render(digest, day))
     dg.mark_sent([i["url"] for i in digest["items"]])
+    try:
+        memory.remember(digest["items"], vectors, day)
+    except Exception:  # noqa: BLE001 - the email is out; a missed memory write only weakens tomorrow's dedup
+        log.exception("could not remember today's stories")
+        memory_errors += 1
     obs.emf(
-        {"Collected": len(items), "AlreadySent": len(sent), "Candidates": len(candidates), "DigestItems": len(digest["items"]),
-         "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]), "AgentSeconds": round(agent_seconds, 3)},
+        {"Collected": len(items), "AlreadySent": len(sent), "Repeats": len(repeats), "Candidates": len(candidates),
+         "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
+         "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3)},
         units={"AgentSeconds": "Seconds"},
         day=day,
     )  # fmt: skip

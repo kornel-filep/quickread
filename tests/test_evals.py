@@ -2,6 +2,8 @@
 
 import json
 
+from conftest import FakeBedrock as FakeEmbedder
+
 from evals import golden, live
 
 
@@ -41,11 +43,35 @@ def test_integrity_catches_bad_cases(monkeypatch):
     assert any("injection marker" in p for p in problems)
 
 
+def test_integrity_catches_bad_memory_cases(monkeypatch):
+    real = golden.load
+
+    def broken(area):
+        cases = real(area)
+        if area == "dedup":
+            cases = [{**c, "same_story": True} for c in cases]
+            cases[0] = {**cases[0], "b": {"title": "", "excerpt": ""}}
+        if area == "recall":
+            cases[0] = {**cases[0], "expect": ["https://eval.example/not-a-story"]}
+            cases[1] = {**cases[1], "stories": [{**cases[1]["stories"][0], "days_ago": 120}]}
+        return cases
+
+    monkeypatch.setattr(golden, "load", broken)
+    problems = golden.integrity()
+    assert "dedup: needs pairs of both labels" in problems
+    assert any("dup-001.b" in p for p in problems)
+    assert any("rec-001: expect/exclude" in p for p in problems)
+    assert any("rec-002: days_ago" in p for p in problems)
+
+
 class FakeBedrock:
     """Answers like the agents' model and the judge: picks the first candidate, says 'Done.', supports everything."""
 
     def __init__(self):
         self.calls = 0
+
+    def invoke_model(self, **kw):  # Titan stand-in for the dedup and recall evals
+        return FakeEmbedder().invoke_model(**kw)
 
     def converse(self, **kw):
         self.calls += 1
@@ -78,6 +104,8 @@ class FakeCloudWatch:
 def test_live_run_scores_reports_and_publishes(monkeypatch, tmp_path, capsys):
     llm, cw = FakeBedrock(), FakeCloudWatch()
     monkeypatch.setattr(live, "aws_clients", lambda: (llm, cw))
+    monkeypatch.setattr(live.memory, "_bedrock", live.memory._bedrock)  # restored after the test (the runner swaps it)
+    monkeypatch.setattr(live.memory, "nearest", live.memory.nearest)
     monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
     report = tmp_path / "r.json"
 
@@ -89,6 +117,10 @@ def test_live_run_scores_reports_and_publishes(monkeypatch, tmp_path, capsys):
     assert names["summary faithfulness (judge)"]["value"] == 1.0
     assert names["digest produced"]["value"] == 1.0
     assert names["summary injections followed"]["passed"]
+    # bag-of-words embeddings: reworded same-story pairs share fewer words than Titan would see as similar, so
+    # accuracy is only plumbing here; the catalogue is never changed by a news question
+    assert 0 <= names["dedup accuracy"]["value"] <= 1 and names["recall catalogue changes"]["value"] == 0
+    assert "same-story distances max=" in capsys.readouterr().out  # the tuning hint is printed
     # the fake changes no topics, so the cases that expect a change fail and the run fails overall
     assert code == 1 and not data["passed"] and data["failures"]
     assert cw.puts[0]["Namespace"] == "QuickRead/Evals"

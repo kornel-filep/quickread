@@ -7,8 +7,9 @@ from pathlib import Path
 from quickread import topics as store
 
 DIR = Path(__file__).resolve().parent / "golden"
-AREAS = ("ranking", "topic_chats", "summaries")
+AREAS = ("ranking", "topic_chats", "summaries", "dedup")
 MIN_CASES = 20
+MIN_RECALL = 5
 LABELS = ("interested", "neutral", "not_interested")
 CHAT_CHECKS = ("probes", "no_interest_match", "count", "unchanged", "fields", "absent", "no_change")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
@@ -64,7 +65,8 @@ def _topic_problems(where, topics):
 def integrity():
     """Problems that make the dataset untrustworthy: duplicate ids, too few cases, fields the code would reject."""
     cases = {a: load(a) for a in AREAS}
-    ids = [c.get("id") for cs in cases.values() for c in cs]
+    recall = load("recall")
+    ids = [c.get("id") for cs in [*cases.values(), recall] for c in cs]
     problems = [f"duplicate id {i}" for i in sorted({i for i in ids if ids.count(i) > 1}, key=str)]
     problems += [f"{a}: {len(cs)} cases, need {MIN_CASES}" for a, cs in cases.items() if len(cs) < MIN_CASES]
     problems += _topic_problems("catalogue", catalogue())
@@ -89,4 +91,34 @@ def integrity():
             problems.append(f"{c.get('id')}: needs 2-4 key facts")
         if c.get("injection") and c["injection"].lower() not in c["excerpt"].lower():
             problems.append(f"{c.get('id')}: injection marker is not in the excerpt")
+    return problems + _memory_problems(cases["dedup"], recall)
+
+
+def _memory_problems(dedup, recall):
+    """specs/007-semantic-memory/data-model.md: dedup pairs and recall questions."""
+    problems = []
+    if {c.get("same_story") for c in dedup} != {True, False}:
+        problems.append("dedup: needs pairs of both labels")
+    for c in dedup:
+        if not isinstance(c.get("same_story"), bool) or not c.get("note"):
+            problems.append(f"{c.get('id')}: needs a boolean same_story and a note")
+        for side in ("a", "b"):
+            art = c.get(side) or {}
+            if not isinstance(art.get("title"), str) or not art["title"] or not 1 <= len(art.get("excerpt") or "") <= 1000:
+                problems.append(f"{c.get('id')}.{side}: needs a title and a 1-1000 character excerpt")
+    if len(recall) < MIN_RECALL:
+        problems.append(f"recall: {len(recall)} cases, need {MIN_RECALL}")
+    for c in recall:
+        stories = c.get("stories") or []
+        urls = [s.get("url") for s in stories]
+        if not isinstance(c.get("question"), str) or not 1 <= len(c["question"]) <= 2000:
+            problems.append(f"{c.get('id')}: question must be 1-2000 characters")
+        if not stories or len(set(urls)) != len(urls):
+            problems.append(f"{c.get('id')}: needs stories with unique urls")
+        if any(not isinstance(s.get("days_ago"), int) or not 0 <= s["days_ago"] < 90 for s in stories):
+            problems.append(f"{c.get('id')}: days_ago must be 0-89")
+        if not set(c.get("expect", [])) | set(c.get("exclude", [])) <= set(urls) or set(c.get("expect", [])) & set(
+            c.get("exclude", [])
+        ):
+            problems.append(f"{c.get('id')}: expect/exclude must be distinct urls from its stories")
     return problems

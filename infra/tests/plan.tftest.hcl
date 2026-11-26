@@ -82,7 +82,7 @@ run "plan" {
     error_message = "model invocation logging: text only, 30 days"
   }
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.main) == 5 && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
+    condition     = length(aws_cloudwatch_metric_alarm.main) == 6 && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
     error_message = "every alarm must email the owner"
   }
   assert {
@@ -92,6 +92,12 @@ run "plan" {
   assert {
     condition     = length(jsondecode(aws_cloudwatch_dashboard.main.dashboard_body).widgets) == 9
     error_message = "dashboard must render all widgets"
+  }
+  assert {
+    condition = (aws_s3vectors_index.stories.dimension == 1024 && aws_s3vectors_index.stories.distance_metric == "cosine"
+      && aws_lambda_function.fn["daily"].environment[0].variables.MEMORY_BUCKET == "quickread-memory"
+    && aws_bedrockagentcore_agent_runtime.agents.environment_variables.MEMORY_BUCKET == "quickread-memory")
+    error_message = "story memory: 1024-d cosine index (memory.DIMENSION), reachable from the daily run and the agents"
   }
   assert {
     condition     = random_password.web.length >= 32

@@ -1,4 +1,8 @@
+import hashlib
+import io
 import json
+import math
+import re
 from datetime import UTC, datetime
 
 import boto3
@@ -8,8 +12,74 @@ from moto import mock_aws
 EMAIL = "owner@example.com"
 
 
+# ---- fake semantic memory (moto has no S3 Vectors): bag-of-words embeddings and an in-memory index
+
+
+def bow_embed(text, dim=64):
+    """Deterministic stand-in for Titan: hashed word counts, normalized. Same words -> distance 0."""
+    v = [0.0] * dim
+    for w in re.findall(r"[a-z0-9]+", text.lower()):
+        v[int(hashlib.md5(w.encode()).hexdigest(), 16) % dim] += 1  # noqa: S324 - a bucket index, not security
+    n = math.sqrt(sum(x * x for x in v)) or 1.0
+    return [x / n for x in v]
+
+
+class FakeBedrock:
+    def __init__(self, fail=False):
+        self.fail, self.calls = fail, 0
+
+    def invoke_model(self, modelId, body, **kw):
+        self.calls += 1
+        if self.fail:
+            raise TimeoutError("bedrock down")
+        return {"body": io.BytesIO(json.dumps({"embedding": bow_embed(json.loads(body)["inputText"])}).encode())}
+
+
+class FakeVectors:
+    """In-memory S3 Vectors index: put_vectors and query_vectors with a sent_at >= filter and cosine distances."""
+
+    def __init__(self, fail=False):
+        self.fail, self.items = fail, {}
+
+    def put_vectors(self, vectorBucketName, indexName, vectors):
+        if self.fail:
+            raise TimeoutError("s3vectors down")
+        self.items.update({v["key"]: v for v in vectors})
+
+    def query_vectors(self, queryVector, topK, filter, **kw):
+        if self.fail:
+            raise TimeoutError("s3vectors down")
+        q, since = queryVector["float32"], filter["sent_at"]["$gte"]
+        hits = [
+            {
+                "key": k,
+                "distance": 1 - sum(a * b for a, b in zip(q, v["data"]["float32"], strict=True)),
+                "metadata": v["metadata"],
+            }
+            for k, v in self.items.items()
+            if v["metadata"]["sent_at"] >= since
+        ]
+        return {"vectors": sorted(hits, key=lambda h: h["distance"])[:topK]}
+
+    def age(self, days):
+        """Pretend every stored story was sent `days` earlier."""
+        for v in self.items.values():
+            v["metadata"]["sent_at"] -= days * 86400
+
+
 @pytest.fixture
-def aws(monkeypatch):
+def fake_memory(monkeypatch):
+    from quickread import memory
+
+    bedrock, vectors = FakeBedrock(), FakeVectors()
+    monkeypatch.setattr(memory, "_bedrock", lambda: bedrock)
+    monkeypatch.setattr(memory, "_vectors", lambda: vectors)
+    monkeypatch.setenv("MEMORY_BUCKET", "quickread-memory")
+    return bedrock, vectors
+
+
+@pytest.fixture
+def aws(monkeypatch, fake_memory):
     """Moto-backed table, SES identity and web secret; fake credentials so nothing real is touched."""
     for k, v in {
         "AWS_ACCESS_KEY_ID": "testing",

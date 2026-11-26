@@ -70,7 +70,7 @@ Start the first deploy from **Actions → check → Run workflow** on `main`.
 ## Observability (specs/006-observability-evals)
 
 `observability.tf` turns on CloudWatch Transaction Search and Bedrock model invocation logging (both are account and
-region settings), creates the SNS topic `quickread-alerts` with five alarms and the `quickread` dashboard. The
+region settings), creates the SNS topic `quickread-alerts` with its alarms and the `quickread` dashboard. The
 Lambdas run with the ADOT layer (`adot_layer_arn`), X-Ray active tracing and JSON logs; the runtime starts under
 `opentelemetry-instrument`.
 
@@ -103,6 +103,22 @@ propagated yet: re-run the deploy.
 
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
 under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
+
+## Story memory (specs/007-semantic-memory)
+
+`main.tf` creates the S3 Vectors bucket `quickread-memory` with the index `stories`. The daily Lambda embeds its
+shortlist with Titan Text Embeddings V2 to skip repeat stories and remembers every sent story; the topics agent
+searches it for "what happened with X this week?". Titan V2 needs no model-access request in eu-central-1 beyond the
+account's Bedrock access.
+
+Before the merge that introduced this, re-apply `infra/ci` (the deploy role needs `s3vectors:*` on
+`quickread-memory` and Titan V2 for live evals):
+
+```bash
+cd infra/ci && tofu init -backend-config=../backend.hcl -backend-config=key=quickread/ci.tfstate && tofu apply
+```
+
+Digests sent before the deploy are not back-filled; the memory fills from the next run.
 
 ## Find every resource
 

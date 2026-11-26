@@ -5,7 +5,7 @@ QuickRead is a personal, single-user daily news digest. Every morning it scours 
 ## How it works
 
 - **Ingest:** scheduled jobs pull English-language articles from RSS feeds, news APIs and web search.
-- **Pre-rank:** topic keywords score candidates (embeddings later), and hard filters drop anything on my "not interested" list.
+- **Pre-rank:** topic keywords score candidates, hard filters drop anything on my "not interested" list, and a semantic memory of sent stories (Titan embeddings in Amazon S3 Vectors) drops stories I already got under another link.
 - **Digest agent:** an agent running on Amazon Bedrock AgentCore reads the shortlist, browses for context where needed, and writes a concise digest.
 - **Deliver:** the digest goes out by email (Amazon SES) every morning.
 - **Topics agent:** topics and non-interests are set and edited by chatting with an agent, not through a form-heavy UI. Topic categories and their history are persisted.
@@ -37,6 +37,11 @@ and AgentCore Observability, including each Bedrock call and agent tool call (Ge
 prompt and response goes to Bedrock model invocation logging, run metrics are CloudWatch EMF lines, alarms email the
 owner, and the `quickread` CloudWatch dashboard shows it all. A 100-case synthetic golden dataset
 ([`evals/golden/`](evals/golden/)) scores topic picking, ranking, non-interest filtering and summary faithfulness.
+
+Semantic memory (spec: [`specs/007-semantic-memory`](specs/007-semantic-memory/spec.md)): every sent story is embedded
+with Amazon Titan Text Embeddings V2 and stored in Amazon S3 Vectors. The daily run skips candidates that tell a story
+sent in the last 30 days (even under a new link and headline), and the web chat answers "what happened with X this
+week?" from the stories it finds. Golden dedup pairs and recall questions score both live.
 
 ## Commands
 
