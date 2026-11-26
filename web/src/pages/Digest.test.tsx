@@ -23,6 +23,16 @@ test("shows the latest digest as cards with article links", async () => {
   expect(within(card).getByText("Example News")).toBeInTheDocument()
 })
 
+test("a digest with audio has a player, one without has none", async () => {
+  const audio_url = "https://qr-audio.s3.eu-central-1.amazonaws.com/audio/2026-11-26/t1.mp3?sig"
+  mockApi({ "GET digests": { body: { days, latest: { ...latest, digest: { ...latest.digest, audio_url } } } }, "GET digests/2026-11-25": { body: older } })
+  render(<App />)
+  expect(await screen.findByLabelText("Listen to this digest")).toHaveAttribute("src", audio_url)
+  await userEvent.selectOptions(screen.getByLabelText("Earlier digests"), "2026-11-25")
+  await screen.findByText("Older intro")
+  expect(screen.queryByLabelText("Listen to this digest")).not.toBeInTheDocument()
+})
+
 test("picking an earlier day loads it and updates the URL", async () => {
   mockApi({ "GET digests": { body: { days, latest } }, "GET digests/2026-11-25": { body: older } })
   render(<App />)

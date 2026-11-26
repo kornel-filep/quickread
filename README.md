@@ -43,6 +43,10 @@ the web view has 👍/👎. Email links are signed, so rating needs no sign-in. 
 CloudWatch (`FeedbackUseful`, `FeedbackNotUseful`, approval % on the dashboard), and can be exported as draft golden
 cases, so real judgements grow the eval set.
 
+Audio digest (spec: [`specs/007-polly-audio-digest`](specs/007-polly-audio-digest/spec.md)): Amazon Polly (generative
+voice) reads each digest aloud into a private S3 bucket. The email has a "Listen" link to that day's page in the web view,
+which plays the MP3 through a 1-hour presigned URL.
+
 ## Commands
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+ (web UI) and, for infrastructure checks, [OpenTofu](https://opentofu.org/).

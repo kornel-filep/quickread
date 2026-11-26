@@ -56,10 +56,10 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "${local.state}/quickread/terraform.tfstate*"
       },
       {
-        Sid      = "CodeBucket"
+        Sid      = "Buckets" # code bucket, audio digest bucket (specs/007-polly-audio-digest), canary results (specs/007-live-quality-evals)
         Effect   = "Allow"
         Action   = "s3:*"
-        Resource = ["arn:aws:s3:::quickread-code-*", "arn:aws:s3:::quickread-code-*/*", "arn:aws:s3:::quickread-canary-*", "arn:aws:s3:::quickread-canary-*/*"]
+        Resource = ["arn:aws:s3:::quickread-code-*", "arn:aws:s3:::quickread-code-*/*", "arn:aws:s3:::quickread-audio-*", "arn:aws:s3:::quickread-audio-*/*", "arn:aws:s3:::quickread-canary-*", "arn:aws:s3:::quickread-canary-*/*"]
       },
       {
         Sid    = "Roles"

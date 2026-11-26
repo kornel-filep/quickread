@@ -32,6 +32,7 @@ def setup(aws, monkeypatch):
         }
 
     monkeypatch.setattr(daily.agents, "invoke_runtime", agent)
+    monkeypatch.setattr(daily.audio, "synthesize", lambda digest, day: f"audio/{day}/t1.mp3")
     return calls
 
 
@@ -104,7 +105,7 @@ def test_run_emits_one_metrics_line(setup, capsys):
     names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
     assert names == {"Collected": "Count", "AlreadySent": "Count", "Candidates": "Count", "DigestItems": "Count",
                      "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds",
-                     "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count"}  # fmt: skip
+                     "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count", "AudioFailed": "Count"}  # fmt: skip
     assert (m["DigestItems"], m["DigestFallback"], m["day"]) == (3, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
 
@@ -154,3 +155,35 @@ def test_email_goes_out_without_links_when_they_cannot_be_built(setup, monkeypat
     assert daily.handler()["status"] == "sent"
     [msg] = sent_emails()
     assert "/rate/" not in msg.body and "Rust 2.0 roadmap" in msg.body
+
+
+def test_audio_is_stored_and_linked(setup, monkeypatch, capsys):
+    monkeypatch.setattr(daily.feedback, "web_url", lambda: "https://web.example/")
+    daily.handler()
+    assert dg.get("2026-11-26")["audio"] == "audio/2026-11-26/t1.mp3"
+    [msg] = sent_emails()
+    assert "https://web.example/digest/2026-11-26" in msg.body
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert m["AudioFailed"] == 0
+
+
+def test_audio_failure_still_sends_the_email(setup, monkeypatch, capsys):
+    def boom(digest, day):
+        raise TimeoutError("Polly task still inProgress")
+
+    monkeypatch.setattr(daily.feedback, "web_url", lambda: "https://web.example/")
+    monkeypatch.setattr(daily.audio, "synthesize", boom)
+    assert daily.handler()["status"] == "sent"
+    assert "audio" not in dg.get("2026-11-26")
+    [msg] = sent_emails()
+    assert "audio version is unavailable" in msg.body and "web.example/digest/" not in msg.body
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert m["AudioFailed"] == 1
+
+
+def test_no_audio_without_picks(setup, monkeypatch):
+    daily.handler()
+    monkeypatch.setattr(daily, "today", lambda: "2026-11-27")
+    monkeypatch.setattr(daily.audio, "synthesize", lambda d, day: pytest.fail("nothing to read"))
+    assert daily.handler()["items"] == 0
+    assert "audio" not in dg.get("2026-11-27") and "Listen" not in sent_emails()[1].body

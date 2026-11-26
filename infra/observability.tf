@@ -180,7 +180,7 @@ locals {
   dashboard_metric = {
     run = {
       title   = "Daily run", stat = "Sum", period = 86400
-      metrics = [for m in ["Collected", "AlreadySent", "Candidates", "DigestItems", "FeedErrors", "DigestFallback"] : ["QuickRead", m]]
+      metrics = [for m in ["Collected", "AlreadySent", "Candidates", "DigestItems", "FeedErrors", "DigestFallback", "AudioFailed"] : ["QuickRead", m]]
     }
     evals = {
       title   = "Golden set scores (make eval-live --publish)", stat = "Average", period = 86400
