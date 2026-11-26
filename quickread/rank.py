@@ -7,7 +7,20 @@ from functools import lru_cache
 
 @lru_cache(maxsize=4096)
 def _pattern(keyword):
-    return re.compile(rf"(?<!\w){re.escape(keyword.lower())}(?!\w)")
+    """Whole-word match that also accepts the other number of the last word: "kardashians" matches "Kardashian",
+    "home battery" matches "home batteries". Short words (news, mars, aws) are left exact."""
+    k = keyword.lower()
+    if len(k) > 4 and k.endswith("ies"):  # batteries, movies
+        return re.compile(rf"(?<!\w){re.escape(k[:-3])}(?:y|ie|ies)(?!\w)")
+    if len(k) > 4 and k.endswith("s") and not k.endswith("ss"):
+        k = k[:-1]
+    if re.search(r"[^aeiou\W]y$", k):
+        body = re.escape(k[:-1]) + "(?:y|ies)"
+    elif k[-1:].isalpha():
+        body = re.escape(k) + "(?:e?s)?"
+    else:
+        body = re.escape(k)
+    return re.compile(rf"(?<!\w){body}(?!\w)")
 
 
 def hits(keywords, text):

@@ -17,6 +17,17 @@ def test_word_boundaries():
     assert rank.hits(["c++"], "New C++ standard")  # keywords are literal, not regex
 
 
+def test_singular_and_plural_match_each_other():
+    assert rank.hits(["kardashians"], "Kardashian launches a skincare brand")
+    assert rank.hits(["kardashian"], "The Kardashians sign a deal")
+    assert rank.hits(["home battery"], "Home batteries get cheaper")
+    assert rank.hits(["home solar batteries"], "home solar battery prices")
+    assert rank.hits(["tax"], "New taxes on imports")
+    assert rank.hits(["movies"], "A movie about rockets")
+    assert not rank.hits(["news"], "A new phone")  # short words stay exact
+    assert not rank.hits(["rust"], "Rusty hinges")
+
+
 def test_non_interest_beats_interest():
     assert rank.rank([item("Crypto exchange rewrites engine in Rust")], TOPICS) == []
     assert rank.blocked("bitcoin price", TOPICS) == "Crypto"
