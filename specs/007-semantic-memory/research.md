@@ -33,9 +33,11 @@
 ## R4. Repeat threshold and window
 
 - **Decision**: a candidate is a repeat when its nearest stored story from the last 30 days has cosine distance
-  ≤ `REPEAT_DISTANCE`. The starting value is 0.25 (similarity ≥ 0.75), to be tuned on the golden pairs with
-  `make eval-live`, which prints every pair's distance. The bar is zero wrongly dropped stories, so the value errs
-  on the strict side.
+  ≤ `REPEAT_DISTANCE` = 0.28. Calibrated with `make eval-live` on 2026-11-26 (Titan V2, eu-central-1): the 11
+  same-story pairs measured 0.050-0.283 and the 11 different-story pairs 0.300-0.863, the closest being "Rust 1.96"
+  vs "Rust 1.97" (0.300). The first guess, 0.25, missed three same-story pairs (accuracy 0.86). 0.28 keeps a 0.02
+  margin below the closest different story and scores 21/22 (the 0.283 pair stays a miss), because a wrongly
+  dropped story is worse than a repeat.
 - **Rationale**: a dropped real story is worse than a repeat (spec SC-001). 30 days covers the common "same story,
   next day, other outlet" case; older news may resurface for a reason.
 

@@ -17,9 +17,10 @@ from quickread.collect import url_hash
 EMBED_MODEL = "amazon.titan-embed-text-v2:0"
 DIMENSION = 1024
 INDEX = "stories"
-# Cosine distance at or under which two articles tell the same story. Tuned on evals/golden/dedup.jsonl with
-# `make eval-live` (it prints every pair's distance); a dropped real story is worse than a repeat, so stay strict.
-REPEAT_DISTANCE = 0.25
+# Cosine distance at or under which two articles tell the same story. Calibrated on evals/golden/dedup.jsonl with
+# Titan V2 (2026-11-26): same-story pairs 0.05-0.28, different stories 0.30 and up (the closest: the next release of
+# the same product). A dropped real story is worse than a repeat, so the cut sits below the gap, not in it.
+REPEAT_DISTANCE = 0.28
 REPEAT_DAYS = 30
 MAX_DAYS = 90  # how far back search looks, as long as links are remembered (digest.SEEN_DAYS)
 MAX_ERRORS = 3  # after this many failures in one run the memory counts as down; the rest is kept unchecked
@@ -105,7 +106,6 @@ def remember(items, vectors, day):
 
 
 def search(query, days=7):
-    """Up to SEARCH_RESULTS stories sent in the last `days` (1-90), nearest to the query first."""
-    days = min(max(int(days), 1), MAX_DAYS)
+    """Up to SEARCH_RESULTS stories sent in the last `days` (the caller keeps it within MAX_DAYS), nearest first."""
     hits = nearest(embed(query), days, top_k=SEARCH_RESULTS)
     return [{k: h["metadata"].get(k, "") for k in ("day", "title", "url", "source", "summary")} for h in hits]

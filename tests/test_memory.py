@@ -77,7 +77,6 @@ def test_search_returns_period_matches_nearest_first(fake_memory):
     }
     assert "https://a.example/old" not in [h["url"] for h in hits]
     assert "https://a.example/old" in [h["url"] for h in memory.search("Starship", days=30)]
-    assert len(memory.search("Starship", days=500)) == 3  # clamped to MAX_DAYS, not an error
 
 
 def test_search_raises_when_memory_is_down(fake_memory):
