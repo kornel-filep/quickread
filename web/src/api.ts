@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from "react"
 
 export type Item = { title: string; url: string; source?: string; summary: string; reason: string; topic?: string }
-export type Digest = { intro?: string; fallback?: boolean; items: Item[] }
+export type Digest = { intro?: string; fallback?: boolean; items: Item[]; audio_url?: string }
 export type Topic = { id: string; name: string; category: string; kind: "interest" | "not_interested"; weight: number; keywords: string[] }
 export type Change = { at: string; action: string; topic_id: string; undone: boolean }
 

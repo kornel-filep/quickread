@@ -87,6 +87,28 @@ def test_digests(cookie):
     assert req("GET", "/api/digests/2020-01-01", cookie=cookie)["statusCode"] == 404
 
 
+def test_digest_with_audio_gets_a_presigned_url(cookie, monkeypatch):
+    monkeypatch.setenv("AUDIO_BUCKET", "qr-audio")
+    item = {"title": "t", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "topic": "t"}
+    dg.store("2026-11-25", {"intro": "no audio", "fallback": False, "items": [item]})
+    dg.store("2026-11-26", {"intro": "audio", "fallback": False, "items": [item], "audio": "audio/2026-11-26/t1.mp3"})
+    latest = body(req("GET", "/api/digests", cookie=cookie))["latest"]["digest"]
+    assert latest["audio_url"].startswith("https://qr-audio.s3.eu-central-1.amazonaws.com/audio/2026-11-26/t1.mp3?")
+    assert "audio_url" in body(req("GET", "/api/digests/2026-11-26", cookie=cookie))["digest"]
+    assert "audio_url" not in body(req("GET", "/api/digests/2026-11-25", cookie=cookie))["digest"]
+
+
+def test_csp_allows_media_only_from_the_audio_bucket(monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("AUDIO_BUCKET", "qr-audio")
+    monkeypatch.setenv("AWS_REGION", "eu-central-1")
+    csp = importlib.reload(web).SECURITY_HEADERS["Content-Security-Policy"]
+    monkeypatch.delenv("AUDIO_BUCKET")
+    assert "media-src https://qr-audio.s3.eu-central-1.amazonaws.com;" in csp
+    assert "media-src" not in importlib.reload(web).SECURITY_HEADERS["Content-Security-Policy"]
+
+
 def test_topics_and_history(cookie):
     store.add_topic("Rust", "Tech", "interest", ["rust"], weight=3)
     store.add_topic("Crypto", "Finance", "not_interested", ["bitcoin"])

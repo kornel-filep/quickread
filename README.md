@@ -38,6 +38,10 @@ prompt and response goes to Bedrock model invocation logging, run metrics are Cl
 owner, and the `quickread` CloudWatch dashboard shows it all. A 100-case synthetic golden dataset
 ([`evals/golden/`](evals/golden/)) scores topic picking, ranking, non-interest filtering and summary faithfulness.
 
+Audio digest (spec: [`specs/007-polly-audio-digest`](specs/007-polly-audio-digest/spec.md)): Amazon Polly (generative
+voice) reads each digest aloud into a private S3 bucket. The email has a "Listen" link to that day's page in the web view,
+which plays the MP3 through a 1-hour presigned URL.
+
 ## Commands
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+ (web UI) and, for infrastructure checks, [OpenTofu](https://opentofu.org/).

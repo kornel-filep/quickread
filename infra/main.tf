@@ -91,6 +91,21 @@ resource "aws_s3_object" "agent_code" {
   depends_on  = [aws_s3_bucket_versioning.code]
 }
 
+# ---------------------------------------------------------------- audio digest (specs/007-polly-audio-digest)
+
+# Polly writes one MP3 per digest here; the web view hands out 1-hour presigned GET URLs. Kept as long as digests.
+resource "aws_s3_bucket" "audio" {
+  bucket_prefix = "quickread-audio-"
+}
+
+resource "aws_s3_bucket_public_access_block" "audio" {
+  bucket                  = aws_s3_bucket.audio.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
 # ---------------------------------------------------------------- AgentCore Runtime (digest + topics agents)
 
 data "aws_iam_policy_document" "agent_trust" {
@@ -225,24 +240,31 @@ locals {
       timeout = 900
       memory  = 512
       env = {
-        FEEDS    = jsonencode(var.feeds)
-        EMAIL    = var.email
-        TIMEZONE = var.timezone
+        FEEDS        = jsonencode(var.feeds)
+        EMAIL        = var.email
+        TIMEZONE     = var.timezone
+        AUDIO_BUCKET = aws_s3_bucket.audio.id
       }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
         { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn] },
         local.invoke_runtime,
+        # audio digest: Polly synthesis tasks have no resource ARN; Polly writes the MP3 with this role's s3:PutObject
+        { actions = ["polly:StartSpeechSynthesisTask", "polly:GetSpeechSynthesisTask"], resources = ["*"] },
+        { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] },
+        # the email links to the web view; tofu cannot pass its URL here without a dependency cycle
+        { actions = ["lambda:GetFunctionUrlConfig"], resources = ["${format(local.arn_pfx, "lambda")}:function:quickread-web"] },
       ]
     }
     web = {
       handler = "quickread.web.handler"
       timeout = 300
       memory  = 256
-      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id }
+      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id, AUDIO_BUCKET = aws_s3_bucket.audio.id }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
+        { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] }, # presigned audio URLs
         local.invoke_runtime,
       ]
     }

@@ -14,17 +14,18 @@ from pathlib import Path
 
 import boto3
 
-from quickread import agents, digest as dg, obs, topics as store
+from quickread import agents, audio, digest as dg, obs, topics as store
 
 SESSION_SECONDS = 7 * 86400
 STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/build.sh
 _secret = None
 _files = None
 
+MEDIA_SRC = f"media-src {audio.bucket_origin()}; " if os.environ.get("AUDIO_BUCKET") else ""  # presigned MP3s (specs/007)
 SECURITY_HEADERS = {
-    # 'unsafe-inline' styles: motion animates inline style attributes. No inline scripts, no other origins.
+    # 'unsafe-inline' styles: motion animates inline style attributes. No inline scripts; other origins: the audio bucket.
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; "
-    "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    f"{MEDIA_SRC}connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
@@ -95,16 +96,21 @@ def static(path):
     }
 
 
+def with_audio(d):
+    """The stored digest plus a 1-hour audio_url when it has audio (specs/007-polly-audio-digest)."""
+    return {**d, "audio_url": audio.url(d["audio"])} if d and d.get("audio") else d
+
+
 def api(method, path, data, sid):
     if path == "/api/logout" and method == "POST":
         return respond(204, cookies=[f"session=; Max-Age=0; {COOKIE}"])
     if path == "/api/digests" and method == "GET":
         days = dg.recent_days()
-        return respond(200, {"days": days, "latest": {"day": days[0], "digest": dg.get(days[0])} if days else None})
+        return respond(200, {"days": days, "latest": {"day": days[0], "digest": with_audio(dg.get(days[0]))} if days else None})
     m = re.fullmatch(r"/api/digests/(\d{4}-\d{2}-\d{2})", path)
     if m and method == "GET":
         d = dg.get(m[1])
-        return respond(200, {"day": m[1], "digest": d}) if d else respond(404, {"error": "No digest for that day."})
+        return respond(200, {"day": m[1], "digest": with_audio(d)}) if d else respond(404, {"error": "No digest for that day."})
     if path == "/api/topics" and method == "GET":
         topics = [{k: t[k] for k in ("id", "name", "category", "kind", "weight", "keywords")} for t in store.list_topics()]
         history = [

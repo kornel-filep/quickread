@@ -1,4 +1,4 @@
-import { ExternalLink, MessageCircle, Newspaper } from "lucide-react"
+import { ExternalLink, Headphones, MessageCircle, Newspaper } from "lucide-react"
 
 import { useData, type Digest, type Item } from "@/api"
 import { Badge } from "@/components/ui/badge"
@@ -81,6 +81,12 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
       {!loading && error && <p className="text-muted-foreground">{error}</p>}
       {!loading && !error && shown && (
         <>
+          {shown.digest.audio_url && (
+            <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
+              <Headphones className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+              <audio controls preload="none" src={shown.digest.audio_url} aria-label="Listen to this digest" className="h-10 w-full" />
+            </div>
+          )}
           {shown.digest.intro && <p className="text-pretty leading-relaxed text-muted-foreground">{shown.digest.intro}</p>}
           <ol className="grid gap-4">
             {shown.digest.items.map((item, i) => (

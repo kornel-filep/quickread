@@ -88,8 +88,11 @@ def fallback(candidates, why):
     }
 
 
-def render(digest, day):
-    """-> (subject, html, text). Every article- or model-derived string is escaped."""
+def render(digest, day, listen=None, audio_failed=False):
+    """-> (subject, html, text). Every article- or model-derived string is escaped.
+
+    listen: link to the day's page with the audio player; audio_failed: say the audio is missing today.
+    """
     n = len(digest["items"])
     subject = f"QuickRead {day}: {n} pick{'s' if n != 1 else ''}"
     e = html.escape
@@ -99,11 +102,20 @@ def render(digest, day):
         f'<p style="margin:4px 0">{e(it["summary"])}</p><p style="margin:4px 0;color:#444"><em>{e(it["reason"])}</em></p></li>'
         for it in digest["items"]
     )
+    audio_html = audio_text = ""
+    if listen:
+        audio_html = f'<p><a href="{e(listen)}"><strong>&#9654; Listen to today&#39;s digest</strong></a></p>'
+        audio_text = f"Listen to today's digest: {listen}\n\n"
+    elif audio_failed:
+        audio_html, audio_text = (
+            "<p><em>The audio version is unavailable today.</em></p>",
+            "The audio version is unavailable today.\n\n",
+        )
     body = (
         f'<html><body style="font-family:sans-serif;max-width:640px"><h2>QuickRead, {e(day)}</h2>'
-        f"<p>{e(digest['intro'])}</p><ol>{rows}</ol></body></html>"
+        f"{audio_html}<p>{e(digest['intro'])}</p><ol>{rows}</ol></body></html>"
     )
-    text = f"QuickRead, {day}\n\n{digest['intro']}\n\n" + "\n\n".join(
+    text = f"QuickRead, {day}\n\n{audio_text}{digest['intro']}\n\n" + "\n\n".join(
         f"{i}. {it['title']}\n{it['url']}\n{it['summary']}\nWhy: {it['reason']}" for i, it in enumerate(digest["items"], 1)
     )
     return subject, body, text
