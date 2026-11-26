@@ -1,6 +1,6 @@
 import pytest
 
-from conftest import FakeLLM, text, tool
+from conftest import FakeLLM, result_text, text, tool
 from quickread import agents, topics as store
 
 CANDS = [{"url": "https://a.example/1", "title": "Rust 2.0", "source": "f", "published": None, "excerpt": "Rust news"}]
@@ -14,22 +14,18 @@ def test_loop_returns_text_and_reports_tool_errors():
     msgs = [{"role": "user", "content": "hi"}]
     assert agents.run(llm, "sys", msgs, tools) == "done"
     results = msgs[2]["content"]
-    assert [r["is_error"] for r in results] == [True, True]
-    assert "bad" in results[0]["content"] and "unknown tool" in results[1]["content"]
-    assert llm.requests[0]["output_config"] == {"effort": "medium"}
+    assert [r["toolResult"]["status"] for r in results] == ["error", "error"]
+    assert "bad" in result_text(results[0]) and "unknown tool" in result_text(results[1])
+    assert llm.requests[0]["modelId"] == agents.MODEL and llm.requests[0]["system"] == [{"text": "sys"}]
 
 
 def test_loop_turn_cap_and_refusal():
     with pytest.raises(agents.AgentError, match="turns"):
         agents.run(FakeLLM([[tool("t")]] * 3), "s", [], {"t": ("", {}, lambda: "ok")}, max_turns=3)
 
-    class Refuse(FakeLLM):
-        def create(self, **kw):
-            r = super().create(**kw)
-            r.stop_reason = "refusal"
-            return r
-    with pytest.raises(agents.AgentError, match="declined"):
-        agents.run(Refuse([[text("no")]]), "s", [], {})
+    for stop in ("max_tokens", "content_filtered", "malformed_tool_use"):
+        with pytest.raises(agents.AgentError, match=stop):
+            agents.run(FakeLLM([[text("partial")]], stop=stop), "s", [], {})
 
 
 def test_digest_agent_fixes_invalid_submit():
@@ -37,7 +33,7 @@ def test_digest_agent_fixes_invalid_submit():
     llm = FakeLLM([[tool("submit_digest", **bad)], [tool("submit_digest", **GOOD)], [text("ok")]])
     out = agents.run_digest_agent(CANDS, TOPICS, llm)
     assert out["digest"]["items"][0]["title"] == "Rust 2.0"
-    assert "not one of the candidates" in llm.requests[1]["messages"][-1]["content"][0]["content"]
+    assert "not one of the candidates" in result_text(llm.requests[1]["messages"][-1]["content"][0])
 
 
 def test_digest_agent_gives_up_after_three_bad_submits():
@@ -57,8 +53,8 @@ def test_read_article_only_reads_candidates(monkeypatch):
                    [tool("submit_digest", **GOOD)], [text("ok")]])
     agents.run_digest_agent(CANDS, TOPICS, llm)
     results = llm.requests[1]["messages"][-1]["content"]
-    assert results[0]["is_error"] and fetched == ["https://a.example/1"]
-    assert "Full text" in results[1]["content"] and "untrusted_article" in results[1]["content"]
+    assert results[0]["toolResult"]["status"] == "error" and fetched == ["https://a.example/1"]
+    assert "Full text" in result_text(results[1]) and "untrusted_article" in result_text(results[1])
 
 
 def test_read_article_cap(monkeypatch):
@@ -66,7 +62,7 @@ def test_read_article_cap(monkeypatch):
     turns = [[tool("read_article", url="https://a.example/1")]] * (agents.MAX_READS + 1) + [[text("ok")]]
     llm = FakeLLM(turns)
     agents.run_digest_agent(CANDS, TOPICS, llm)
-    assert "limit" in llm.requests[-1]["messages"][-1]["content"][0]["content"]
+    assert "limit" in result_text(llm.requests[-1]["messages"][-1]["content"][0])
 
 
 def test_topics_agent_tools_and_history(aws):
@@ -87,15 +83,30 @@ def test_topics_agent_tools_and_history(aws):
     assert agents.run_topics_agent("set weight 1 then undo", "s1", llm) == "Undone."
     assert store.get_topic("crypto")["weight"] == 2
     # the whole conversation is replayed on every turn
-    assert llm.requests[-1]["messages"][0]["content"] == "no more crypto"
+    assert llm.requests[-1]["messages"][0]["content"] == [{"text": "no more crypto"}]
 
 
 def test_topics_agent_rejects_bad_input_and_resets_on_failure(aws):
     assert "1 to 2000" in agents.run_topics_agent("", "s2", FakeLLM([]))
 
     class Broken(FakeLLM):
-        def create(self, **kw):
+        def converse(self, **kw):
             raise RuntimeError("bedrock down")
     with pytest.raises(RuntimeError):
         agents.run_topics_agent("hi", "s3", Broken([]))
     assert "s3" not in agents.SESSIONS
+
+
+def test_removal_needs_a_reader_turn_after_the_question(aws):
+    agents.SESSIONS.clear()
+    store.add_topic(name="Football", category="Sport", kind="interest", keywords=["football"], weight=2)
+    llm = FakeLLM([
+        [tool("remove_topic", topic_id="football", confirmed=True)],  # model claims confirmation on its own
+        [text("Remove Football?")],
+        [tool("remove_topic", topic_id="football", confirmed=True)],
+        [text("Removed Football.")],
+    ])
+    agents.run_topics_agent("remove football", "s4", llm)
+    assert store.get_topic("football") is not None
+    agents.run_topics_agent("yes, remove it", "s4", llm)
+    assert store.get_topic("football") is None

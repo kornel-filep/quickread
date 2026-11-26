@@ -8,4 +8,4 @@ feeds = [
 ]
 # region         = "eu-central-1"
 # bedrock_region = "eu-central-1"
-# model_id       = "anthropic.claude-opus-5-5"
+# model_id       = "eu.amazon.nova-2-lite-v1:0"   # or anthropic.claude-opus-5-5 once enabled
