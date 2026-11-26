@@ -99,7 +99,6 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
                     # Drop the broken turn and ask again; the extra text changes the prompt, so greedy decoding
                     # does not just repeat the same output.
                     retries += 1
-                    log.warning("%s agent: model returned %s, retrying", agent, stop)
                     span.add_event("malformed_model_output_retry", {"gen_ai.response.finish_reasons": stop})
                     messages[-1] = {**messages[-1], "content": [*messages[-1]["content"], {"text": RETRY_NOTE}]}
                     continue
