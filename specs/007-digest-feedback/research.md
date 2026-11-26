@@ -49,7 +49,8 @@
 
 - **Decision**: one EMF line per rating write with two metrics, `FeedbackUseful` and `FeedbackNotUseful`, each the
   change (−1, 0 or +1) against the previous rating; nothing is printed when the rating did not change. The dashboard
-  plots both sums per day and `IF(u+d > 0, 100*u/(u+d))` as "Approval %" over 7-day periods.
+  plots both weekly sums and `IF(u+d > 0, 100*u/(u+d))` as "Approval %" on the right axis, all at one 7-day period:
+  metric math needs its operands at one period, and a few ratings a day make daily approval too noisy to read.
 - **Rationale**: deltas make the running totals equal the stored ratings (SC-003) without a counter in DynamoDB or a
   scheduled job; EMF is the project's metric primitive (constitution VI) and cannot fail the request.
 - **Alternatives**: a plain +1 per click (re-rating double counts); a nightly job that counts the table (a schedule and

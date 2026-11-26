@@ -231,3 +231,14 @@ def test_rating_in_web_view(cookie):
     assert req("POST", "/api/feedback", {"day": "2026-11-26", "item": 5, "rating": "up"}, cookie=cookie)["statusCode"] == 404
     assert body(req("GET", "/api/digests", cookie=cookie))["latest"]["feedback"] == {"1": "down"}
     assert body(req("GET", "/api/digests/2026-11-26", cookie=cookie))["feedback"] == {"1": "down"}
+
+
+def test_opening_a_rating_link_only_serves_the_page(aws, built):
+    """A mail scanner that fetches the link without running scripts saves nothing (FR-003)."""
+    from quickread import feedback
+
+    item = {"title": "Story", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "topic": "t"}
+    dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [item]})
+    resp = req("GET", f"/rate/2026-11-26/0/up/{feedback.sig('k' * 32, '2026-11-26', 0, 'up')}")
+    assert resp["statusCode"] == 200 and "<title>QuickRead" in text(resp)
+    assert feedback.for_day("2026-11-26") == {}

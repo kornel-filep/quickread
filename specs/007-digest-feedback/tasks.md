@@ -91,3 +91,11 @@ needs only stored ratings (T001).
 ## Implementation strategy
 
 MVP = Phase 2 + US1 (email ratings saved and counted). Then US2, US3, US4 and polish in the same PR.
+
+## Phase 8: Convergence
+
+- [X] T019 Make research R5 and the "Owner feedback" widget agree: one weekly period for the counts and `Approval %`
+  (CloudWatch metric math needs its operands at one period), and say so in `specs/007-digest-feedback/research.md`
+  per T013 / plan: dashboard decision (partial)
+- [X] T020 Test that a plain `GET /rate/{day}/{item}/{rating}/{sig}` returns `index.html` and saves no rating, in
+  `tests/test_web.py`, per US1/AC4, FR-003 (partial)
