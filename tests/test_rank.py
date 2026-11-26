@@ -38,3 +38,9 @@ def test_scoring_and_order():
 def test_limit_and_missing_dates():
     items = [item(f"Rust {i}", published=None, url=str(i)) for i in range(50)]
     assert len(rank.rank(items, TOPICS, limit=40)) == 40
+
+
+def test_one_topic_cannot_take_every_slot():
+    items = [item(f"Starship {i}", url=f"s{i}") for i in range(20)] + [item(f"Rust {i}", url=f"r{i}") for i in range(3)]
+    out = rank.rank(items, TOPICS, limit=8)
+    assert [i["url"] for i in out] == ["s0", "s1", "r0", "r1", "s2", "s3", "s4", "s5"]  # 2 per topic first, then by score
