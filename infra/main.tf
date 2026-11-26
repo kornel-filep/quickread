@@ -384,3 +384,17 @@ resource "aws_budgets_budget" "monthly" {
     subscriber_email_addresses = [var.email]
   }
 }
+
+# ---------------------------------------------------------------- resource group
+
+# Everything above carries Project = quickread through the provider's default_tags.
+resource "aws_resourcegroups_group" "quickread" {
+  name        = "quickread"
+  description = "Every QuickRead resource - tag Project quickread"
+  resource_query {
+    query = jsonencode({
+      ResourceTypeFilters = ["AWS::AllSupported"]
+      TagFilters          = [{ Key = "Project", Values = ["quickread"] }]
+    })
+  }
+}

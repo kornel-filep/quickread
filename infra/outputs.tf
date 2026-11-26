@@ -14,3 +14,7 @@ output "daily_function" {
 output "agent_runtime_arn" {
   value = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn
 }
+
+output "resource_group_url" {
+  value = "https://${var.region}.console.aws.amazon.com/resource-groups/group/${aws_resourcegroups_group.quickread.name}?region=${var.region}"
+}
