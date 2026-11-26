@@ -97,7 +97,8 @@ for g in aws/spans /aws/application-signals/data $(aws logs describe-log-groups 
 done
 ```
 
-If the first apply fails on `aws_bedrock_model_invocation_logging_configuration` with a permissions error, the new role had not
+If the first apply fails on `aws_xray_trace_segment_destination` with AccessDenied on `logs:CreateLogGroup`, `infra/ci` is older than
+the `TransactionSearchLogGroups` statement: re-apply it. If it fails on `aws_bedrock_model_invocation_logging_configuration` with a permissions error, the new role had not
 propagated yet: re-run the deploy.
 
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
