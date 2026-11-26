@@ -1,10 +1,35 @@
 email = "you@example.com"
 feeds = [
-  "https://hnrss.org/frontpage",
+  # Tech, GPUs, AI, programming languages
+  "https://hnrss.org/newest?points=300",
+  "https://feeds.arstechnica.com/arstechnica/index",
+  "https://www.tomshardware.com/feeds/tag/gpus",
+  "https://blogs.nvidia.com/feed/",
+  "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+  "https://simonwillison.net/atom/everything/",
+  "https://lobste.rs/rss",
   "https://blog.rust-lang.org/feed.xml",
   "https://spacenews.com/feed/",
+  # Electric cars
   "https://www.electrek.co/feed/",
-  "https://feeds.arstechnica.com/arstechnica/index",
+  "https://insideevs.com/rss/news/all/",
+  # Video games
+  "https://www.pcgamer.com/rss/",
+  "https://www.rockpapershotgun.com/feed",
+  "https://www.eurogamer.net/feed",
+  "https://www.videogameschronicle.com/feed/",
+  # Formula 1
+  "https://www.autosport.com/rss/f1/news/",
+  "https://www.the-race.com/feed/",
+  "https://www.motorsport.com/rss/f1/news/",
+  # Fun history
+  "https://www.smithsonianmag.com/rss/history/",
+  "https://www.atlasobscura.com/feeds/latest",
+  "https://www.historyextra.com/feed/",
+  # Fantasy books
+  "https://www.brandonsanderson.com/blogs/blog.atom",
+  "https://reactormag.com/feed/",
+  "https://fantasy-faction.com/feed",
 ]
 # region         = "eu-central-1"
 # bedrock_region = "eu-central-1"

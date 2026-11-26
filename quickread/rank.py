@@ -1,6 +1,7 @@
 """Hard non-interest filter and keyword ranking (research.md R4)."""
 
 import re
+from collections import Counter
 from functools import lru_cache
 
 
@@ -39,7 +40,11 @@ def score(item, topics):
 
 
 def rank(items, topics, limit=40):
-    """Drop non-interest and zero-score items; best first, newer first among equals."""
+    """Drop non-interest and zero-score items; best first, newer first among equals.
+
+    A topic fills at most a quarter of the slots while other topics still have candidates, so one big
+    story (a game launch, a race weekend) cannot crowd every other interest out of the digest.
+    """
     scored = []
     for it in items:
         if blocked(f"{it['title']} {it['excerpt']}", topics):
@@ -48,4 +53,11 @@ def rank(items, topics, limit=40):
         if s:
             scored.append({**it, "score": s, "topics": matched})
     scored.sort(key=lambda it: (it["score"], it["published"] or ""), reverse=True)
-    return scored[:limit]
+    cap, used, picked, rest = max(1, limit // 4), Counter(), [], []
+    for it in scored:
+        if len(picked) < limit and all(used[t] < cap for t in it["topics"]):
+            picked.append(it)
+            used.update(it["topics"])
+        else:
+            rest.append(it)
+    return (picked + rest)[:limit]
