@@ -60,7 +60,7 @@ def validate(script, items, topics, sources=None):
         errors.append(f"the segments must cover {min(len(segments), n_topics)} different topics; repeat a topic only "
                       "when today has fewer topics than segments")  # fmt: skip
     if sources is not None and (missing := dg.numbers_missing(f"{intro} {outro}", "\n".join(sources.values()))):
-        errors.append(f"intro/outro: numbers {list(dict.fromkeys(missing))} are not in any article")
+        errors.append(f"intro/outro: numbers {list(dict.fromkeys(missing))} are not in any article; remove them")
     spoken = " ".join([intro, outro, *(s["script"] for s in segments)])
     if _LINK.search(spoken):
         errors.append("do not read links aloud: remove every URL")
