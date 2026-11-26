@@ -30,6 +30,11 @@ Switching the trace segment destination to CloudWatch Logs makes X-Ray create th
 `/aws/application-signals/data`) with the caller's permissions. The deploy role cannot create log groups outside its
 `quickread` names.
 
+## Second failure
+
+After #10 the deploy failed on `logs:PutRetentionPolicy` on `aws/spans` (run 45859170567). AWS's prerequisites list
+`logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutRetentionPolicy` on both log groups.
+
 ## Remediation
 
 Allow `logs:CreateLogGroup` on exactly those two AWS-named log groups; add a ci plan test; re-apply `infra/ci` by hand; re-run the deploy.

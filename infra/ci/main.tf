@@ -124,7 +124,7 @@ resource "aws_iam_role_policy" "deploy" {
         Sid    = "AccountObservabilitySettings" # Transaction Search and model invocation logging have no resource ARN
         Effect = "Allow"
         Action = [
-          "xray:GetTraceSegmentDestination", "xray:UpdateTraceSegmentDestination",
+          "xray:GetTraceSegmentDestination", "xray:UpdateTraceSegmentDestination", "xray:GetIndexingRules", "xray:UpdateIndexingRule",
           "logs:PutResourcePolicy", "logs:DescribeResourcePolicies", "logs:DeleteResourcePolicy",
           "bedrock:GetModelInvocationLoggingConfiguration", "bedrock:PutModelInvocationLoggingConfiguration",
           "bedrock:DeleteModelInvocationLoggingConfiguration",
@@ -132,13 +132,15 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "*"
       },
       {
-        Sid    = "TransactionSearchLogGroups" # UpdateTraceSegmentDestination creates these two AWS-named log groups itself
+        # UpdateTraceSegmentDestination creates and configures these two AWS-named log groups with the caller's rights
+        # (the action list is AWS's own, docs "Enable transaction search" > Prerequisites)
+        Sid    = "TransactionSearchLogGroups"
         Effect = "Allow"
-        Action = "logs:CreateLogGroup"
-        Resource = [
-          format(local.arn, "logs", "log-group:aws/spans"),
-          format(local.arn, "logs", "log-group:/aws/application-signals/data"),
-        ]
+        Action = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutRetentionPolicy"]
+        Resource = flatten([for g in ["aws/spans", "/aws/application-signals/data"] : [
+          format(local.arn, "logs", "log-group:${g}"),
+          format(local.arn, "logs", "log-group:${g}:*"),
+        ]])
       },
       {
         Sid      = "AdotLayer" # the AWS-published ADOT layer the Lambdas use

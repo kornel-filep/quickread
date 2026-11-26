@@ -58,8 +58,8 @@ run "plan" {
     condition = anytrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
       contains(flatten([s.Resource]), "arn:aws:logs:eu-central-1:123456789012:log-group:aws/spans")
-      if contains(flatten([s.Action]), "logs:CreateLogGroup")
+      if length(setsubtract(["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutRetentionPolicy"], flatten([s.Action]))) == 0
     ])
-    error_message = "the deploy role must be able to create the aws/spans log group (Transaction Search)"
+    error_message = "the deploy role must be able to create and configure the aws/spans log group (Transaction Search)"
   }
 }
