@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Tech</title>
+<item><title>Rust 2.0 roadmap published by the core team</title><link>https://news.example/rust-2?utm_source=rss</link>
+<pubDate>Wed, 26 Nov 2026 04:00:00 GMT</pubDate><description>&lt;p&gt;The Rust core team has published the roadmap for the next edition, with a focus on async and compile times.&lt;/p&gt;</description></item>
+<item><title>Crypto exchange rewrites its matching engine in Rust</title><link>https://news.example/crypto-rust</link>
+<pubDate>Wed, 26 Nov 2026 03:00:00 GMT</pubDate><description>The exchange says the new engine is faster and that its token will benefit.</description></item>
+<item><title>Celebrity chef opens a new restaurant</title><link>https://news.example/chef</link>
+<pubDate>Wed, 26 Nov 2026 02:00:00 GMT</pubDate><description>The star of a cooking show has opened another place in town with a new menu.</description></item>
+<item><title>Neue Rust-Version veröffentlicht</title><link>https://news.example/de-rust</link>
+<pubDate>Wed, 26 Nov 2026 02:00:00 GMT</pubDate><description>Die neue Version der Programmiersprache bringt schnellere Kompilierung und bessere Fehlermeldungen für Entwickler.</description></item>
+<item><title>Old Rust news</title><link>https://news.example/old-rust</link>
+<pubDate>Mon, 10 Nov 2026 02:00:00 GMT</pubDate><description>This is an old article about the Rust language and its compiler.</description></item>
+<item><title>No link item</title><description>Missing a link entirely, should be dropped by the collector.</description></item>
+<item><title>Bad scheme</title><link>javascript:alert(1)</link><description>Not a web link at all, so it should be dropped by the collector.</description></item>
+</channel></rss>

@@ -1,0 +1,390 @@
+locals {
+  account = data.aws_caller_identity.me.account_id
+  arn_pfx = "arn:aws:%s:${var.region}:${local.account}"
+}
+
+# ---------------------------------------------------------------- data and secrets
+
+resource "aws_dynamodb_table" "main" {
+  name                        = "quickread"
+  billing_mode                = "PAY_PER_REQUEST"
+  hash_key                    = "pk"
+  range_key                   = "sk"
+  deletion_protection_enabled = true
+
+  attribute {
+    name = "pk"
+    type = "S"
+  }
+  attribute {
+    name = "sk"
+    type = "S"
+  }
+  ttl {
+    attribute_name = "ttl"
+    enabled        = true
+  }
+  point_in_time_recovery {
+    enabled = true
+  }
+}
+
+resource "random_password" "web" {
+  length  = 32
+  special = false
+}
+
+resource "random_password" "cookie_key" {
+  length  = 64
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "web" {
+  name = "quickread/web"
+}
+
+resource "aws_secretsmanager_secret_version" "web" {
+  secret_id     = aws_secretsmanager_secret.web.id
+  secret_string = jsonencode({ password = random_password.web.result, cookie_key = random_password.cookie_key.result })
+}
+
+resource "aws_sesv2_email_identity" "owner" {
+  email_identity = var.email
+}
+
+# ---------------------------------------------------------------- code package (one zip for both Lambdas and the runtime)
+
+resource "aws_s3_bucket" "code" {
+  bucket_prefix = "quickread-code-"
+  force_destroy = true
+}
+
+resource "aws_s3_bucket_versioning" "code" {
+  bucket = aws_s3_bucket.code.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "code" {
+  bucket                  = aws_s3_bucket.code.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_object" "code" {
+  bucket      = aws_s3_bucket.code.id
+  key         = "quickread.zip"
+  source      = var.code_zip
+  source_hash = filemd5(var.code_zip)
+  depends_on  = [aws_s3_bucket_versioning.code]
+}
+
+# ---------------------------------------------------------------- AgentCore Runtime (digest + topics agents)
+
+data "aws_iam_policy_document" "agent_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["bedrock-agentcore.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.account]
+    }
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["${format(local.arn_pfx, "bedrock-agentcore")}:*"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "agent" {
+  statement {
+    actions   = ["logs:CreateLogGroup", "logs:DescribeLogStreams", "logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${format(local.arn_pfx, "logs")}:log-group:/aws/bedrock-agentcore/runtimes/*"]
+  }
+  statement {
+    actions   = ["logs:DescribeLogGroups"]
+    resources = ["${format(local.arn_pfx, "logs")}:log-group:*"]
+  }
+  statement {
+    actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules", "xray:GetSamplingTargets"]
+    resources = ["*"]
+  }
+  statement {
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["bedrock-agentcore"]
+    }
+  }
+  statement {
+    actions = ["bedrock-agentcore:GetWorkloadAccessToken", "bedrock-agentcore:GetWorkloadAccessTokenForJWT", "bedrock-agentcore:GetWorkloadAccessTokenForUserId"]
+    resources = [
+      "${format(local.arn_pfx, "bedrock-agentcore")}:workload-identity-directory/default",
+      "${format(local.arn_pfx, "bedrock-agentcore")}:workload-identity-directory/default/workload-identity/quickread_agents-*",
+    ]
+  }
+  statement {
+    actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
+    resources = [
+      "arn:aws:bedrock:*::foundation-model/anthropic.*",
+      "${format(local.arn_pfx, "bedrock")}:inference-profile/*",
+    ]
+  }
+  statement {
+    # shortcut: Mantle's resource ARN format is not documented where we checked; scope it once confirmed at deploy.
+    actions   = ["bedrock-mantle:CreateInference"]
+    resources = ["*"]
+  }
+  statement {
+    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
+    resources = ["${aws_s3_bucket.code.arn}/*"]
+  }
+  statement {
+    # topics agent: read and change the catalogue (topics + history)
+    actions   = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
+    resources = [aws_dynamodb_table.main.arn]
+  }
+}
+
+resource "aws_iam_role" "agent" {
+  name               = "quickread-agent"
+  assume_role_policy = data.aws_iam_policy_document.agent_trust.json
+}
+
+resource "aws_iam_role_policy" "agent" {
+  role   = aws_iam_role.agent.id
+  policy = data.aws_iam_policy_document.agent.json
+}
+
+resource "aws_bedrockagentcore_agent_runtime" "agents" {
+  agent_runtime_name = "quickread_agents"
+  role_arn           = aws_iam_role.agent.arn
+
+  agent_runtime_artifact {
+    code_configuration {
+      entry_point = ["main.py"]
+      runtime     = "PYTHON_3_13"
+      code {
+        s3 {
+          bucket     = aws_s3_bucket.code.id
+          prefix     = aws_s3_object.code.key
+          version_id = aws_s3_object.code.version_id
+        }
+      }
+    }
+  }
+
+  network_configuration {
+    network_mode = "PUBLIC"
+  }
+
+  environment_variables = {
+    TABLE_NAME     = aws_dynamodb_table.main.name
+    MODEL_ID       = var.model_id
+    BEDROCK_REGION = var.bedrock_region
+  }
+
+  depends_on = [aws_iam_role_policy.agent]
+}
+
+# ---------------------------------------------------------------- Lambdas
+
+data "aws_iam_policy_document" "lambda_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+locals {
+  invoke_runtime = {
+    actions   = ["bedrock-agentcore:InvokeAgentRuntime"]
+    resources = [aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn, "${aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn}/*"]
+  }
+  functions = {
+    daily = {
+      handler = "quickread.daily.handler"
+      timeout = 900
+      memory  = 512
+      env = {
+        FEEDS    = jsonencode(var.feeds)
+        EMAIL    = var.email
+        TIMEZONE = var.timezone
+      }
+      statements = [
+        { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
+        { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn] },
+        local.invoke_runtime,
+      ]
+    }
+    web = {
+      handler = "quickread.web.handler"
+      timeout = 300
+      memory  = 256
+      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id }
+      statements = [
+        { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
+        { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
+        local.invoke_runtime,
+      ]
+    }
+  }
+}
+
+resource "aws_iam_role" "fn" {
+  for_each           = local.functions
+  name               = "quickread-${each.key}"
+  assume_role_policy = data.aws_iam_policy_document.lambda_trust.json
+}
+
+data "aws_iam_policy_document" "fn" {
+  for_each = local.functions
+  statement {
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.fn[each.key].arn}:*"]
+  }
+  dynamic "statement" {
+    for_each = each.value.statements
+    content {
+      actions   = statement.value.actions
+      resources = statement.value.resources
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "fn" {
+  for_each = local.functions
+  role     = aws_iam_role.fn[each.key].id
+  policy   = data.aws_iam_policy_document.fn[each.key].json
+}
+
+resource "aws_cloudwatch_log_group" "fn" {
+  for_each          = local.functions
+  name              = "/aws/lambda/quickread-${each.key}"
+  retention_in_days = 30
+}
+
+resource "aws_lambda_function" "fn" {
+  for_each          = local.functions
+  function_name     = "quickread-${each.key}"
+  role              = aws_iam_role.fn[each.key].arn
+  runtime           = "python3.13"
+  architectures     = ["arm64"]
+  handler           = each.value.handler
+  timeout           = each.value.timeout
+  memory_size       = each.value.memory
+  s3_bucket         = aws_s3_bucket.code.id
+  s3_key            = aws_s3_object.code.key
+  s3_object_version = aws_s3_object.code.version_id
+  source_code_hash  = filebase64sha256(var.code_zip)
+
+  environment {
+    variables = merge(each.value.env, {
+      TABLE_NAME        = aws_dynamodb_table.main.name
+      AGENT_RUNTIME_ARN = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn
+    })
+  }
+
+  depends_on = [aws_iam_role_policy.fn, aws_cloudwatch_log_group.fn]
+}
+
+# The web view authenticates in the app (password + signed cookie), so the URL itself is public.
+# Lambda adds the lambda:InvokeFunctionUrl statement (FunctionURLAllowPublicAccess) itself; declaring it conflicts.
+resource "aws_lambda_function_url" "web" {
+  function_name      = aws_lambda_function.fn["web"].function_name
+  authorization_type = "NONE"
+}
+
+resource "aws_lambda_permission" "web_invoke" {
+  statement_id             = "FunctionURLAllowInvokeAction"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.fn["web"].function_name
+  principal                = "*"
+  invoked_via_function_url = true
+}
+
+# ---------------------------------------------------------------- schedule
+
+data "aws_iam_policy_document" "scheduler_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [local.account]
+    }
+  }
+}
+
+resource "aws_iam_role" "scheduler" {
+  name               = "quickread-scheduler"
+  assume_role_policy = data.aws_iam_policy_document.scheduler_trust.json
+}
+
+resource "aws_iam_role_policy" "scheduler" {
+  role = aws_iam_role.scheduler.id
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.fn["daily"].arn }]
+  })
+}
+
+resource "aws_scheduler_schedule" "daily" {
+  name                         = "quickread-daily"
+  schedule_expression          = var.schedule
+  schedule_expression_timezone = var.timezone
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.fn["daily"].arn
+    role_arn = aws_iam_role.scheduler.arn
+    retry_policy {
+      maximum_retry_attempts = 0 # a failed run already emailed a notice; a retry could double-send
+    }
+  }
+}
+
+# ---------------------------------------------------------------- cost guard
+
+resource "aws_budgets_budget" "monthly" {
+  name         = "quickread-monthly"
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 60
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.email]
+  }
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = [var.email]
+  }
+}

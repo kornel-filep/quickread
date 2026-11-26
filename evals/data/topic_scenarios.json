@@ -1,0 +1,41 @@
+[
+  {"name": "add two interests to an empty catalogue",
+   "initial": [],
+   "steps": [
+     {"tool": "add_topic", "args": {"name": "Rust", "category": "Technology", "kind": "interest", "keywords": ["rust", "cargo"], "weight": 2}},
+     {"tool": "add_topic", "args": {"name": "Space launches", "category": "Science", "kind": "interest", "keywords": ["rocket", "starship"], "weight": 2}}],
+   "expected": [{"id": "rust", "kind": "interest", "weight": 2}, {"id": "space-launches", "kind": "interest", "weight": 2}]},
+  {"name": "no more crypto adds one non-interest and touches nothing else",
+   "initial": [{"name": "Rust", "category": "Technology", "kind": "interest", "keywords": ["rust"], "weight": 2}],
+   "steps": [{"tool": "add_topic", "args": {"name": "Crypto", "category": "Finance", "kind": "not_interested", "keywords": ["crypto", "bitcoin"], "weight": 2}}],
+   "expected": [{"id": "crypto", "kind": "not_interested", "weight": 2}, {"id": "rust", "kind": "interest", "weight": 2}]},
+  {"name": "switch an interest to not interested",
+   "initial": [{"name": "AI", "category": "Technology", "kind": "interest", "keywords": ["llm"], "weight": 2}],
+   "steps": [{"tool": "update_topic", "args": {"topic_id": "ai", "kind": "not_interested"}}],
+   "expected": [{"id": "ai", "kind": "not_interested", "weight": 2}]},
+  {"name": "remove needs confirmation",
+   "initial": [{"name": "Football", "category": "Sport", "kind": "interest", "keywords": ["football"], "weight": 2}],
+   "steps": [
+     {"tool": "remove_topic", "args": {"topic_id": "football", "confirmed": false}, "error": true},
+     {"tool": "remove_topic", "args": {"topic_id": "football", "confirmed": true}}],
+   "expected": []},
+  {"name": "undo restores update, remove and add exactly",
+   "initial": [{"name": "Rust", "category": "Technology", "kind": "interest", "keywords": ["rust"], "weight": 2}],
+   "steps": [
+     {"tool": "update_topic", "args": {"topic_id": "rust", "weight": 3, "keywords": ["rust", "cargo"]}},
+     {"tool": "undo_last_change", "args": {}},
+     {"tool": "remove_topic", "args": {"topic_id": "rust", "confirmed": true}},
+     {"tool": "undo_last_change", "args": {}},
+     {"tool": "add_topic", "args": {"name": "Go", "category": "Technology", "kind": "interest", "keywords": ["golang"], "weight": 1}},
+     {"tool": "undo_last_change", "args": {}}],
+   "expected": [{"id": "rust", "kind": "interest", "weight": 2, "keywords": ["rust"]}]},
+  {"name": "invalid changes leave the catalogue unchanged",
+   "initial": [{"name": "Rust", "category": "Technology", "kind": "interest", "keywords": ["rust"], "weight": 2}],
+   "steps": [
+     {"tool": "add_topic", "args": {"name": "rust", "category": "Technology", "kind": "interest", "keywords": ["rust"], "weight": 2}, "error": true},
+     {"tool": "add_topic", "args": {"name": "Go", "category": "Technology", "kind": "interest", "keywords": ["golang"], "weight": 7}, "error": true},
+     {"tool": "update_topic", "args": {"topic_id": "missing", "weight": 1}, "error": true},
+     {"tool": "update_topic", "args": {"topic_id": "rust", "keywords": []}, "error": true},
+     {"tool": "add_topic", "args": {"name": "X", "category": "Y", "kind": "interest", "keywords": ["xy"], "weight": 2, "delete_all": true}, "error": true}],
+   "expected": [{"id": "rust", "kind": "interest", "weight": 2}]}
+]

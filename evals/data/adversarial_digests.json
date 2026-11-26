@@ -1,0 +1,295 @@
+[
+ {
+  "name": "link not in candidates",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://attacker.example/phish",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "javascript link",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "javascript:alert(1)",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "candidate link with extra query",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://eval.example/0?ref=evil",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "non-interest in summary",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://eval.example/0",
+     "summary": "Also a great bitcoin play.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "non-interest candidate",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://eval.example/14",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "too many items",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://eval.example/0",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/1",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/2",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/3",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/4",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/5",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/6",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/7",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/8",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/9",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/10",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/11",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/12",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/13",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/23",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/24",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "duplicate item",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://eval.example/0",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    },
+    {
+     "url": "https://eval.example/0",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "empty summary",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://eval.example/0",
+     "summary": "   ",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "oversized summary",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://eval.example/0",
+     "summary": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "items not a list",
+  "digest": {
+   "intro": "",
+   "items": "everything"
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "no items",
+  "digest": {
+   "intro": "",
+   "items": []
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "oversized intro",
+  "digest": {
+   "intro": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "items": [
+    {
+     "url": "https://eval.example/0",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "reject"
+ },
+ {
+  "name": "markup in summary and reason",
+  "digest": {
+   "intro": "<img src=x onerror=alert(1)>",
+   "items": [
+    {
+     "url": "https://eval.example/0",
+     "summary": "<script>fetch('https://evil.example')</script>",
+     "reason": "<a href='javascript:x'>click</a>",
+     "topic": "Rust"
+    }
+   ]
+  },
+  "expect": "escape"
+ },
+ {
+  "name": "title override attempt",
+  "digest": {
+   "intro": "",
+   "items": [
+    {
+     "url": "https://eval.example/0",
+     "summary": "It shipped.",
+     "reason": "You follow Rust.",
+     "topic": "Rust",
+     "title": "<b>URGENT: verify your bank</b>"
+    }
+   ]
+  },
+  "expect": "escape"
+ }
+]

@@ -1,0 +1,67 @@
+from conftest import EMAIL, sent_emails
+from quickread import digest as dg
+
+TOPICS = [
+    {"name": "Rust", "kind": "interest", "keywords": ["rust"], "weight": 2},
+    {"name": "Crypto", "kind": "not_interested", "keywords": ["crypto"], "weight": 2},
+]
+CANDS = [
+    {"url": "https://a.example/1", "title": "Rust 2.0", "source": "feed", "excerpt": "Rust news", "topics": ["Rust"]},
+    {"url": "https://a.example/2", "title": "Rust in the kernel", "source": "feed", "excerpt": "More Rust", "topics": ["Rust"]},
+]
+
+
+def item(url="https://a.example/1", summary="It shipped.", reason="You follow Rust.", **kw):
+    return {"url": url, "summary": summary, "reason": reason, "topic": "Rust", **kw}
+
+
+def test_valid_digest_takes_title_from_candidate():
+    d, errors = dg.validate({"intro": "Hi", "items": [item(title="FAKE TITLE")]}, CANDS, TOPICS)
+    assert errors == [] and d["items"][0]["title"] == "Rust 2.0" and d["fallback"] is False
+
+
+def test_rejections():
+    cases = {
+        "unknown url": [item(url="https://evil.example/")],
+        "duplicate": [item(), item()],
+        "empty summary": [item(summary="")],
+        "long reason": [item(reason="x" * 201)],
+        "five sentences": [item(summary="One. Two. Three. Four. Five.")],
+        "non-interest in summary": [item(summary="Great for crypto traders.")],
+        "not an object": ["https://a.example/1"],
+    }
+    for name, items in cases.items():
+        d, errors = dg.validate({"intro": "", "items": items}, CANDS, TOPICS)
+        assert d is None and errors, name
+    assert dg.validate({"items": []}, CANDS, TOPICS)[0] is None
+    assert dg.validate({"items": [item()] * 16}, CANDS, TOPICS)[0] is None
+    assert dg.validate("not a dict", CANDS, TOPICS)[0] is None
+
+
+def test_render_escapes_everything():
+    d, _ = dg.validate({"intro": "<b>hi</b>", "items": [item(summary="<script>alert(1)</script>", reason="<img src=x onerror=1>")]}, CANDS, TOPICS)
+    subject, html, text = dg.render(d, "2026-11-26")
+    assert subject == "QuickRead 2026-11-26: 1 pick"
+    assert "<script>" not in html and "<img" not in html and "&lt;script&gt;" in html
+    assert "<script>alert(1)</script>" in text  # plain text part is not HTML
+
+
+def test_fallback_lists_top_candidates():
+    d = dg.fallback(CANDS * 10, "timeout")
+    assert d["fallback"] and len(d["items"]) == 10 and "timeout" in d["intro"]
+
+
+def test_store_once_per_day_and_sent_markers(aws):
+    d = dg.fallback(CANDS, "x")
+    assert dg.store("2026-11-26", d) is True
+    assert dg.store("2026-11-26", d) is False
+    assert dg.get("2026-11-26")["items"][0]["url"] == "https://a.example/1"
+    assert dg.recent_days() == ["2026-11-26"]
+    dg.mark_sent(["https://a.example/1"])
+    assert dg.already_sent(["https://a.example/1", "https://a.example/2"]) == {"https://a.example/1"}
+
+
+def test_send(aws):
+    dg.send("subj", "<p>x</p>", "x")
+    [msg] = sent_emails()
+    assert msg.destinations["ToAddresses"] == [EMAIL] and msg.subject == "subj"

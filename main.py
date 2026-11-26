@@ -1,0 +1,35 @@
+"""AgentCore Runtime entrypoint (contracts/agent-runtime.md)."""
+
+import logging
+
+from bedrock_agentcore import BedrockAgentCoreApp
+
+from quickread import agents
+
+app = BedrockAgentCoreApp()
+log = logging.getLogger("quickread")
+
+
+def handle(payload, session_id):
+    if not isinstance(payload, dict):
+        return {"error": "payload must be a JSON object"}
+    try:
+        if payload.get("agent") == "digest":
+            if not isinstance(payload.get("candidates"), list) or not isinstance(payload.get("topics"), list):
+                return {"error": "digest needs 'candidates' and 'topics' lists"}
+            return agents.run_digest_agent(payload["candidates"], payload["topics"])
+        if payload.get("agent") == "topics":
+            return {"reply": agents.run_topics_agent(payload.get("message"), session_id or "default")}
+        return {"error": "unknown agent"}
+    except Exception as e:  # noqa: BLE001 - callers get a short reason, details go to the log
+        log.exception("agent failed")
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
+@app.entrypoint
+def invoke(payload, context):
+    return handle(payload, context.session_id)
+
+
+if __name__ == "__main__":
+    app.run()
