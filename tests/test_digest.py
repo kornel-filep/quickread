@@ -17,8 +17,9 @@ def item(url="https://a.example/1", summary="It shipped.", reason="You follow Ru
 
 
 def test_valid_digest_takes_title_from_candidate():
-    d, errors = dg.validate({"intro": "Hi", "items": [item(title="FAKE TITLE")]}, CANDS, TOPICS)
+    d, errors = dg.validate({"intro": "Hi", "items": [item(title="FAKE TITLE", excerpt="FAKE")]}, CANDS, TOPICS)
     assert errors == [] and d["items"][0]["title"] == "Rust 2.0" and d["fallback"] is False
+    assert d["items"][0]["excerpt"] == "Rust news"  # the live judge reads what the agent saw (specs/007)
 
 
 def test_rejections():
@@ -49,6 +50,17 @@ def test_render_escapes_everything():
     assert subject == "QuickRead 2026-11-26: 1 pick"
     assert "<script>" not in html and "<img" not in html and "&lt;script&gt;" in html
     assert "<script>alert(1)</script>" in text  # plain text part is not HTML
+
+
+def test_render_audio_link_or_notice():
+    d, _ = dg.validate({"intro": "hi", "items": [item()]}, CANDS, TOPICS)
+    link = "https://web.example/digest/2026-11-26"
+    _, html, text = dg.render(d, "2026-11-26", listen=link)
+    assert f'href="{link}"' in html and f"Listen to today's digest: {link}" in text
+    _, html, text = dg.render(d, "2026-11-26", audio_failed=True)
+    assert "audio version is unavailable" in html and "audio version is unavailable" in text and "Listen" not in text
+    _, html, text = dg.render(d, "2026-11-26")
+    assert "audio" not in html and "Listen" not in text
 
 
 def test_fallback_lists_top_candidates():

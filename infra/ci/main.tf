@@ -56,10 +56,10 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "${local.state}/quickread/terraform.tfstate*"
       },
       {
-        Sid      = "CodeBucket"
+        Sid      = "Buckets" # code bucket, audio digest bucket (specs/007-polly-audio-digest), canary results (specs/007-live-quality-evals)
         Effect   = "Allow"
         Action   = "s3:*"
-        Resource = ["arn:aws:s3:::quickread-code-*", "arn:aws:s3:::quickread-code-*/*"]
+        Resource = ["arn:aws:s3:::quickread-code-*", "arn:aws:s3:::quickread-code-*/*", "arn:aws:s3:::quickread-audio-*", "arn:aws:s3:::quickread-audio-*/*", "arn:aws:s3:::quickread-canary-*", "arn:aws:s3:::quickread-canary-*/*"]
       },
       {
         Sid    = "Roles"
@@ -86,7 +86,7 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "arn:aws:iam::${local.account}:role/quickread-*"
         Condition = {
           StringEquals = {
-            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com", "bedrock.amazonaws.com"]
+            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com", "bedrock.amazonaws.com", "synthetics.amazonaws.com"]
           }
         }
       },
@@ -95,7 +95,7 @@ resource "aws_iam_role_policy" "deploy" {
         Effect = "Allow"
         Action = [
           "dynamodb:*", "secretsmanager:*", "ses:*", "bedrock-agentcore:*", "lambda:*", "logs:*",
-          "scheduler:*", "budgets:*", "resource-groups:*", "sns:*", "cloudwatch:*",
+          "scheduler:*", "budgets:*", "resource-groups:*", "sns:*", "cloudwatch:*", "synthetics:*", "s3vectors:*",
         ]
         Resource = [
           format(local.arn, "dynamodb", "table/quickread"),
@@ -112,7 +112,49 @@ resource "aws_iam_role_policy" "deploy" {
           format(local.arn, "scheduler", "schedule/default/quickread-*"),
           "arn:aws:budgets::${local.account}:budget/quickread-*",
           format(local.arn, "resource-groups", "group/quickread"),
+          format(local.arn, "s3vectors", "bucket/quickread-memory"),
+          format(local.arn, "s3vectors", "bucket/quickread-memory/*"),
+          format(local.arn, "synthetics", "canary:quickread-*"),
+          # Synthetics creates the canary's function, code layer and log group with the caller's rights
+          format(local.arn, "lambda", "function:cwsyn-quickread-*"),
+          format(local.arn, "lambda", "layer:cwsyn-quickread-*"),
+          format(local.arn, "logs", "log-group:/aws/lambda/cwsyn-quickread-*"),
         ]
+      },
+      {
+        Sid      = "SyntheticsAccount" # specs/007-live-quality-evals; from AWS's CloudWatchSyntheticsFullAccess
+        Effect   = "Allow"
+        Action   = ["synthetics:DescribeRuntimeVersions", "s3:ListAllMyBuckets", "s3:GetBucketLocation"]
+        Resource = "*"
+      },
+      {
+        Sid    = "SyntheticsRuntimeLayers" # the AWS-published runtime layers a canary is built on
+        Effect = "Allow"
+        Action = "lambda:GetLayerVersion"
+        Resource = [
+          "arn:aws:lambda:${var.region}:*:layer:Synthetics:*",
+          "arn:aws:lambda:${var.region}:*:layer:Synthetics_Selenium:*",
+          "arn:aws:lambda:${var.region}:*:layer:AWS-CW-Synthetics*:*",
+        ]
+      },
+      {
+        # awscc creates the SLOs through the Cloud Control API, which then calls Application Signals with these rights
+        Sid      = "CloudControl"
+        Effect   = "Allow"
+        Action   = ["cloudformation:CreateResource", "cloudformation:GetResource", "cloudformation:UpdateResource", "cloudformation:DeleteResource", "cloudformation:GetResourceRequestStatus", "cloudformation:ListResources"]
+        Resource = "*"
+      },
+      {
+        Sid      = "ServiceLevelObjectives"
+        Effect   = "Allow"
+        Action   = ["application-signals:*"]
+        Resource = format(local.arn, "application-signals", "slo/quickread-*")
+      },
+      {
+        Sid      = "ServiceLevelObjectivesAccount" # listing, create (may not take a resource ARN) and its metric check
+        Effect   = "Allow"
+        Action   = ["application-signals:ListServiceLevelObjectives", "application-signals:CreateServiceLevelObjective", "cloudwatch:GetMetricData"]
+        Resource = "*"
       },
       {
         Sid      = "DescribeLogGroups" # account-level API the log group resource uses to read itself
@@ -170,11 +212,21 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "arn:aws:lambda:${var.region}:615299751070:layer:AWSOpenTelemetryDistroPython:*"
       },
       {
+        Sid    = "Guardrail" # specs/007-bedrock-guardrails; STANDARD tier also needs the EU guardrail profile
+        Effect = "Allow"
+        Action = [
+          "bedrock:CreateGuardrail", "bedrock:UpdateGuardrail", "bedrock:DeleteGuardrail", "bedrock:GetGuardrail",
+          "bedrock:ListGuardrails", "bedrock:TagResource", "bedrock:UntagResource", "bedrock:ListTagsForResource",
+        ]
+        Resource = [format(local.arn, "bedrock", "guardrail/*"), format(local.arn, "bedrock", "guardrail-profile/eu.guardrail.v1:0")]
+      },
+      {
         Sid    = "LiveEvals" # make eval-live --publish after a deploy (job eval-live, opt-in)
         Effect = "Allow"
         Action = ["bedrock:InvokeModel"]
         Resource = [
           "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+          "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0", # dedup and recall evals (specs/007-semantic-memory)
           format(local.arn, "bedrock", "inference-profile/*"),
         ]
       },

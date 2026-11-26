@@ -70,7 +70,7 @@ Start the first deploy from **Actions → check → Run workflow** on `main`.
 ## Observability (specs/006-observability-evals)
 
 `observability.tf` turns on CloudWatch Transaction Search and Bedrock model invocation logging (both are account and
-region settings), creates the SNS topic `quickread-alerts` with five alarms and the `quickread` dashboard. The
+region settings), creates the SNS topic `quickread-alerts` with its alarms and the `quickread` dashboard. The
 Lambdas run with the ADOT layer (`adot_layer_arn`), X-Ray active tracing and JSON logs; the runtime starts under
 `opentelemetry-instrument`.
 
@@ -91,8 +91,8 @@ the first traces exist, cap the log groups that AWS services create themselves (
 fighting the service that creates them):
 
 ```bash
-for g in aws/spans /aws/application-signals/data $(aws logs describe-log-groups --region eu-central-1 \
-    --log-group-name-prefix /aws/bedrock-agentcore/runtimes/quickread_agents --query 'logGroups[].logGroupName' --output text); do
+for g in aws/spans /aws/application-signals/data $(for p in /aws/bedrock-agentcore/runtimes/quickread_agents /aws/lambda/cwsyn-quickread-web; do
+    aws logs describe-log-groups --region eu-central-1 --log-group-name-prefix $p --query 'logGroups[].logGroupName' --output text; done); do
   aws logs put-retention-policy --region eu-central-1 --log-group-name "$g" --retention-in-days 30
 done
 ```
@@ -101,8 +101,45 @@ If the first apply fails on `aws_xray_trace_segment_destination` with AccessDeni
 the `TransactionSearchLogGroups` statement: re-apply it. If it fails on `aws_bedrock_model_invocation_logging_configuration` with a permissions error, the new role had not
 propagated yet: re-run the deploy.
 
+## Live quality (specs/007-live-quality-evals)
+
+`quickread-judge` scores 5 random items of each day's digest with the golden judge (Nova Pro) at `judge_schedule`
+(09:00 by default) and publishes `QuickRead` `Live*` metrics; `quality.tf` adds the hourly Synthetics canary
+`quickread-web` (signs in to the web view) and three Application Signals SLOs (through the `awscc` provider). Alarms:
+`live-quality`, `judge-failed`, `canary-failed`.
+
+Before the merge that introduced this, re-apply `infra/ci` (step 2 above: Synthetics, canary bucket, Cloud Control and
+SLO permissions). After the deploy, rerun the retention loop above once the canary has run (its log group is
+created by Synthetics). Score a day by hand:
+
+```bash
+aws lambda invoke --region eu-central-1 --function-name quickread-judge --cli-binary-format raw-in-base64-out \
+  --payload '{"day": "2026-11-26"}' /dev/stdout   # '{}' = today
+```
+
+Guardrail (specs/007-bedrock-guardrails): re-apply `infra/ci` before the first deploy that creates it (statement
+`Guardrail`). Before/after on the golden set: `make eval-live`, then
+`GUARDRAIL_ID=$(tofu -chdir=infra output -raw guardrail_id) make eval-live`. The CI `eval-live` job runs without the
+guardrail (it has no state access to read the id).
+
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
 under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
+
+## Story memory (specs/007-semantic-memory)
+
+`main.tf` creates the S3 Vectors bucket `quickread-memory` with the index `stories`. The daily Lambda embeds its
+shortlist with Titan Text Embeddings V2 to skip repeat stories and remembers every sent story; the topics agent
+searches it for "what happened with X this week?". Titan V2 needs no model-access request in eu-central-1 beyond the
+account's Bedrock access.
+
+Before the merge that introduced this, re-apply `infra/ci` (the deploy role needs `s3vectors:*` on
+`quickread-memory` and Titan V2 for live evals):
+
+```bash
+cd infra/ci && tofu init -backend-config=../backend.hcl -backend-config=key=quickread/ci.tfstate && tofu apply
+```
+
+Digests sent before the deploy are not back-filled; the memory fills from the next run.
 
 ## Find every resource
 

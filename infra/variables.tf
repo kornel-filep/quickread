@@ -28,6 +28,12 @@ variable "schedule" {
   default     = "cron(0 7 * * ? *)"
 }
 
+variable "judge_schedule" {
+  description = "EventBridge Scheduler cron for the live quality judge, in var.timezone; after the daily run finishes."
+  type        = string
+  default     = "cron(0 9 * * ? *)"
+}
+
 variable "model_id" {
   type    = string
   default = "eu.amazon.nova-2-lite-v1:0"
@@ -54,6 +60,12 @@ variable "agent_zip" {
   description = "The AgentCore Runtime's zip (with ADOT), built by scripts/build.sh."
   type        = string
   default     = "../build/agent.zip"
+}
+
+variable "canary_zip" {
+  description = "The Synthetics canary's zip (python/canary.py), built by scripts/build.sh."
+  type        = string
+  default     = "../build/canary.zip"
 }
 
 variable "adot_layer_arn" {

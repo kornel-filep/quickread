@@ -1,4 +1,4 @@
-"""Daily run (Lambda): collect -> rank -> digest agent -> validate -> store -> email."""
+"""Daily run (Lambda): collect -> rank -> drop repeat stories -> digest agent -> validate -> store -> email -> remember."""
 
 import json
 import logging
@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, collect, digest as dg, feedback, obs, rank, topics as store, web
+from quickread import agents, audio, collect, digest as dg, feedback, memory, obs, rank, topics as store, web
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -54,9 +54,13 @@ def run(day):
     items, errors = collect.collect(json.loads(os.environ["FEEDS"]))
     sent = dg.already_sent([i["url"] for i in items])
     candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=int(os.environ.get("MAX_CANDIDATES", "40")))
-    log.info("collected=%d already_sent=%d candidates=%d feed_errors=%s", len(items), len(sent), len(candidates), errors)
+    candidates, repeats, vectors, memory_errors = memory.drop_repeats(candidates)
+    log.info(
+        "collected=%d already_sent=%d repeats=%d candidates=%d feed_errors=%s memory_errors=%d",
+        len(items), len(sent), len(repeats), len(candidates), errors, memory_errors,
+    )  # fmt: skip
 
-    agent_seconds = 0.0
+    agent_seconds, answer, blocked = 0.0, {}, []
     if not candidates:
         digest = {"intro": "Nothing new matched your topics today.", "items": [], "fallback": False}
     else:
@@ -70,6 +74,7 @@ def run(day):
             log.exception("digest agent call failed")
             answer = {"digest": None, "error": f"{type(e).__name__}: {e}"}
         agent_seconds = time.monotonic() - started
+        blocked = answer.get("blocked") or []  # specs/007-bedrock-guardrails: never resurface these in the fallback
         digest, problems = (
             dg.validate(answer.get("digest"), candidates, topics)
             if answer.get("digest")
@@ -77,17 +82,35 @@ def run(day):
         )
         if digest is None:
             log.warning("falling back: %s", problems)
-            digest = dg.fallback(candidates, "; ".join(problems))
+            digest = dg.fallback([c for c in candidates if c["url"] not in blocked], "; ".join(problems))
 
+    if blocked:
+        digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
     if errors:
         digest["intro"] += f" ({len(errors)} feed(s) could not be read today.)"
+    listen, audio_failed = None, False
+    if digest["items"]:
+        try:
+            digest["audio"] = audio.synthesize(digest, day)
+            listen = f"{feedback.web_url()}digest/{day}"
+        except Exception:  # noqa: BLE001 - audio is extra; the email still goes out (specs/007-polly-audio-digest FR-006)
+            log.exception("audio digest failed")
+            audio_failed = True
     if not dg.store(day, digest):
         return {"status": "already sent", "day": day}
-    dg.send(*dg.render(digest, day, rating_links(day)))
+    dg.send(*dg.render(digest, day, rating_links(day), listen, audio_failed))
     dg.mark_sent([i["url"] for i in digest["items"]])
+    try:
+        memory.remember(digest["items"], vectors, day)
+    except Exception:  # noqa: BLE001 - the email is out; a missed memory write only weakens tomorrow's dedup
+        log.exception("could not remember today's stories")
+        memory_errors += 1
     obs.emf(
-        {"Collected": len(items), "AlreadySent": len(sent), "Candidates": len(candidates), "DigestItems": len(digest["items"]),
-         "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]), "AgentSeconds": round(agent_seconds, 3)},
+        {"Collected": len(items), "AlreadySent": len(sent), "Repeats": len(repeats), "Candidates": len(candidates),
+         "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
+         "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
+         "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0),
+         "AudioFailed": int(audio_failed)},
         units={"AgentSeconds": "Seconds"},
         day=day,
     )  # fmt: skip

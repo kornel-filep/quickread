@@ -1,4 +1,4 @@
-import { ExternalLink, MessageCircle, Newspaper, ThumbsDown, ThumbsUp } from "lucide-react"
+import { ExternalLink, Headphones, MessageCircle, Newspaper, ThumbsDown, ThumbsUp } from "lucide-react"
 import { useContext, useState } from "react"
 
 import { api, SignedOut, SignedOutContext, useData, type Digest, type Item, type Rating, type Ratings } from "@/api"
@@ -98,6 +98,12 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
       {!loading && error && <p className="text-muted-foreground">{error}</p>}
       {!loading && !error && shown && (
         <>
+          {shown.digest.audio_url && (
+            <div className="flex items-center gap-3 rounded-xl border bg-card p-3">
+              <Headphones className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+              <audio controls preload="none" src={shown.digest.audio_url} aria-label="Listen to this digest" className="h-10 w-full" />
+            </div>
+          )}
           {shown.digest.intro && <p className="text-pretty leading-relaxed text-muted-foreground">{shown.digest.intro}</p>}
           {rateError && (
             <p role="alert" className="text-sm text-destructive">

@@ -32,6 +32,7 @@ def setup(aws, monkeypatch):
         }
 
     monkeypatch.setattr(daily.agents, "invoke_runtime", agent)
+    monkeypatch.setattr(daily.audio, "synthesize", lambda digest, day: f"audio/{day}/t1.mp3")
     return calls
 
 
@@ -64,7 +65,7 @@ def test_agent_error_falls_back(setup, monkeypatch):
     assert "throttled" in sent_emails()[0].body
 
 
-def test_agent_exception_and_invalid_digest_fall_back(setup, monkeypatch):
+def test_agent_exception_and_invalid_digest_fall_back(setup, fake_memory, monkeypatch):
     def boom(p, s):
         raise TimeoutError("read timeout")
 
@@ -72,6 +73,7 @@ def test_agent_exception_and_invalid_digest_fall_back(setup, monkeypatch):
     assert daily.handler()["fallback"] is True
     monkeypatch.setattr(daily, "today", lambda: "2026-11-27")
     monkeypatch.setattr(collect, "fetch", lambda url, accept="": fake_fetch(url).replace(b"rust-2", b"rust-3"))
+    fake_memory[1].items.clear()  # same text under a new link would be a repeat; this test is about validation
     monkeypatch.setattr(
         daily.agents,
         "invoke_runtime",
@@ -102,10 +104,70 @@ def test_run_emits_one_metrics_line(setup, capsys):
     [m] = lines
     assert m["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "QuickRead"
     names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
-    assert names == {"Collected": "Count", "AlreadySent": "Count", "Candidates": "Count", "DigestItems": "Count",
-                     "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds"}  # fmt: skip
-    assert (m["DigestItems"], m["DigestFallback"], m["day"]) == (3, 0, "2026-11-26")
+    assert names == {"Collected": "Count", "AlreadySent": "Count", "Repeats": "Count", "Candidates": "Count",
+                     "DigestItems": "Count", "FeedErrors": "Count", "DigestFallback": "Count", "MemoryErrors": "Count",
+                     "AgentSeconds": "Seconds", "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count",
+                     "AudioFailed": "Count"}  # fmt: skip
+    assert (m["DigestItems"], m["DigestFallback"], m["Repeats"], m["MemoryErrors"], m["day"]) == (3, 0, 0, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
+
+
+def test_same_story_under_a_new_link_is_skipped_next_day(setup, fake_memory, monkeypatch, capsys):
+    _, vectors = fake_memory
+    daily.handler()
+    assert len(vectors.items) == 3  # every sent story is remembered
+    monkeypatch.setattr(daily, "today", lambda: "2026-11-27")
+    # Another outlet republishes the refuelling story under a new link; the Rust story gets a genuinely new one.
+    monkeypatch.setattr(
+        collect,
+        "fetch",
+        lambda url, accept="": (
+            fake_fetch(url)
+            .replace(b"https://space.example/starship-refuel", b"https://other.example/starship-refuel")
+            .replace(b"Rust 2.0 roadmap published by the core team", b"Rust 2.1 ships a faster borrow checker today")
+            .replace(b"has published the roadmap for the next edition, with a focus on async and compile times", b"released 2.1")
+            .replace(b"rust-2", b"rust-21")
+        ),
+    )
+    capsys.readouterr()
+    daily.handler()
+    payload, _ = setup[-1]
+    urls = [c["url"] for c in payload["candidates"]]
+    assert "https://other.example/starship-refuel" not in urls
+    assert "https://news.example/rust-21" in urls
+    m = json.loads(next(line for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')))
+    assert m["Repeats"] == 1 and m["MemoryErrors"] == 0
+
+
+def test_memory_outage_still_sends_the_digest(setup, fake_memory, capsys):
+    bedrock, vectors = fake_memory
+    bedrock.fail = vectors.fail = True
+    out = daily.handler()
+    assert out["status"] == "sent" and out["items"] == 3 and len(sent_emails()) == 1
+    m = json.loads(next(line for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')))
+    assert m["MemoryErrors"] == 4  # three failed checks (then the rest kept unchecked) and the failed write
+
+
+def test_guardrail_counts_reach_the_email_and_metrics(setup, monkeypatch, capsys):
+    agent = daily.agents.invoke_runtime
+
+    def guarded(payload, session_id):
+        return {**agent(payload, session_id), "blocked": ["https://x.example/1", "https://x.example/2"], "ungrounded": 1}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", guarded)
+    daily.handler()
+    assert "2 article(s) were held back because they contained instructions aimed at AI" in sent_emails()[0].body
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert (m["GuardrailBlocked"], m["GuardrailUngrounded"]) == (2, 1)
+
+
+def test_fallback_leaves_out_held_back_articles(setup, monkeypatch):
+    def failed(payload, session_id):
+        return {"digest": None, "error": "boom", "blocked": [payload["candidates"][0]["url"]], "ungrounded": 0}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", failed)
+    out = daily.handler()
+    assert out["fallback"] and out["items"] == 2  # 3 candidates, 1 held back
 
 
 def test_email_carries_signed_rating_links(setup, monkeypatch):
@@ -131,3 +193,35 @@ def test_email_goes_out_without_links_when_they_cannot_be_built(setup, monkeypat
     assert daily.handler()["status"] == "sent"
     [msg] = sent_emails()
     assert "/rate/" not in msg.body and "Rust 2.0 roadmap" in msg.body
+
+
+def test_audio_is_stored_and_linked(setup, monkeypatch, capsys):
+    monkeypatch.setattr(daily.feedback, "web_url", lambda: "https://web.example/")
+    daily.handler()
+    assert dg.get("2026-11-26")["audio"] == "audio/2026-11-26/t1.mp3"
+    [msg] = sent_emails()
+    assert "https://web.example/digest/2026-11-26" in msg.body
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert m["AudioFailed"] == 0
+
+
+def test_audio_failure_still_sends_the_email(setup, monkeypatch, capsys):
+    def boom(digest, day):
+        raise TimeoutError("Polly task still inProgress")
+
+    monkeypatch.setattr(daily.feedback, "web_url", lambda: "https://web.example/")
+    monkeypatch.setattr(daily.audio, "synthesize", boom)
+    assert daily.handler()["status"] == "sent"
+    assert "audio" not in dg.get("2026-11-26")
+    [msg] = sent_emails()
+    assert "audio version is unavailable" in msg.body and "web.example/digest/" not in msg.body
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert m["AudioFailed"] == 1
+
+
+def test_no_audio_without_picks(setup, monkeypatch):
+    daily.handler()
+    monkeypatch.setattr(daily, "today", lambda: "2026-11-27")
+    monkeypatch.setattr(daily.audio, "synthesize", lambda d, day: pytest.fail("nothing to read"))
+    assert daily.handler()["items"] == 0
+    assert "audio" not in dg.get("2026-11-27") and "Listen" not in sent_emails()[1].body

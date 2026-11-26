@@ -48,6 +48,27 @@ resource "aws_secretsmanager_secret_version" "web" {
   secret_string = jsonencode({ password = random_password.web.result, cookie_key = random_password.cookie_key.result })
 }
 
+# Semantic memory of sent stories (specs/007-semantic-memory): Titan V2 embeddings, queried by the daily run (dedup)
+# and the topics agent (search_news). Encrypted at rest with S3-managed keys by default.
+resource "aws_s3vectors_vector_bucket" "memory" {
+  vector_bucket_name = "quickread-memory"
+}
+
+resource "aws_s3vectors_index" "stories" {
+  vector_bucket_name = aws_s3vectors_vector_bucket.memory.vector_bucket_name
+  index_name         = "stories"
+  data_type          = "float32"
+  dimension          = 1024 # quickread/memory.py DIMENSION
+  distance_metric    = "cosine"
+  metadata_configuration {
+    non_filterable_metadata_keys = ["url", "title", "source", "summary"] # sent_at and day stay filterable
+  }
+}
+
+locals {
+  embed_model = "arn:aws:bedrock:${var.bedrock_region}::foundation-model/amazon.titan-embed-text-v2:0"
+}
+
 resource "aws_sesv2_email_identity" "owner" {
   email_identity = var.email
 }
@@ -89,6 +110,57 @@ resource "aws_s3_object" "agent_code" {
   source      = var.agent_zip
   source_hash = filemd5(var.agent_zip)
   depends_on  = [aws_s3_bucket_versioning.code]
+}
+
+# ---------------------------------------------------------------- Bedrock guardrail (specs/007-bedrock-guardrails)
+
+# The agents call it through ApplyGuardrail: prompt-attack screening of feed text, read articles and chat messages
+# before the model sees them, and contextual grounding of each summary against its article. No PII, topic, word or
+# harmful-content filters (owner's choice).
+resource "aws_bedrock_guardrail" "agents" {
+  region                    = var.bedrock_region # ApplyGuardrail goes to the endpoint the agents already call
+  name                      = "quickread"
+  description               = "QuickRead agents: prompt attacks in untrusted text, grounding of summaries"
+  blocked_input_messaging   = "Held back: this text contains instructions aimed at AI."
+  blocked_outputs_messaging = "Held back: this summary is not supported by its article."
+
+  content_policy_config {
+    filters_config {
+      type            = "PROMPT_ATTACK"
+      input_strength  = "HIGH"
+      output_strength = "NONE" # input-only filter
+    }
+    tier_config {
+      tier_name = "STANDARD" # more robust prompt-attack detection than CLASSIC; needs the cross-region profile
+    }
+  }
+
+  contextual_grounding_policy_config {
+    filters_config {
+      type      = "GROUNDING"
+      threshold = 0.7 # AWS's suggested start; tune with make eval-live (grounding rows)
+    }
+  }
+
+  cross_region_config {
+    # EU geography: eu-central-1 routes to eu-central-1, eu-west-1, eu-west-3, eu-north-1; no extra cost
+    guardrail_profile_identifier = "arn:aws:bedrock:${var.bedrock_region}:${local.account}:guardrail-profile/eu.guardrail.v1:0"
+  }
+}
+
+# ---------------------------------------------------------------- audio digest (specs/007-polly-audio-digest)
+
+# Polly writes one MP3 per digest here; the web view hands out 1-hour presigned GET URLs. Kept as long as digests.
+resource "aws_s3_bucket" "audio" {
+  bucket_prefix = "quickread-audio-"
+}
+
+resource "aws_s3_bucket_public_access_block" "audio" {
+  bucket                  = aws_s3_bucket.audio.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
 }
 
 # ---------------------------------------------------------------- AgentCore Runtime (digest + topics agents)
@@ -148,7 +220,18 @@ data "aws_iam_policy_document" "agent" {
       "arn:aws:bedrock:*::foundation-model/anthropic.*",
       "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
       "${format(local.arn_pfx, "bedrock")}:inference-profile/*",
+      local.embed_model,
     ]
+  }
+  statement {
+    # topics agent: search_news reads the story memory (GetVectors is needed for metadata and filters)
+    actions   = ["s3vectors:QueryVectors", "s3vectors:GetVectors"]
+    resources = [aws_s3vectors_index.stories.index_arn]
+  }
+  statement {
+    # the guardrail, and its EU profile in each region it routes to
+    actions   = ["bedrock:ApplyGuardrail"]
+    resources = [aws_bedrock_guardrail.agents.guardrail_arn, "arn:aws:bedrock:*:${local.account}:guardrail-profile/eu.guardrail.v1:0"]
   }
   statement {
     actions   = ["s3:GetObject", "s3:GetObjectVersion"]
@@ -197,6 +280,10 @@ resource "aws_bedrockagentcore_agent_runtime" "agents" {
     TABLE_NAME     = aws_dynamodb_table.main.name
     MODEL_ID       = var.model_id
     BEDROCK_REGION = var.bedrock_region
+    MEMORY_BUCKET  = aws_s3vectors_vector_bucket.memory.vector_bucket_name
+    GUARDRAIL_ID   = aws_bedrock_guardrail.agents.guardrail_id
+    # shortcut: the working draft, i.e. what tofu last applied; publish numbered versions if rollbacks are ever needed
+    GUARDRAIL_VERSION = aws_bedrock_guardrail.agents.version
   }
 
   depends_on = [aws_iam_role_policy.agent]
@@ -225,27 +312,35 @@ locals {
       timeout = 900
       memory  = 512
       env = {
-        FEEDS    = jsonencode(var.feeds)
-        EMAIL    = var.email
-        TIMEZONE = var.timezone
+        FEEDS          = jsonencode(var.feeds)
+        EMAIL          = var.email
+        TIMEZONE       = var.timezone
+        MEMORY_BUCKET  = aws_s3vectors_vector_bucket.memory.vector_bucket_name
+        BEDROCK_REGION = var.bedrock_region
         # rating links in the email (specs/007-digest-feedback): the web URL is looked up by name at send time, because
         # referencing aws_lambda_function_url.web here is a cycle through this for_each resource
         WEB_FUNCTION  = "quickread-web"
         WEB_SECRET_ID = aws_secretsmanager_secret.web.id
+        AUDIO_BUCKET  = aws_s3_bucket.audio.id
       }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
         { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn] },
+        { actions = ["s3vectors:QueryVectors", "s3vectors:GetVectors", "s3vectors:PutVectors"], resources = [aws_s3vectors_index.stories.index_arn] },
+        { actions = ["bedrock:InvokeModel"], resources = [local.embed_model] },
         { actions = ["lambda:GetFunctionUrlConfig"], resources = ["${format(local.arn_pfx, "lambda")}:function:quickread-web"] },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         local.invoke_runtime,
+        # audio digest: Polly synthesis tasks have no resource ARN; Polly writes the MP3 with this role's s3:PutObject
+        { actions = ["polly:StartSpeechSynthesisTask", "polly:GetSpeechSynthesisTask"], resources = ["*"] },
+        { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] },
       ]
     }
     web = {
       handler = "quickread.web.handler"
       timeout = 300
       memory  = 256
-      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id }
+      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id, AUDIO_BUCKET = aws_s3_bucket.audio.id }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
         # owner ratings only: the web view must not be able to overwrite topics or digests
@@ -254,10 +349,26 @@ locals {
           conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK"] }]
         },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
+        { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] }, # presigned audio URLs
         local.invoke_runtime,
       ]
     }
+    # Scores a sample of each day's digest with the golden judge (specs/007-live-quality-evals).
+    judge = {
+      handler = "quickread.judge.handler"
+      timeout = 300
+      memory  = 256
+      env     = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
+      statements = [
+        { actions = ["dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
+        { # the judge only: the eu. profile routes to Nova Pro in any EU region
+          actions   = ["bedrock:InvokeModel"]
+          resources = ["arn:aws:bedrock:*::foundation-model/${trimprefix(local.judge_model, "eu.")}", "${format(local.arn_pfx, "bedrock")}:inference-profile/${local.judge_model}"]
+        },
+      ]
+    }
   }
+  judge_model = "eu.amazon.nova-pro-v1:0"
 }
 
 resource "aws_iam_role" "fn" {
@@ -392,7 +503,7 @@ resource "aws_iam_role_policy" "scheduler" {
   role = aws_iam_role.scheduler.id
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_function.fn["daily"].arn }]
+    Statement = [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = [aws_lambda_function.fn["daily"].arn, aws_lambda_function.fn["judge"].arn] }]
   })
 }
 
@@ -410,6 +521,26 @@ resource "aws_scheduler_schedule" "daily" {
     role_arn = aws_iam_role.scheduler.arn
     retry_policy {
       maximum_retry_attempts = 0 # a failed run already emailed a notice; a retry could double-send
+    }
+  }
+}
+
+# Two hours after the digest by default; a failed run alarms (judge-failed) and can be rerun by hand with {"day": ...}.
+resource "aws_scheduler_schedule" "judge" {
+  name                         = "quickread-judge"
+  schedule_expression          = var.judge_schedule
+  schedule_expression_timezone = var.timezone
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.fn["judge"].arn
+    role_arn = aws_iam_role.scheduler.arn
+    input    = "{}"
+    retry_policy {
+      maximum_retry_attempts = 0 # a retry after a late failure could publish the day's scores twice
     }
   }
 }
