@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, collect, digest as dg, feedback, memory, obs, rank, topics as store, web
+from quickread import agents, audio, collect, digest as dg, feedback, memory, obs, rank, topics as store, web
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -88,9 +88,17 @@ def run(day):
         digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
     if errors:
         digest["intro"] += f" ({len(errors)} feed(s) could not be read today.)"
+    listen, audio_failed = None, False
+    if digest["items"]:
+        try:
+            digest["audio"] = audio.synthesize(digest, day)
+            listen = f"{feedback.web_url()}digest/{day}"
+        except Exception:  # noqa: BLE001 - audio is extra; the email still goes out (specs/007-polly-audio-digest FR-006)
+            log.exception("audio digest failed")
+            audio_failed = True
     if not dg.store(day, digest):
         return {"status": "already sent", "day": day}
-    dg.send(*dg.render(digest, day, rating_links(day)))
+    dg.send(*dg.render(digest, day, rating_links(day), listen, audio_failed))
     dg.mark_sent([i["url"] for i in digest["items"]])
     try:
         memory.remember(digest["items"], vectors, day)
@@ -101,7 +109,8 @@ def run(day):
         {"Collected": len(items), "AlreadySent": len(sent), "Repeats": len(repeats), "Candidates": len(candidates),
          "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
          "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
-         "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0)},
+         "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0),
+         "AudioFailed": int(audio_failed)},
         units={"AgentSeconds": "Seconds"},
         day=day,
     )  # fmt: skip

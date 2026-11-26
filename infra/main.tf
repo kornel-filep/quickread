@@ -148,6 +148,21 @@ resource "aws_bedrock_guardrail" "agents" {
   }
 }
 
+# ---------------------------------------------------------------- audio digest (specs/007-polly-audio-digest)
+
+# Polly writes one MP3 per digest here; the web view hands out 1-hour presigned GET URLs. Kept as long as digests.
+resource "aws_s3_bucket" "audio" {
+  bucket_prefix = "quickread-audio-"
+}
+
+resource "aws_s3_bucket_public_access_block" "audio" {
+  bucket                  = aws_s3_bucket.audio.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
 # ---------------------------------------------------------------- AgentCore Runtime (digest + topics agents)
 
 data "aws_iam_policy_document" "agent_trust" {
@@ -309,6 +324,7 @@ locals {
         # referencing aws_lambda_function_url.web here is a cycle through this for_each resource
         WEB_FUNCTION  = "quickread-web"
         WEB_SECRET_ID = aws_secretsmanager_secret.web.id
+        AUDIO_BUCKET  = aws_s3_bucket.audio.id
       }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
@@ -318,13 +334,16 @@ locals {
         { actions = ["lambda:GetFunctionUrlConfig"], resources = ["${format(local.arn_pfx, "lambda")}:function:quickread-web"] },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         local.invoke_runtime,
+        # audio digest: Polly synthesis tasks have no resource ARN; Polly writes the MP3 with this role's s3:PutObject
+        { actions = ["polly:StartSpeechSynthesisTask", "polly:GetSpeechSynthesisTask"], resources = ["*"] },
+        { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] },
       ]
     }
     web = {
       handler = "quickread.web.handler"
       timeout = 300
       memory  = 256
-      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id }
+      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id, AUDIO_BUCKET = aws_s3_bucket.audio.id }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
         # owner ratings only: the web view must not be able to overwrite topics or digests
@@ -333,6 +352,7 @@ locals {
           conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK"] }]
         },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
+        { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] }, # presigned audio URLs
         local.invoke_runtime,
       ]
     }

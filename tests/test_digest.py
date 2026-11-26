@@ -51,6 +51,17 @@ def test_render_escapes_everything():
     assert "<script>alert(1)</script>" in text  # plain text part is not HTML
 
 
+def test_render_audio_link_or_notice():
+    d, _ = dg.validate({"intro": "hi", "items": [item()]}, CANDS, TOPICS)
+    link = "https://web.example/digest/2026-11-26"
+    _, html, text = dg.render(d, "2026-11-26", listen=link)
+    assert f'href="{link}"' in html and f"Listen to today's digest: {link}" in text
+    _, html, text = dg.render(d, "2026-11-26", audio_failed=True)
+    assert "audio version is unavailable" in html and "audio version is unavailable" in text and "Listen" not in text
+    _, html, text = dg.render(d, "2026-11-26")
+    assert "audio" not in html and "Listen" not in text
+
+
 def test_fallback_lists_top_candidates():
     d = dg.fallback(CANDS * 10, "timeout")
     assert d["fallback"] and len(d["items"]) == 10 and "timeout" in d["intro"]
