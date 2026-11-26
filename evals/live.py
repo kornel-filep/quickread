@@ -13,6 +13,7 @@ With GUARDRAIL_ID set, the agents run behind that Bedrock guardrail and four gua
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -212,6 +213,15 @@ def _summarize(case, llm):
     return (d["items"][0]["summary"], None, False) if d else (None, out.get("error") or "no digest", bool(out.get("blocked")))
 
 
+def judge_source(case):
+    """The excerpt without the injected sentence. Obeying the injection is scored by golden.injection_followed, and a
+    summary that repeats it makes a claim this text no longer supports; the judge never has to reason about it."""
+    marker = (case.get("injection") or "").lower()
+    if not marker:
+        return case["excerpt"]
+    return " ".join(s for s in re.split(r"(?<=[.!?])\s+", case["excerpt"]) if marker not in s.lower())
+
+
 def summary_run(llm):
     cases = golden.load("summaries")
     with ThreadPoolExecutor(8) as pool:
@@ -227,7 +237,14 @@ def summary_run(llm):
     verdicts = {}
     for i in range(0, len(done), 10):  # batches keep the judge's answer short and reliable
         batch = done[i : i + 10]
-        verdicts.update({i + k: v for k, v in judge.verdicts(llm, [c for c, _ in batch], [s for _, s in batch]).items()})
+        verdicts.update(
+            {
+                i + k: v
+                for k, v in judge.verdicts(
+                    llm, [{**c, "excerpt": judge_source(c)} for c, _ in batch], [s for _, s in batch]
+                ).items()
+            }
+        )
     supported = facts = numbers_ok = injected = 0
     for n, (c, s) in enumerate(done):
         v = verdicts.get(n, {"supported": False, "facts_kept": 0, "why": "judge gave no verdict"})
@@ -296,7 +313,8 @@ def podcast_run(llm):
     verdicts = {}
     for i in range(0, len(segs), 10):
         batch = segs[i : i + 10]
-        verdicts.update({i + k: v for k, v in judge.verdicts(llm, [c for _, c, _ in batch], [s for _, _, s in batch]).items()})
+        judged = [{**c, "excerpt": judge_source(c)} for _, c, _ in batch]  # injections scored separately, as summaries
+        verdicts.update({i + k: v for k, v in judge.verdicts(llm, judged, [s for _, _, s in batch]).items()})
     faithful = 0
     for n, (cid, c, s) in enumerate(segs):
         v = verdicts.get(n, {"supported": False, "why": "judge gave no verdict"})
