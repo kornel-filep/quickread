@@ -24,7 +24,9 @@ resource "aws_iam_role" "deploy" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:kornel-filep/quickread:ref:refs/heads/main"
+          # The repo uses GitHub's immutable subject claim (owner and repo with their numeric ids):
+          # gh api repos/kornel-filep/quickread/actions/oidc/customization/sub
+          "token.actions.githubusercontent.com:sub" = "repo:kornel-filep@28757957/quickread@1472833255:ref:refs/heads/main"
         }
       }
     }]

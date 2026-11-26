@@ -14,7 +14,7 @@ run "plan" {
   assert {
     condition = jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals == {
       "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-      "token.actions.githubusercontent.com:sub" = "repo:kornel-filep/quickread:ref:refs/heads/main"
+      "token.actions.githubusercontent.com:sub" = "repo:kornel-filep@28757957/quickread@1472833255:ref:refs/heads/main"
     }
     error_message = "only main of kornel-filep/quickread may assume the deploy role"
   }
