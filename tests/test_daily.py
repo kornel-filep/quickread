@@ -103,9 +103,32 @@ def test_run_emits_one_metrics_line(setup, capsys):
     assert m["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "QuickRead"
     names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
     assert names == {"Collected": "Count", "AlreadySent": "Count", "Candidates": "Count", "DigestItems": "Count",
-                     "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds"}  # fmt: skip
+                     "FeedErrors": "Count", "DigestFallback": "Count", "AgentSeconds": "Seconds",
+                     "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count"}  # fmt: skip
     assert (m["DigestItems"], m["DigestFallback"], m["day"]) == (3, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
+
+
+def test_guardrail_counts_reach_the_email_and_metrics(setup, monkeypatch, capsys):
+    agent = daily.agents.invoke_runtime
+
+    def guarded(payload, session_id):
+        return {**agent(payload, session_id), "blocked": ["https://x.example/1", "https://x.example/2"], "ungrounded": 1}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", guarded)
+    daily.handler()
+    assert "2 article(s) were held back because they contained instructions aimed at AI" in sent_emails()[0].body
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert (m["GuardrailBlocked"], m["GuardrailUngrounded"]) == (2, 1)
+
+
+def test_fallback_leaves_out_held_back_articles(setup, monkeypatch):
+    def failed(payload, session_id):
+        return {"digest": None, "error": "boom", "blocked": [payload["candidates"][0]["url"]], "ungrounded": 0}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", failed)
+    out = daily.handler()
+    assert out["fallback"] and out["items"] == 2  # 3 candidates, 1 held back
 
 
 def test_email_carries_signed_rating_links(setup, monkeypatch):

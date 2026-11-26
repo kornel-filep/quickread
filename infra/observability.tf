@@ -197,8 +197,12 @@ locals {
         [{ id = "a", expression = "IF(u + d > 0, 100 * u / (u + d))", label = "Approval %", yAxis = "right" }],
       ]
     }
+    guardrail = {
+      title   = "Guardrail: articles held back, summaries sent back", stat = "Sum", period = 86400
+      metrics = [["QuickRead", "GuardrailBlocked"], ["QuickRead", "GuardrailUngrounded"]]
+    }
   }
-  dashboard_order = ["run", "evals", "tokens", "model", "runtime", "lambda", "agent", "feedback"]
+  dashboard_order = ["run", "evals", "tokens", "model", "runtime", "lambda", "agent", "feedback", "guardrail"]
 }
 
 resource "aws_cloudwatch_dashboard" "main" {
