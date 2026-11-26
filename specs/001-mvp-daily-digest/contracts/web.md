@@ -1,5 +1,7 @@
 # Contract: web view (Lambda Function URL)
 
+> Superseded by [`specs/004-web-ui-shadcn/contracts/web-api.md`](../../004-web-ui-shadcn/contracts/web-api.md) (2026-11-26).
+
 All routes except `/login` need a valid `session` cookie; otherwise `303` to `/login`.
 
 | Method | Path | Result |

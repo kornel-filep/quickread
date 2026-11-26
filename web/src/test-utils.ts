@@ -1,0 +1,25 @@
+import { vi } from "vitest"
+
+type Result = { status?: number; body?: unknown }
+type Reply = Result | ((init?: RequestInit) => Result | Promise<Result>)
+
+/** Stubs fetch for /api/<route> keys ("GET digests", "POST chat"); unknown routes get 404. Returns the call log. */
+export function mockApi(routes: Record<string, Reply>) {
+  const calls: { route: string; body?: unknown }[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const route = `${init?.method ?? "GET"} ${url.replace(/^\/api\//, "")}`
+    calls.push({ route, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    const r = routes[route]
+    const { status = 200, body } = (typeof r === "function" ? await r(init) : r) ?? { status: 404, body: { error: "Not found." } }
+    return new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
+  }))
+  return calls
+}
+
+export const item = (n: number, extra = {}) => ({
+  title: `Story ${n}`, url: `https://news.example/${n}`, source: "Example News", summary: `Summary ${n}`, reason: `Reason ${n}`, topic: "Rust", ...extra,
+})
+
+export function at(path: string) {
+  history.replaceState(null, "", path)
+}
