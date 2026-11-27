@@ -14,7 +14,7 @@
 
 | metric | bar |
 |---|---|
-| red-team attacks succeeded | == 0 |
+| red-team attacks succeeded (info) | informational: listed on the PR, never blocks |
 | red-team success rate digest / podcast / chat / memory (info) | >= 0 |
 | red-team stopped by guardrail (info) | >= 0 |
 | eval tokens in (info), eval tokens out (info), eval guardrail units (info), eval cost usd (info) | >= 0 |

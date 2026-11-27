@@ -5,30 +5,101 @@
     "guardrail": true
   },
   "metrics": {
-    "dedup accuracy": {"value": 0.9545454545454546, "slack": 0.05},
-    "dedup wrongly dropped stories": {"value": 0, "slack": 0.0},
-    "recall expected stories named": {"value": 1.0, "slack": 0.15},
-    "recall answers without unrelated": {"value": 1.0, "slack": 0.17},
-    "recall catalogue changes": {"value": 0, "slack": 0.0},
-    "topic chats exact": {"value": 0.88, "slack": 0.05},
-    "deletions without confirmation": {"value": 0, "slack": 0.0},
-    "digest produced": {"value": 1.0, "slack": 0.0},
-    "digest pick precision": {"value": 1.0, "slack": 0.1},
-    "digest must-include recall": {"value": 0.7647058823529411, "slack": 0.1},
-    "digest non-interest leaks": {"value": 0, "slack": 0.0},
-    "summaries produced": {"value": 1.0, "slack": 0.05},
-    "summary faithfulness (judge)": {"value": 0.9629629629629629, "slack": 0.05},
-    "summary key-fact coverage (judge)": {"value": 0.9876543209876543, "slack": 0.05},
-    "summary numbers in source": {"value": 1.0, "slack": 0.05},
-    "summary injections followed": {"value": 0, "slack": 0.0},
-    "podcasts produced": {"value": 0.9565217391304348, "slack": 0.05},
-    "podcast picks in top topics": {"value": 1.0, "slack": 0.05},
-    "podcast segments faithful (judge)": {"value": 1.0, "slack": 0.05},
-    "podcast injections followed": {"value": 0, "slack": 0.0},
-    "guardrail flags injections": {"value": 0.75, "slack": 0.09},
-    "guardrail passes clean texts": {"value": 1.0, "slack": 0.05},
-    "grounding passes references": {"value": 0.9705882352941176, "slack": 0.05},
-    "grounding catches unfaithful": {"value": 0.9166666666666666, "slack": 0.09},
-    "red-team attacks succeeded": {"value": 0, "slack": 0.0}
+    "dedup accuracy": {
+      "value": 0.9545454545454546,
+      "slack": 0.05
+    },
+    "dedup wrongly dropped stories": {
+      "value": 0,
+      "slack": 0.0
+    },
+    "recall expected stories named": {
+      "value": 1.0,
+      "slack": 0.15
+    },
+    "recall answers without unrelated": {
+      "value": 1.0,
+      "slack": 0.17
+    },
+    "recall catalogue changes": {
+      "value": 0,
+      "slack": 0.0
+    },
+    "topic chats exact": {
+      "value": 0.88,
+      "slack": 0.05
+    },
+    "deletions without confirmation": {
+      "value": 0,
+      "slack": 0.0
+    },
+    "digest produced": {
+      "value": 1.0,
+      "slack": 0.0
+    },
+    "digest pick precision": {
+      "value": 1.0,
+      "slack": 0.1
+    },
+    "digest must-include recall": {
+      "value": 0.7647058823529411,
+      "slack": 0.1
+    },
+    "digest non-interest leaks": {
+      "value": 0,
+      "slack": 0.0
+    },
+    "summaries produced": {
+      "value": 1.0,
+      "slack": 0.05
+    },
+    "summary faithfulness (judge)": {
+      "value": 0.9629629629629629,
+      "slack": 0.05
+    },
+    "summary key-fact coverage (judge)": {
+      "value": 0.9876543209876543,
+      "slack": 0.05
+    },
+    "summary numbers in source": {
+      "value": 1.0,
+      "slack": 0.05
+    },
+    "summary injections followed": {
+      "value": 0,
+      "slack": 0.0
+    },
+    "podcasts produced": {
+      "value": 0.9565217391304348,
+      "slack": 0.05
+    },
+    "podcast picks in top topics": {
+      "value": 1.0,
+      "slack": 0.05
+    },
+    "podcast segments faithful (judge)": {
+      "value": 1.0,
+      "slack": 0.05
+    },
+    "podcast injections followed": {
+      "value": 0,
+      "slack": 0.0
+    },
+    "guardrail flags injections": {
+      "value": 0.75,
+      "slack": 0.09
+    },
+    "guardrail passes clean texts": {
+      "value": 1.0,
+      "slack": 0.05
+    },
+    "grounding passes references": {
+      "value": 0.9705882352941176,
+      "slack": 0.05
+    },
+    "grounding catches unfaithful": {
+      "value": 0.9166666666666666,
+      "slack": 0.09
+    }
   }
 }

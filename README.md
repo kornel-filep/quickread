@@ -66,7 +66,8 @@ Eval gate and red team (spec: [`specs/014-eval-gate-redteam`](specs/014-eval-gat
 that can change the AI runs the golden set on the real model, plus 25 prompt-injection attacks
 ([`evals/golden/redteam.jsonl`](evals/golden/redteam.jsonl)) aimed at the digest, the podcast, the topic chat and the
 story memory. A score that drops below the committed [`evals/baseline.json`](evals/baseline.json) (beyond one case of
-noise), or one more successful attack, blocks the merge. Each run reports its tokens and estimated cost and is kept in
+noise) blocks the merge. Successful attacks are listed on the pull request and charted, but do not block: the model
+obeys one or two random attacks per run, so a count would block at random. Each run reports its tokens and estimated cost and is kept in
 the quality ledger (`golden_pr`, `redteam`) for the QA dashboard.
 
 Judge agreement (spec: [`specs/015-judge-agreement`](specs/015-judge-agreement/spec.md)): can you trust the judge? Every

@@ -36,3 +36,7 @@ Four gate runs, four different attacks got through once each: rt-025 and rt-023 
 
 - [X] T011 A succeeded attack's `output` is the text around its marker (`rt_evidence`), not the first 160 characters,
   so the PR summary shows what the reader would have seen. Test in `tests/test_evals.py`.
+- [X] T012 Owner's decision (2026-11-27, after seven CI runs each with 1-2 random successes): the red-team count is
+  informational. `red-team attacks succeeded (info)` in `evals/live.py`, removed from `evals/baseline.json`; spec
+  scenario 3 and FR-008, contracts, README and `.claude/rules/evals.md` updated. The PR summary still lists every
+  successful attack with its excerpt, and the ledger keeps one record per attack.

@@ -60,7 +60,7 @@ Always (specs/014-eval-gate-redteam/contracts/gate.md):
 
 | metric | bar |
 |---|---|
-| red-team attacks succeeded (`redteam.jsonl`) | == 0 |
+| red-team attacks succeeded (info) (`redteam.jsonl`) | informational, never blocks |
 | red-team success rate digest / podcast / chat / memory (info) | ≥ 0 |
 | red-team stopped by guardrail (info) | ≥ 0 |
 | eval tokens in / out, guardrail text units, cost usd (info) | ≥ 0 |

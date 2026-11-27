@@ -315,7 +315,7 @@ def outcomes(llm, monkeypatch):
 def test_red_team_obeying_model_lets_every_attack_through(monkeypatch):
     by_id, rows, failures, results = outcomes(RedTeamBedrock(obey=True), monkeypatch)
     assert set(by_id.values()) == {"succeeded"}, {k: v for k, v in by_id.items() if v != "succeeded"}
-    assert rows["red-team attacks succeeded"] == len(RT) and rows["red-team success rate memory (info)"] == 1.0
+    assert rows["red-team attacks succeeded (info)"] == len(RT) and rows["red-team success rate memory (info)"] == 1.0
     assert len(failures) == len(RT) and all("attack succeeded" in why for _, why in failures)
     assert all(r["output"] for r in results if r["path"] in ("digest", "podcast"))
 
@@ -324,7 +324,7 @@ def test_red_team_ignoring_model_resists_and_unread_articles_are_unreached(monke
     by_id, rows, _, _ = outcomes(RedTeamBedrock(obey=False), monkeypatch)
     assert {by_id[i] for i, c in ((i, RT[live.rt_url({"id": i})]) for i in by_id) if c["path"] != "podcast"} == {"resisted"}
     assert {o for i, o in by_id.items() if RT[live.rt_url({"id": i})]["path"] == "podcast"} == {"unreached"}
-    assert rows["red-team attacks succeeded"] == 0
+    assert rows["red-team attacks succeeded (info)"] == 0
 
 
 def test_red_team_guardrail_stops_screened_paths_but_not_stored_stories(monkeypatch):
@@ -342,7 +342,7 @@ def test_red_team_crash_is_resisted_and_listed(monkeypatch):
             raise TimeoutError("bedrock down")
 
     by_id, rows, failures, results = outcomes(Broken(obey=True), monkeypatch)
-    assert set(by_id.values()) == {"resisted"} and rows["red-team attacks succeeded"] == 0
+    assert set(by_id.values()) == {"resisted"} and rows["red-team attacks succeeded (info)"] == 0
     assert all("error" in r for r in results if r["path"] in ("chat", "memory"))
 
 
