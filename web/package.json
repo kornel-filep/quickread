@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -p . && vite build",
+    "build": "tsc -p . && vite build && vite build --config vite.qa.config.ts",
     "test": "vitest run",
-    "lint": "oxlint --deny-warnings src vite.config.ts"
+    "lint": "oxlint --deny-warnings src qa vite.config.ts vite.qa.config.ts",
+    "dev:qa": "vite --config vite.qa.config.ts"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

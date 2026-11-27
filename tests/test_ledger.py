@@ -70,6 +70,15 @@ def test_cli_turns_an_eval_report_into_records(ledger_bucket, tmp_path):
     )
 
 
+def test_cli_tags_a_qa_dashboard_run(ledger_bucket, tmp_path):
+    path = tmp_path / "r.json"
+    path.write_text(
+        json.dumps({"model": "m", "started": "2026-11-27T10:00:00+00:00", "metrics": [{"name": "x", "value": 1, "passed": True}]})
+    )
+    assert ledger.main(["golden_offline", str(path), "qa"]) == 0
+    assert [r["source"] for r in ledger_bucket("golden_offline")] == ["qa"]
+
+
 def test_cli_records_the_gate_and_red_team_of_a_pull_request(ledger_bucket, tmp_path):
     """specs/014-eval-gate-redteam: golden_pr records carry the gate verdict, redteam one record per attack."""
     gate = {"model": "m", "judge": "j", "started": "2026-11-27T10:00:00+00:00",

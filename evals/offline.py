@@ -165,7 +165,7 @@ def main(argv=None):
     rows = integrity() + selection() + reference_summaries() + topic_scenarios() + adversarial() + podcast_scripts()
     ok = golden.print_rows(rows)
     if args.report:
-        metrics = [{"name": n, "value": v, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows]
+        metrics = [{"name": n, "value": v, "op": op, "bar": b, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows]
         failures = [{"id": n, "why": note} for n, v, op, b, note in rows if note and not golden.passed(v, op, b)]
         report = {
             "suite": "golden",

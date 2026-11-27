@@ -33,7 +33,7 @@ if ! command -v tofu >/dev/null 2>&1; then
   exit 0
 fi
 tofu -chdir=infra fmt -check -recursive
-for dir in infra infra/ci; do # infra/ci: the GitHub deploy role (specs/005-deploy-on-merge)
+for dir in infra infra/ci infra/qa; do # infra/ci: the GitHub deploy role (specs/005-deploy-on-merge); infra/qa: specs/016-qa-dashboard
   if tofu -chdir=$dir init -backend=false -input=false >/dev/null 2>&1; then
     tofu -chdir=$dir validate -no-color
     tofu -chdir=$dir test -no-color

@@ -129,6 +129,15 @@ jobs:
           sed "s/<account-id>/$ACCOUNT/" backend.hcl.example > backend.hcl
           tofu init -input=false -backend-config=backend.hcl
           tofu apply -input=false -auto-approve
+      # The QA dashboard (specs/016-qa-dashboard): its own stack and state, applied after QuickRead. Needs no tfvars.
+      - name: apply the QA dashboard
+        env:
+          TF_VAR_git_sha: ${{ github.sha }}
+        run: |
+          [ -f build/qa.zip ] || { echo "::notice::nothing built (a newer run deploys)"; exit 0; }
+          cd infra/qa
+          tofu init -input=false -backend-config=../backend.hcl -backend-config=key=quickread-qa/terraform.tfstate
+          tofu apply -input=false -auto-approve
       # Offline evals of the deployed commit into the quality ledger (specs/010-quality-ledger); never fails the deploy.
       - name: quality ledger (offline evals)
         run: |

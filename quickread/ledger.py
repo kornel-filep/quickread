@@ -130,7 +130,8 @@ def redteam_records(report):
 def main(argv):
     """python -m quickread.ledger <suite> <report.json> [source]: CI keeps an eval run (needs LEDGER_BUCKET, GIT_SHA).
 
-    source is `ci` (default, after a deploy) or `pr` (the pull-request gate)."""
+    source is `ci` (default, after a deploy), `pr` (the pull-request gate) or `qa` (a QA dashboard run,
+    specs/016-qa-dashboard)."""
     suite, path, *rest = argv
     source = rest[0] if rest else "ci"
     report = json.loads(open(path, encoding="utf-8").read())

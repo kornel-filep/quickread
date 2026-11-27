@@ -159,34 +159,44 @@ def rate(data, channel):
     return respond(200, {"day": day, "item": item, "rating": rating, "title": story["title"]})
 
 
+def json_body(event):
+    """(the POST body as a dict, None) or (None, an error response). Also used by the QA app (specs/016-qa-dashboard)."""
+    # JSON only: a cross-site form cannot send application/json without a CORS preflight (CSRF guard,
+    # on top of SameSite=Strict).
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    if not headers.get("content-type", "").startswith("application/json"):
+        return None, respond(415, {"error": "Send JSON."})
+    body = event.get("body") or ""
+    if event.get("isBase64Encoded"):
+        body = base64.b64decode(body).decode("utf-8", "replace")
+    try:
+        data = json.loads(body or "{}")
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return None, respond(400, {"error": "Body must be a JSON object."})
+    return data, None
+
+
+def login(data):
+    password = data.get("password")
+    if isinstance(password, str) and hmac.compare_digest(password.encode(), secret()["password"].encode()):
+        return respond(204, cookies=[f"session={new_session()}; Max-Age={SESSION_SECONDS}; {COOKIE}"])
+    return respond(401, {"error": "Wrong password."})
+
+
 def handler(event, context=None):
     method = event["requestContext"]["http"]["method"]
     path = event.get("rawPath", "/")
     if not path.startswith("/api/"):
         return static(path) if method == "GET" else respond(405, {"error": "Method not allowed."})
 
-    data = {}
-    if method == "POST":
-        # JSON only: a cross-site form cannot send application/json without a CORS preflight (CSRF guard,
-        # on top of SameSite=Strict).
-        headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
-        if not headers.get("content-type", "").startswith("application/json"):
-            return respond(415, {"error": "Send JSON."})
-        body = event.get("body") or ""
-        if event.get("isBase64Encoded"):
-            body = base64.b64decode(body).decode("utf-8", "replace")
-        try:
-            data = json.loads(body or "{}")
-        except ValueError:
-            data = None
-        if not isinstance(data, dict):
-            return respond(400, {"error": "Body must be a JSON object."})
+    data, error = json_body(event) if method == "POST" else ({}, None)
+    if error:
+        return error
 
     if path == "/api/login" and method == "POST":
-        password = data.get("password")
-        if isinstance(password, str) and hmac.compare_digest(password.encode(), secret()["password"].encode()):
-            return respond(204, cookies=[f"session={new_session()}; Max-Age={SESSION_SECONDS}; {COOKIE}"])
-        return respond(401, {"error": "Wrong password."})
+        return login(data)
 
     if path == "/api/rate" and method == "POST":
         # From an email link: no session (SameSite=Strict cookies are not sent from a mail app), the signature is the proof.

@@ -80,6 +80,25 @@ Then in GitHub, **Settings → Secrets and variables → Actions**:
 
 Start the first deploy from **Actions → check → Run workflow** on `main`.
 
+## QA dashboard (specs/016-qa-dashboard)
+
+`infra/qa/` is a separate root module with its own state (`quickread-qa/terraform.tfstate`): the dashboard's Lambda,
+CloudFront distribution and certificate for `quickread-qa.<domain>`, the secret `quickread/qa` (its password), the
+bucket `quickread-qa-<account>` (run reports and the source a run tests) and the CodeBuild project `quickread-qa-evals`.
+It finds QuickRead's ledger, Athena workgroup and guardrail by their fixed names, so apply `infra/` first. The deploy job
+applies it after `infra/`; it needs no tfvars. By hand:
+
+```bash
+make build
+cd infra/qa
+tofu init -backend-config=../backend.hcl -backend-config=key=quickread-qa/terraform.tfstate
+TF_VAR_git_sha=$(git rev-parse HEAD) tofu apply
+aws secretsmanager get-secret-value --secret-id quickread/qa --query SecretString --output text   # password
+```
+
+Models a run may pick are `qa_models` / `qa_judges` (variables.tf). `claude-*` ids need the Anthropic key in the secret
+`quickread/anthropic` (specs/013-claude-provider).
+
 ## Observability (specs/006-observability-evals)
 
 `observability.tf` turns on CloudWatch Transaction Search and Bedrock model invocation logging (both are account and
