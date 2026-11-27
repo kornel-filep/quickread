@@ -1,4 +1,4 @@
-from conftest import EMAIL, sent_emails
+from conftest import EMAIL, SENDER, sent_emails
 
 from quickread import digest as dg
 
@@ -84,7 +84,7 @@ def test_store_once_per_day_and_sent_markers(aws):
 def test_send(aws):
     dg.send("subj", "<p>x</p>", "x")
     [msg] = sent_emails()
-    assert msg.destinations["ToAddresses"] == [EMAIL] and msg.subject == "subj"
+    assert msg.destinations["ToAddresses"] == [EMAIL] and msg.source == SENDER and msg.subject == "subj"
 
 
 def test_render_rating_links_only_when_given():

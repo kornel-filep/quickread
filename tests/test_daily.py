@@ -207,7 +207,7 @@ def test_email_goes_out_without_links_when_they_cannot_be_built(setup, monkeypat
     from quickread import feedback
 
     def boom():
-        raise PermissionError("no lambda:GetFunctionUrlConfig")
+        raise KeyError("WEB_URL")
 
     monkeypatch.setattr(feedback, "web_url", boom)
     assert daily.handler()["status"] == "sent"

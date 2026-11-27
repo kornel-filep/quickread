@@ -16,6 +16,15 @@ provider "aws" {
   }
 }
 
+# CloudFront certificates (specs/009-custom-domain)
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+  default_tags {
+    tags = { Project = "quickread" }
+  }
+}
+
 provider "awscc" {
   region = var.region
 }

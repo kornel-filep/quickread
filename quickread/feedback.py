@@ -6,8 +6,6 @@ import os
 import re
 from datetime import UTC, datetime
 
-import boto3
-
 from quickread import digest as dg, obs
 from quickread.topics import table
 
@@ -90,6 +88,5 @@ def for_day(day):
 
 
 def web_url():
-    """The web view's function URL (ends with '/'). Looked up at send time: passing it in the daily Lambda's
-    environment would be a dependency cycle in OpenTofu (research R3)."""
-    return boto3.client("lambda").get_function_url_config(FunctionName=os.environ["WEB_FUNCTION"])["FunctionUrl"]
+    """The web view's address (ends with '/'), https://quickread.<domain>/ (specs/009-custom-domain)."""
+    return os.environ["WEB_URL"]

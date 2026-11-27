@@ -4,6 +4,11 @@ Everything QuickRead runs on, in one root module: DynamoDB table, Secrets Manage
 web password, SES identity, code bucket, the AgentCore Runtime with both agents, the daily and web
 Lambdas, the Function URL, the EventBridge schedule and a monthly budget alert.
 
+`domain.tf` puts the web view at `https://quickread.<domain>` (CloudFront + an ACM certificate in us-east-1) and sends
+the digest from `quickread@<domain>` (SES domain identity with DKIM, MAIL FROM `mail.<domain>` and DMARC). `var.domain`
+(default `kfilep.me`) must be registered with a Route 53 hosted zone in the account already: the registrar creates
+it, and OpenTofu only adds records to it (specs/009-custom-domain).
+
 ## One-time bootstrap (by hand, documented per constitution IV)
 
 ```bash

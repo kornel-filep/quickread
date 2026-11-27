@@ -10,6 +10,7 @@ import pytest
 from moto import mock_aws
 
 EMAIL = "owner@example.com"
+SENDER = "quickread@quickread.example"
 
 
 # ---- fake semantic memory (moto has no S3 Vectors): bag-of-words embeddings and an in-memory index
@@ -89,6 +90,7 @@ def aws(monkeypatch, fake_memory):
         "AWS_REGION": "eu-central-1",
         "TABLE_NAME": "quickread",
         "EMAIL": EMAIL,
+        "SENDER": SENDER,
         "WEB_SECRET_ID": "quickread/web",
         "AGENT_RUNTIME_ARN": "arn:aws:bedrock-agentcore:eu-central-1:1:runtime/x",
         "FEEDS": json.dumps(["https://feeds.example/tech.xml", "https://feeds.example/space.xml"]),
@@ -103,6 +105,7 @@ def aws(monkeypatch, fake_memory):
             AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}],
         )
         boto3.client("ses").verify_email_identity(EmailAddress=EMAIL)
+        boto3.client("ses").verify_domain_identity(Domain=SENDER.split("@")[1])
         boto3.client("secretsmanager").create_secret(
             Name="quickread/web", SecretString=json.dumps({"password": "correct horse battery staple", "cookie_key": "k" * 32})
         )

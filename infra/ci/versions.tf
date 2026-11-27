@@ -14,6 +14,12 @@ provider "aws" {
   }
 }
 
+variable "domain" {
+  description = "Same as infra/ var.domain: the hosted zone whose records the deploy may change (specs/009-custom-domain)."
+  type        = string
+  default     = "kfilep.me"
+}
+
 variable "region" {
   type    = string
   default = "eu-central-1"
