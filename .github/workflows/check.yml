@@ -1,6 +1,7 @@
 name: check
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # ready_for_review: the eval gate skips drafts
   push:
     branches: [main]
   workflow_dispatch: # manual deploy of main, e.g. right after the bootstrap in infra/README.md
@@ -27,6 +28,62 @@ jobs:
       - run: make check # shellcheck is preinstalled on ubuntu-latest; checkov runs through uvx
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+  # Regression gate + red team (specs/014-eval-gate-redteam): the golden set and the prompt-injection attacks on the
+  # real model, compared with evals/baseline.json. A required check: skipped (and passing) for drafts, forks, PRs that
+  # cannot change AI behaviour, and until infra/ci's evals role is set as AWS_EVALS_ROLE_ARN.
+  eval-gate:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft && vars.AWS_EVALS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: eval-gate-${{ github.event.pull_request.number }}
+      cancel-in-progress: true # a newer push makes this run's spend pointless
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: paths
+        run: |
+          if git diff --name-only "origin/$GITHUB_BASE_REF...HEAD" | grep -qE '^(quickread/|evals/|main\.py$|pyproject\.toml$|uv\.lock$|\.github/workflows/)'; then
+            echo "ai=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No AI-relevant change: no model calls." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.paths.outputs.ai == 'true'
+        uses: astral-sh/setup-uv@v6
+      - if: steps.paths.outputs.ai == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_EVALS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: live evals + red team
+        if: steps.paths.outputs.ai == 'true'
+        run: |
+          # production configuration: the deployed guardrail (an empty id runs without it, and the gate flags the mismatch)
+          GUARDRAIL_ID=$(aws bedrock list-guardrails --query "guardrails[?name=='quickread'].id | [0]" --output text | grep -v None || true)
+          export GUARDRAIL_ID
+          make eval-live ARGS="--report build/eval-report.json" || true # the gate below decides, not the absolute bars
+      - name: gate
+        if: steps.paths.outputs.ai == 'true'
+        run: uv run python evals/gate.py build/eval-report.json | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+      - name: quality ledger
+        if: always() && steps.paths.outputs.ai == 'true'
+        env:
+          GIT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          export LEDGER_BUCKET="quickread-quality-$(aws sts get-caller-identity --query Account --output text)"
+          [ -f build/gate-report.json ] && uv run python -m quickread.ledger golden_pr build/gate-report.json pr || echo "::warning::gate not written to the quality ledger"
+          [ -f build/eval-report.json ] && uv run python -m quickread.ledger redteam build/eval-report.json pr || echo "::warning::red team not written to the quality ledger"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.paths.outputs.ai == 'true'
+        with:
+          name: eval-gate
+          path: build/*-report.json
+          if-no-files-found: ignore
 
   # Every merge to main applies infra/ (specs/005-deploy-on-merge). Skipped until the bootstrap sets AWS_ROLE_ARN.
   deploy:
@@ -103,6 +160,7 @@ jobs:
           [ -f build/eval-report.json ] || exit 0
           export LEDGER_BUCKET="quickread-quality-$(aws sts get-caller-identity --query Account --output text)" GIT_SHA="$GITHUB_SHA"
           uv run python -m quickread.ledger golden_live build/eval-report.json || echo "::warning::live evals not written to the quality ledger"
+          uv run python -m quickread.ledger redteam build/eval-report.json || echo "::warning::red team not written to the quality ledger"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

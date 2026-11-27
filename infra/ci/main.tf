@@ -310,3 +310,63 @@ resource "aws_iam_role_policy" "deploy" {
     ]
   })
 }
+
+# The pull-request eval gate (specs/014-eval-gate-redteam). A pull request can edit its own workflow, so this role,
+# not the workflow, is the boundary: it can call the models and the guardrail and write its own ledger records, and
+# nothing else (no state, secrets, deploy, or the baseline, which lives in the repository).
+resource "aws_iam_role" "evals" {
+  name = "github-evals-quickread"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          # pull requests from branches of this repo; forks get no OIDC token
+          "token.actions.githubusercontent.com:sub" = "repo:kornel-filep@28757957/quickread@1472833255:pull_request"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "evals" {
+  name = "evals-quickread"
+  role = aws_iam_role.evals.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "Models" # agents (Nova 2 Lite), judge (Nova Pro), embeddings for dedup and recall
+        Effect = "Allow"
+        Action = "bedrock:InvokeModel"
+        Resource = [
+          "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+          "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0",
+          format(local.arn, "bedrock", "inference-profile/*"),
+        ]
+      },
+      {
+        Sid      = "Guardrail" # the deployed guardrail and its EU profile in each region it routes to
+        Effect   = "Allow"
+        Action   = "bedrock:ApplyGuardrail"
+        Resource = [format(local.arn, "bedrock", "guardrail/*"), "arn:aws:bedrock:*:${local.account}:guardrail-profile/eu.guardrail.v1:0"]
+      },
+      {
+        Sid      = "FindGuardrail" # the job looks the id up by name; ListGuardrails takes no resource ARN
+        Effect   = "Allow"
+        Action   = "bedrock:ListGuardrails"
+        Resource = "*"
+      },
+      {
+        Sid      = "LedgerRecords" # specs/010-quality-ledger: only the two suites the gate writes
+        Effect   = "Allow"
+        Action   = "s3:PutObject"
+        Resource = [for s in ["golden_pr", "redteam"] : "arn:aws:s3:::quickread-quality-${local.account}/ledger/suite=${s}/*"]
+      },
+    ]
+  })
+}
