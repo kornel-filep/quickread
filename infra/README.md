@@ -43,6 +43,14 @@ tofu output web_url
 aws lambda invoke --function-name quickread-daily /dev/stdout   # run today's digest now
 ```
 
+Optional, for Claude models (specs/013-claude-provider): create an API key in the Claude Console (the organization
+that receives your Max plan's monthly API credit) and store it once. The prompt keeps the key out of shell history;
+the agents stay on Nova until `model_id` (or `make eval-live ARGS="--judge claude-sonnet-5-5"`) names a `claude-` id.
+
+```bash
+read -rs KEY && aws secretsmanager put-secret-value --secret-id quickread/anthropic --secret-string "$KEY"; unset KEY
+```
+
 ## Deploy from GitHub (every merge to main)
 
 The `deploy` job in `.github/workflows/check.yml` runs after `check` passes on a push to `main` (or a
