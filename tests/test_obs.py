@@ -67,3 +67,32 @@ def test_failed_run_marks_the_agent_span(spans):
     agent = spans()["invoke_agent topics"]
     assert agent.status.status_code == StatusCode.ERROR
     assert agent.attributes["gen_ai.usage.output_tokens"] == 20 and "session.id" not in agent.attributes
+
+
+def test_claude_agent_span_names_the_anthropic_provider(spans, monkeypatch):
+    class Claude:  # stands in for the Anthropic SDK client (specs/013-claude-provider)
+        beta = messages = None
+
+        def create(self, **kw):
+            class Raw:
+                def to_dict(self):
+                    return {
+                        "content": [{"type": "text", "text": "hi"}],
+                        "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 7, "output_tokens": 3},
+                    }
+
+            return Raw()
+
+    fake = Claude()
+    fake.beta = fake.messages = fake
+    monkeypatch.setattr(agents.claude, "_client", fake)
+    monkeypatch.setattr(agents, "MODEL", "claude-haiku-5-5")
+
+    assert agents.run(MeteredLLM([]), "s", [{"role": "user", "content": [text("q")]}], {}, agent="topics") == "hi"
+
+    agent = spans()["invoke_agent topics"]
+    assert (
+        agent.attributes["gen_ai.provider.name"] == "anthropic" and agent.attributes["gen_ai.request.model"] == "claude-haiku-5-5"
+    )
+    assert (agent.attributes["gen_ai.usage.input_tokens"], agent.attributes["gen_ai.usage.output_tokens"]) == (7, 3)
