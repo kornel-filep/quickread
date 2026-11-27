@@ -8,7 +8,21 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, audio, collect, digest as dg, feedback, ledger, memory, obs, podcast, rank, topics as store, web
+from quickread import (
+    agents,
+    audio,
+    collect,
+    digest as dg,
+    feedback,
+    images,
+    ledger,
+    memory,
+    obs,
+    podcast,
+    rank,
+    topics as store,
+    web,
+)
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -117,6 +131,7 @@ def run(day):
             log.warning("falling back: %s", problems)
             digest = dg.fallback([c for c in candidates if c["url"] not in blocked], "; ".join(problems))
 
+    pictures = images.attach(digest["items"], candidates, day)  # specs/012-article-pictures; never raises per story
     if blocked:
         digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
     if errors:
@@ -145,7 +160,7 @@ def run(day):
          "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
          "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
          "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0),
-         "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback)}  # fmt: skip
+         "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback), "ImagesStored": pictures}  # fmt: skip
     obs.emf(metrics, units={"AgentSeconds": "Seconds"}, day=day)
     ledger.write(
         "run", day, [{"subject": "daily", "passed": not digest["fallback"], "metrics": metrics, "model_id": agents.MODEL}]

@@ -21,11 +21,14 @@ STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/buil
 _secret = None
 _files = None
 
-MEDIA_SRC = f"media-src {audio.bucket_origin()}; " if os.environ.get("AUDIO_BUCKET") else ""  # presigned MP3s (specs/007)
+# presigned MP3s (specs/007) and article pictures (specs/012) come from the audio bucket
+BUCKET = audio.bucket_origin() if os.environ.get("AUDIO_BUCKET") else ""
+MEDIA_SRC = f"media-src {BUCKET}; " if BUCKET else ""
 SECURITY_HEADERS = {
     # 'unsafe-inline' styles: motion animates inline style attributes. No inline scripts; other origins: the audio bucket.
-    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; "
-    f"{MEDIA_SRC}connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    f"img-src 'self' {BUCKET}; {MEDIA_SRC}connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; "
+    "frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
@@ -96,9 +99,13 @@ def static(path):
     }
 
 
-def with_audio(d):
-    """The stored digest plus a 1-hour audio_url when it has audio (specs/007-polly-audio-digest)."""
-    return {**d, "audio_url": audio.url(d["audio"])} if d and d.get("audio") else d
+def signed(d):
+    """The stored digest with 1-hour URLs: audio_url when it has audio (specs/007-polly-audio-digest), and each
+    item's stored picture key swapped for its URL (specs/012-article-pictures)."""
+    if not d:
+        return d
+    d = {**d, "items": [{**it, "image": audio.url(it["image"])} if it.get("image") else it for it in d.get("items", [])]}
+    return {**d, "audio_url": audio.url(d["audio"])} if d.get("audio") else d
 
 
 def api(method, path, data, sid):
@@ -106,14 +113,14 @@ def api(method, path, data, sid):
         return respond(204, cookies=[f"session=; Max-Age=0; {COOKIE}"])
     if path == "/api/digests" and method == "GET":
         days = dg.recent_days()
-        latest = {"day": days[0], "digest": with_audio(dg.get(days[0])), "feedback": feedback.for_day(days[0])} if days else None
+        latest = {"day": days[0], "digest": signed(dg.get(days[0])), "feedback": feedback.for_day(days[0])} if days else None
         return respond(200, {"days": days, "latest": latest})
     m = re.fullmatch(r"/api/digests/(\d{4}-\d{2}-\d{2})", path)
     if m and method == "GET":
         d = dg.get(m[1])
         if not d:
             return respond(404, {"error": "No digest for that day."})
-        return respond(200, {"day": m[1], "digest": with_audio(d), "feedback": feedback.for_day(m[1])})
+        return respond(200, {"day": m[1], "digest": signed(d), "feedback": feedback.for_day(m[1])})
     if path == "/api/feedback" and method == "POST":
         return rate(data, "web")
     if path == "/api/topics" and method == "GET":

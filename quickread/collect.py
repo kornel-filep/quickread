@@ -2,10 +2,12 @@
 
 import calendar
 import hashlib
+import html
 import ipaddress
 import re
 import socket
 import urllib.request
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -94,6 +96,31 @@ def normalize_url(url):
     return urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", query, ""))
 
 
+def web_url(url):
+    """`url` HTML-unescaped and trimmed if it is http(s), else None."""
+    url = html.unescape((url or "").strip())
+    return url if re.match(r"https?://", url, re.I) else None
+
+
+_IMG = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)""", re.I)
+
+
+def entry_image(e):
+    """The entry's picture URL (specs/012-article-pictures FR-001): media:content, media:thumbnail, an image
+    enclosure, then the first <img> in its HTML. Media without a type counts; the bytes are checked when stored."""
+    for m in e.get("media_content") or []:
+        if (m.get("medium") or m.get("type") or "image").startswith("image") and web_url(m.get("url")):
+            return web_url(m.get("url"))
+    for m in e.get("media_thumbnail") or []:
+        if web_url(m.get("url")):
+            return web_url(m.get("url"))
+    for enc in e.get("enclosures") or []:
+        if (enc.get("type") or "").startswith("image/") and web_url(enc.get("href")):
+            return web_url(enc.get("href"))
+    found = _IMG.search((e.get("summary") or "") + "".join(c.get("value", "") for c in e.get("content") or []))
+    return web_url(found[1]) if found else None
+
+
 def url_hash(url):
     return hashlib.sha256(url.encode()).hexdigest()
 
@@ -126,8 +153,13 @@ def parse_feed(data, source):
                 "source": source,
                 "published": published.isoformat() if published else None,
                 "excerpt": html_to_text(summary)[:EXCERPT_CHARS],
+                "image": entry_image(e),
             }
         )
+    seen = Counter(it["image"] for it in items if it["image"])
+    for it in items:  # the same picture on several entries is a logo or placeholder (FR-002)
+        if seen[it["image"]] > 1:
+            it["image"] = None
     return items
 
 

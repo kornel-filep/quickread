@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, expect, test } from "vitest"
 
@@ -116,4 +116,22 @@ test("a rating that fails to save is put back and explained", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Rating not saved: Internal error")
   expect(within(first).getByRole("button", { name: "Useful" })).toHaveAttribute("aria-pressed", "true")
   expect(within(first).getByRole("button", { name: "Not for me" })).toHaveAttribute("aria-pressed", "false")
+})
+
+test("stories show their stored picture, a banner first, and none when missing or broken", async () => {
+  const image = (n: number) => `https://qr-audio.s3.eu-central-1.amazonaws.com/images/2026-11-26/${n}.jpg?sig`
+  const items = [{ ...item(1), image: image(0) }, { ...item(2), image: image(1) }, item(3)]
+  mockApi({ "GET digests": { body: { days, latest: { ...latest, digest: { ...latest.digest, items } } } } })
+  render(<App />)
+  await screen.findByText("Newest intro")
+  const cards = screen.getAllByRole("listitem")
+  const pic = (card: HTMLElement) => card.querySelector("img")
+  expect(pic(cards[0])).toHaveAttribute("src", image(0))
+  expect(pic(cards[0])).toHaveAttribute("alt", "")
+  expect(pic(cards[0])).toHaveClass("aspect-[2/1]")
+  expect(pic(cards[1])).toHaveAttribute("src", image(1))
+  expect(pic(cards[1])).not.toHaveClass("aspect-[2/1]")
+  expect(pic(cards[2])).toBeNull()
+  fireEvent.error(pic(cards[1])!)
+  expect(pic(cards[1])).toBeNull()
 })

@@ -99,6 +99,16 @@ def test_digest_with_audio_gets_a_presigned_url(cookie, monkeypatch):
     assert "audio_url" not in body(req("GET", "/api/digests/2026-11-25", cookie=cookie))["digest"]
 
 
+def test_stored_pictures_become_presigned_urls(cookie, monkeypatch):
+    monkeypatch.setenv("AUDIO_BUCKET", "qr-audio")
+    items = [{"title": "t", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "image": "images/2026-11-26/0.jpg"},
+             {"title": "u", "url": "https://a.example/2", "source": "s", "summary": "ok", "reason": "r"}]  # fmt: skip
+    dg.store("2026-11-26", {"intro": "pictures", "fallback": False, "items": items})
+    got = body(req("GET", "/api/digests/2026-11-26", cookie=cookie))["digest"]["items"]
+    assert got[0]["image"].startswith("https://qr-audio.s3.eu-central-1.amazonaws.com/images/2026-11-26/0.jpg?")
+    assert "X-Amz-Signature=" in got[0]["image"] and "image" not in got[1]
+
+
 def test_csp_allows_media_only_from_the_audio_bucket(monkeypatch):
     import importlib
 
@@ -107,7 +117,9 @@ def test_csp_allows_media_only_from_the_audio_bucket(monkeypatch):
     csp = importlib.reload(web).SECURITY_HEADERS["Content-Security-Policy"]
     monkeypatch.delenv("AUDIO_BUCKET")
     assert "media-src https://qr-audio.s3.eu-central-1.amazonaws.com;" in csp
-    assert "media-src" not in importlib.reload(web).SECURITY_HEADERS["Content-Security-Policy"]
+    assert "img-src 'self' https://qr-audio.s3.eu-central-1.amazonaws.com;" in csp  # article pictures (specs/012)
+    without = importlib.reload(web).SECURITY_HEADERS["Content-Security-Policy"]
+    assert "media-src" not in without and "img-src 'self' ;" in without
 
 
 def test_topics_and_history(cookie):

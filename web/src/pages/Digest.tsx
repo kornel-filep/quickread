@@ -127,6 +127,7 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
                   key={`${item.url}-${i}`}
                   item={item}
                   n={i + 1}
+                  lead={i === 0}
                   rating={rating}
                   onRate={(r) => r !== rating && rate(shown.day, i, r, rating)}
                 />
@@ -139,27 +140,46 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
   )
 }
 
-function ItemCard({ item, n, rating, onRate }: { item: Item; n: number; rating?: Rating; onRate: (r: Rating) => void }) {
+type CardProps = { item: Item; n: number; lead?: boolean; rating?: Rating; onRate: (r: Rating) => void }
+
+// The story's picture (specs/012-article-pictures): a banner on the first story, a thumbnail beside the title on
+// the others, nothing when there is none or it fails to load. Decorative, so empty alt text.
+function ItemCard({ item, n, lead, rating, onRate }: CardProps) {
+  const [broken, setBroken] = useState(false)
+  const picture = item.image && !broken && (
+    <img
+      src={item.image}
+      alt=""
+      loading="lazy"
+      onError={() => setBroken(true)}
+      className={lead ? "aspect-[2/1] w-full object-cover" : "aspect-video w-full rounded-lg object-cover sm:w-44 sm:shrink-0"}
+    />
+  )
+  const thumb = picture && !lead
   return (
     <li>
-      <Card className="gap-3">
-        <CardHeader>
-          <CardDescription className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs">{String(n).padStart(2, "0")}</span>
-            {item.source && <span>{item.source}</span>}
-            {item.topic && <Badge variant="secondary">{item.topic}</Badge>}
-          </CardDescription>
-          <CardTitle className="text-lg leading-snug">
-            {isWebUrl(item.url) ? (
-              <a href={item.url} target="_blank" rel="noopener noreferrer" className="group hover:underline">
-                {item.title}
-                <ExternalLink className="ml-1 inline size-4 align-[-2px] text-muted-foreground group-hover:text-foreground" />
-              </a>
-            ) : (
-              item.title
-            )}
-          </CardTitle>
-        </CardHeader>
+      <Card className={picture && lead ? "gap-3 overflow-hidden pt-0" : "gap-3"}>
+        {lead && picture}
+        <div className={thumb ? "flex flex-col-reverse gap-3 px-6 sm:flex-row sm:items-start" : "contents"}>
+          <CardHeader className={thumb ? "flex-1 px-0" : undefined}>
+            <CardDescription className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-xs">{String(n).padStart(2, "0")}</span>
+              {item.source && <span>{item.source}</span>}
+              {item.topic && <Badge variant="secondary">{item.topic}</Badge>}
+            </CardDescription>
+            <CardTitle className="text-lg leading-snug">
+              {isWebUrl(item.url) ? (
+                <a href={item.url} target="_blank" rel="noopener noreferrer" className="group hover:underline">
+                  {item.title}
+                  <ExternalLink className="ml-1 inline size-4 align-[-2px] text-muted-foreground group-hover:text-foreground" />
+                </a>
+              ) : (
+                item.title
+              )}
+            </CardTitle>
+          </CardHeader>
+          {thumb && picture}
+        </div>
         <CardContent className="grid gap-2">
           <p className="leading-relaxed">{item.summary}</p>
           <p className="text-sm text-muted-foreground">

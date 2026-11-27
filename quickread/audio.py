@@ -1,5 +1,6 @@
 """The digest read aloud: Amazon Polly writes an MP3 into the audio bucket (specs/007-polly-audio-digest)."""
 
+import functools
 import os
 import time
 from datetime import date
@@ -60,13 +61,17 @@ def bucket_origin():
     return f"https://{os.environ['AUDIO_BUCKET']}.s3.{os.environ['AWS_REGION']}.amazonaws.com"
 
 
-def url(key):
-    """A 1-hour GET URL for the MP3. Regional endpoint: the global one can redirect and break the signature."""
-    s3 = boto3.client(
-        "s3",
-        endpoint_url=f"https://s3.{os.environ['AWS_REGION']}.amazonaws.com",
-        config=Config(s3={"addressing_style": "virtual"}),
+@functools.cache
+def _signer(region):
+    """One S3 client per region: a digest page signs up to 16 URLs (audio + pictures)."""
+    return boto3.client(
+        "s3", endpoint_url=f"https://s3.{region}.amazonaws.com", config=Config(s3={"addressing_style": "virtual"})
     )
-    return s3.generate_presigned_url(
+
+
+def url(key):
+    """A 1-hour GET URL for an object in the audio bucket (the MP3 or a picture). Regional endpoint: the global
+    one can redirect and break the signature."""
+    return _signer(os.environ["AWS_REGION"]).generate_presigned_url(
         "get_object", Params={"Bucket": os.environ["AUDIO_BUCKET"], "Key": key}, ExpiresIn=URL_SECONDS
     )
