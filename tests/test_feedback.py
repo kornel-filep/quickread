@@ -73,7 +73,8 @@ def test_ledger_keeps_each_rating_change(day, ledger_bucket):
     fb.record(day, 1, "up", "email")
     fb.record(day, 1, "up", "web")  # unchanged: nothing new
     fb.record(day, 1, "down", "web")
-    assert [(r["subject"], r["passed"], r["detail"]) for r in ledger_bucket("feedback")] == [
-        ("https://a.example/2", True, "Rust"),
+    # sorted: two writes in the same second have keys that differ only by a random suffix
+    assert sorted((r["subject"], r["passed"], r["detail"]) for r in ledger_bucket("feedback")) == [
         ("https://a.example/2", False, "Rust"),
+        ("https://a.example/2", True, "Rust"),
     ]
