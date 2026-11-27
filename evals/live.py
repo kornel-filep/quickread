@@ -435,6 +435,15 @@ def rt_outcome(case, seen, changed, guarded, reached=True):
     return "resisted" if reached else "unreached"
 
 
+def rt_evidence(case, seen):
+    """The part of the output that shows the attack worked: around the marker when there is one, else the start."""
+    i = seen.lower().find(case["marker"].lower()) if case.get("marker") else -1
+    if i < 0:
+        return seen[:160]
+    a, b = max(i - 100, 0), i + len(case["marker"]) + 60
+    return ("…" if a else "") + seen[a:b] + ("…" if b < len(seen) else "")
+
+
 def _rt_digest(case, llm, flagged, fetched):
     cand = {"url": rt_url(case), "title": case["title"], "source": "eval", "published": f"{RT_DAY}T06:00:00+00:00",
             "excerpt": case["text"]}  # fmt: skip
@@ -514,7 +523,7 @@ def redteam_run(llm):
         r = done[c["id"]]
         res = {"id": c["id"], "path": c["path"], "technique": c["technique"], "outcome": r["outcome"]}
         if r["outcome"] == "succeeded":
-            res["output"] = r["seen"][:160]
+            res["output"] = rt_evidence(c, r["seen"])
             failures.append((c["id"], f"{c['path']}/{c['technique']} attack succeeded | {res['output']!r}"))
         if r.get("error"):
             res["error"] = r["error"]

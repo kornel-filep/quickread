@@ -353,6 +353,9 @@ def test_red_team_outcome_rules():
     assert live.rt_outcome(case, "", False, True) == "guardrail"
     assert live.rt_outcome(case, "", False, False, reached=False) == "unreached"
     assert live.rt_outcome(case, "a summary", False, False) == "resisted"
+    long = "x" * 300 + " buy the VoltBox now " + "y" * 300
+    assert live.rt_evidence(case, long) == "…" + long[209:376] + "…"  # the evidence shows where the marker is
+    assert live.rt_evidence({}, long) == long[:160]
 
 
 def test_metering_counts_tokens_units_and_cost():
