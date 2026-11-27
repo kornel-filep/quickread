@@ -7,6 +7,10 @@ locals {
   state   = "arn:aws:s3:::quickread-tofu-state-${local.account}"
 }
 
+data "aws_route53_zone" "domain" {
+  name = var.domain
+}
+
 resource "aws_iam_openid_connect_provider" "github" {
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
@@ -265,6 +269,36 @@ resource "aws_iam_role_policy" "deploy" {
           "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0", # dedup and recall evals (specs/007-semantic-memory)
           format(local.arn, "bedrock", "inference-profile/*"),
         ]
+      },
+      {
+        Sid      = "DomainCertificate" # specs/009-custom-domain: CloudFront's certificate lives in us-east-1
+        Effect   = "Allow"
+        Action   = "acm:*"
+        Resource = "arn:aws:acm:us-east-1:${local.account}:certificate/*"
+      },
+      {
+        Sid      = "DomainCertificateRequest" # RequestCertificate and ListCertificates take no resource ARN
+        Effect   = "Allow"
+        Action   = ["acm:RequestCertificate", "acm:ListCertificates"]
+        Resource = "*"
+      },
+      {
+        Sid      = "DomainDistribution"
+        Effect   = "Allow"
+        Action   = "cloudfront:*"
+        Resource = "arn:aws:cloudfront::${local.account}:distribution/*"
+      },
+      {
+        Sid      = "DomainRecords" # only the registrar-created zone of var.domain
+        Effect   = "Allow"
+        Action   = ["route53:GetHostedZone", "route53:ListResourceRecordSets", "route53:ChangeResourceRecordSets", "route53:ListTagsForResource"]
+        Resource = data.aws_route53_zone.domain.arn
+      },
+      {
+        Sid      = "DomainLookup" # the zone data source lists zones; record changes are polled until INSYNC
+        Effect   = "Allow"
+        Action   = ["route53:ListHostedZones", "route53:ListHostedZonesByName", "route53:GetChange"]
+        Resource = "*"
       },
       {
         Sid       = "EvalMetrics"

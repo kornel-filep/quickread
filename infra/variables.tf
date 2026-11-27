@@ -8,6 +8,12 @@ variable "email" {
   type        = string
 }
 
+variable "domain" {
+  description = "Route 53 domain with a hosted zone in this account: web view at quickread.<domain>, digest from quickread@<domain> (specs/009-custom-domain)."
+  type        = string
+  default     = "kfilep.me"
+}
+
 variable "feeds" {
   description = "English RSS/Atom feed URLs."
   type        = list(string)
