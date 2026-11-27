@@ -1,7 +1,7 @@
-"""Quality ledger (specs/009-quality-ledger): every check result kept for good in S3, queried with Athena.
+"""Quality ledger (specs/010-quality-ledger): every check result kept for good in S3, queried with Athena.
 
 One JSON Lines object per suite and run under ledger/suite=<suite>/dt=<day>/. Like telemetry, a write never raises:
-a lost record must not cost the digest. Fields: specs/009-quality-ledger/contracts/ledger.md.
+a lost record must not cost the digest. Fields: specs/010-quality-ledger/contracts/ledger.md.
 """
 
 import hashlib

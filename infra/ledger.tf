@@ -1,4 +1,4 @@
-# Quality ledger (specs/009-quality-ledger): every check result kept for good as JSON Lines in S3, queried with
+# Quality ledger (specs/010-quality-ledger): every check result kept for good as JSON Lines in S3, queried with
 # Athena through a Glue table with partition projection (no crawler). The Lambdas and CI only put objects.
 
 resource "aws_s3_bucket" "ledger" {
@@ -87,7 +87,7 @@ resource "aws_glue_catalog_table" "checks" {
       parameters            = { "ignore.malformed.json" = "true" }
     }
 
-    # specs/009-quality-ledger/contracts/ledger.md
+    # specs/010-quality-ledger/contracts/ledger.md
     dynamic "columns" {
       for_each = [
         ["schema", "int"], ["ts", "string"], ["day", "string"], ["subject", "string"], ["attempt", "int"],

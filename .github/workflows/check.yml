@@ -58,7 +58,7 @@ jobs:
       - name: build and apply
         env:
           TFVARS: ${{ secrets.TFVARS }}
-          TF_VAR_git_sha: ${{ github.sha }} # tags quality ledger records (specs/009-quality-ledger)
+          TF_VAR_git_sha: ${{ github.sha }} # tags quality ledger records (specs/010-quality-ledger)
         run: |
           # An older merge whose check finished late must not apply over a newer one.
           if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
@@ -72,7 +72,7 @@ jobs:
           sed "s/<account-id>/$ACCOUNT/" backend.hcl.example > backend.hcl
           tofu init -input=false -backend-config=backend.hcl
           tofu apply -input=false -auto-approve
-      # Offline evals of the deployed commit into the quality ledger (specs/009-quality-ledger); never fails the deploy.
+      # Offline evals of the deployed commit into the quality ledger (specs/010-quality-ledger); never fails the deploy.
       - name: quality ledger (offline evals)
         run: |
           export LEDGER_BUCKET="quickread-quality-$(aws sts get-caller-identity --query Account --output text)" GIT_SHA="$GITHUB_SHA"

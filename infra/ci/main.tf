@@ -61,14 +61,14 @@ resource "aws_iam_role_policy" "deploy" {
       },
       {
         # code bucket, audio digest bucket (specs/007-polly-audio-digest), canary results (specs/007-live-quality-evals),
-        # quality ledger (specs/009-quality-ledger; CI also writes eval records there)
+        # quality ledger (specs/010-quality-ledger; CI also writes eval records there)
         Sid      = "Buckets"
         Effect   = "Allow"
         Action   = "s3:*"
         Resource = flatten([for b in ["code", "audio", "canary", "quality"] : ["arn:aws:s3:::quickread-${b}-*", "arn:aws:s3:::quickread-${b}-*/*"]])
       },
       {
-        Sid    = "LedgerCatalog" # specs/009-quality-ledger: the Glue database and table Athena queries
+        Sid    = "LedgerCatalog" # specs/010-quality-ledger: the Glue database and table Athena queries
         Effect = "Allow"
         Action = [
           "glue:CreateDatabase", "glue:GetDatabase", "glue:UpdateDatabase", "glue:DeleteDatabase",

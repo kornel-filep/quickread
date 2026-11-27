@@ -55,7 +55,7 @@ the audio is a short deep-dive podcast: a podcast agent picks 2-3 stories from d
 articles and writes a spoken script that says only what the articles say (validated and, with the guardrail, grounded);
 if it fails, Polly reads the digest instead.
 
-Quality ledger (spec: [`specs/009-quality-ledger`](specs/009-quality-ledger/spec.md)): every quality check result is kept
+Quality ledger (spec: [`specs/010-quality-ledger`](specs/010-quality-ledger/spec.md)): every quality check result is kept
 for good as JSON Lines in a private, versioned S3 bucket: each digest and podcast submit with its failure codes, each
 daily run, each live-judge verdict, each rating, and the offline and live golden evals of every deployed commit, tagged
 with commit, model and prompt hash. Query it in the Athena console (workgroup `quickread`, table

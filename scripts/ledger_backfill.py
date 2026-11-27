@@ -1,4 +1,4 @@
-"""One-off backfill of the quality ledger (specs/009-quality-ledger, FR-007): CloudWatch metric history, the last 30
+"""One-off backfill of the quality ledger (specs/010-quality-ledger, FR-007): CloudWatch metric history, the last 30
 days of podcast and digest check failures from the daily Lambda's log, and the stored ratings. Each suite and day
 goes to one fixed key (backfill.jsonl), so running it again overwrites instead of duplicating.
 

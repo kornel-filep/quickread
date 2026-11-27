@@ -2,7 +2,7 @@
 adversarial agent output. Bars: specs/006-observability-evals/contracts/evals.md.
 
 Usage: python evals/offline.py [--report FILE]   (exits 1 if any metric misses its bar; the report feeds the quality
-ledger in CI, specs/009-quality-ledger)
+ledger in CI, specs/010-quality-ledger)
 """
 
 import argparse

@@ -256,7 +256,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
                     "say only what the article says"
                     for i, s in bad.items()
                 ]
-        state["attempts"].append(errors[:20])  # the quality ledger keeps every submit (specs/009-quality-ledger)
+        state["attempts"].append(errors[:20])  # the quality ledger keeps every submit (specs/010-quality-ledger)
         if errors:
             state["submits"] += 1
             if state["submits"] >= MAX_SUBMITS:

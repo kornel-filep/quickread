@@ -29,5 +29,5 @@ topic, so one story per topic is the obvious pick.
 
 ## Deviations from Assessment
 
-- None. The quality ledger (`specs/009-quality-ledger`) ships in the same PR so the attempts before and after this
+- None. The quality ledger (`specs/010-quality-ledger`) ships in the same PR so the attempts before and after this
   fix are recorded.

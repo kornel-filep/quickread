@@ -299,7 +299,7 @@ def test_no_podcast_when_late_or_fallback(setup, monkeypatch):
     assert (titles, fell_back) == ([], True)
 
 
-# ---- quality ledger (specs/009-quality-ledger)
+# ---- quality ledger (specs/010-quality-ledger)
 
 
 def test_ledger_keeps_every_attempt_and_the_run(setup, ledger_bucket, monkeypatch):
