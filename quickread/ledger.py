@@ -16,6 +16,7 @@ import boto3
 
 log = logging.getLogger("quickread")
 
+# keep in step with projection.suite.values in infra/ledger.tf, or Athena never sees the new suite
 SUITES = ("podcast_check", "digest_check", "run", "live_judge", "feedback", "golden_offline", "golden_live")
 FIELDS = ("subject", "attempt", "passed", "score", "codes", "detail", "metrics", "model_id", "prompt_hash", "judge_model")
 DETAIL_CHARS = 300

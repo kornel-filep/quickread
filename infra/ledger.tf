@@ -55,9 +55,10 @@ resource "aws_glue_catalog_table" "checks" {
   table_type    = "EXTERNAL_TABLE"
 
   parameters = {
-    classification                = "json"
-    "projection.enabled"          = "true"
-    "projection.suite.type"       = "enum"
+    classification          = "json"
+    "projection.enabled"    = "true"
+    "projection.suite.type" = "enum"
+    # keep in step with quickread/ledger.py SUITES: a suite missing here is written but never queried
     "projection.suite.values"     = "podcast_check,digest_check,run,live_judge,feedback,golden_offline,golden_live"
     "projection.dt.type"          = "date"
     "projection.dt.format"        = "yyyy-MM-dd"
@@ -129,7 +130,7 @@ locals {
         SELECT suite, date_trunc('week', date(day)) AS week,
                avg(CASE WHEN passed THEN 1.0 ELSE 0 END) AS first_try_pass_rate, count(*) AS runs
         FROM checks
-        WHERE suite IN ('podcast_check', 'digest_check') AND attempt = 1
+        WHERE suite IN ('podcast_check', 'digest_check') AND attempt <= 1 -- attempt 0: never submitted, a failure
         GROUP BY 1, 2 ORDER BY 2, 1
       SQL
     }

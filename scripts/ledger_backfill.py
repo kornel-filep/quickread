@@ -108,6 +108,12 @@ def insights(logs, query, days=30):
     return [{f["field"]: f["value"] for f in row} for row in res["results"]]
 
 
+def live_exists(s3, bucket, suite, day):
+    """True when the day already has records from the live writers (anything but backfill.jsonl)."""
+    found = s3.list_objects_v2(Bucket=bucket, Prefix=f"ledger/suite={suite}/dt={day}/").get("Contents", [])
+    return any(not o["Key"].endswith("/backfill.jsonl") for o in found)
+
+
 def main():
     account = boto3.client("sts").get_caller_identity()["Account"]
     os.environ.setdefault("LEDGER_BUCKET", f"quickread-quality-{account}")
@@ -126,8 +132,11 @@ def main():
     table = boto3.resource("dynamodb").Table(os.environ.get("TABLE_NAME", "quickread"))
     for k, v in feedback_records(table.query(KeyConditionExpression=Key("pk").eq("FEEDBACK"))["Items"]).items():
         found[k] += v
-    counts = defaultdict(int)
+    counts, s3, bucket = defaultdict(int), boto3.client("s3"), os.environ["LEDGER_BUCKET"]
     for (suite, day), records in sorted(found.items()):
+        if live_exists(s3, bucket, suite, day):
+            print(f"skipped {suite} {day}: live records exist")  # the backfill must never double-count a day
+            continue
         if ledger.write(suite, day, records, source="backfill", key="backfill.jsonl"):
             counts[suite] += len(records)
         else:

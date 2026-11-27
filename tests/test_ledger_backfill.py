@@ -36,3 +36,16 @@ def test_log_lines_become_check_failures_on_the_budapest_day():
 def test_ratings():
     out = backfill.feedback_records([{"day": "2026-11-27", "url": "https://a.example/1", "rating": "down", "topic": "GTA"}])
     assert out[("feedback", "2026-11-27")] == [{"subject": "https://a.example/1", "passed": False, "detail": "GTA"}]
+
+
+def test_a_day_with_live_records_is_not_backfilled(ledger_bucket):
+    import boto3
+
+    from quickread import ledger
+
+    s3 = boto3.client("s3")
+    assert not backfill.live_exists(s3, "ledger", "run", "2026-11-28")
+    ledger.write("run", "2026-11-28", [{"subject": "daily"}], source="backfill", key="backfill.jsonl")
+    assert not backfill.live_exists(s3, "ledger", "run", "2026-11-28")  # a re-run may overwrite its own file
+    ledger.write("run", "2026-11-28", [{"subject": "daily"}])
+    assert backfill.live_exists(s3, "ledger", "run", "2026-11-28")
