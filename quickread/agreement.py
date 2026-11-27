@@ -1,4 +1,4 @@
-"""Can you trust the judge? (specs/013-judge-agreement): the judge model says, for every story the owner rated, whether
+"""Can you trust the judge? (specs/015-judge-agreement): the judge model says, for every story the owner rated, whether
 the owner would find it useful; Cohen's kappa against the owner's 👍/👎 goes to the quality ledger every day.
 """
 
@@ -6,7 +6,7 @@ import json
 import logging
 import math
 
-from quickread import digest as dg, feedback, ledger, topics as store
+from quickread import agents, digest as dg, feedback, ledger, topics as store
 
 log = logging.getLogger("quickread")
 
@@ -30,7 +30,8 @@ def usefulness(llm, model, stories, topics):
     out = {}
     for start in range(0, len(stories), BATCH):
         items = [{"i": start + n, **s} for n, s in enumerate(stories[start : start + BATCH])]
-        resp = llm.converse(
+        resp = agents.converse(  # a claude- judge model goes to the Anthropic API (specs/013-claude-provider)
+            llm,
             modelId=model,
             inferenceConfig={"maxTokens": 8000, "temperature": 0},
             messages=[{"role": "user", "content": [{"text": PROMPT + "\n" + json.dumps({"topics": owner, "stories": items})}]}],

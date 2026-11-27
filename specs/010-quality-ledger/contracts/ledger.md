@@ -20,7 +20,7 @@ One JSON object per line. Unknown keys are dropped by the writer; missing keys a
 | `source` | string | `live`, `ci`, `backfill` |
 
 Suites (`suite` partition): `podcast_check`, `digest_check`, `run`, `live_judge`, `feedback`, `golden_offline`,
-`golden_live`, `judge_agreement` (specs/013-judge-agreement/contracts/ledger.md).
+`golden_live`, `judge_agreement` (specs/015-judge-agreement/contracts/ledger.md).
 
 ## Saved queries (Athena workgroup `quickread`, database `quickread_quality`, table `checks`)
 
@@ -28,4 +28,4 @@ Suites (`suite` partition): `podcast_check`, `digest_check`, `run`, `live_judge`
 2. `attempts-and-fallbacks`: per day, attempts used by digest and podcast, and the run's fallback metrics.
 3. `failure-mix`: count of each code per suite per week.
 4. `by-version`: pass rate and average score per suite, `git_sha` and `prompt_hash`, ordered by first seen.
-5. `judge-agreement`: owner vs judge agreement per day (specs/013-judge-agreement).
+5. `judge-agreement`: owner vs judge agreement per day (specs/015-judge-agreement).

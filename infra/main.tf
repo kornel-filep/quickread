@@ -371,7 +371,7 @@ locals {
       env     = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
       statements = [
         { actions = ["dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
-        { # judge agreement (specs/013) reads ratings and topics, nothing else
+        { # judge agreement (specs/015) reads ratings and topics, nothing else
           actions    = ["dynamodb:Query"], resources = [aws_dynamodb_table.main.arn]
           conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK", "TOPIC"] }]
         },

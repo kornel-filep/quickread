@@ -81,7 +81,7 @@ def handler(event=None, context=None):
     if not isinstance(day, str) or not _DAY.fullmatch(day):
         raise ValueError("day must be YYYY-MM-DD")
     out = score_sample(day)
-    m = agreement.run(day, agents.client(), JUDGE_MODEL)  # specs/013-judge-agreement
+    m = agreement.run(day, agents.client(), JUDGE_MODEL)  # specs/015-judge-agreement
     return {**out, "agreement": {k: m[k] for k in ("n", "agreement", "kappa") if k in m}}
 
 

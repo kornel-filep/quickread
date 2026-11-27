@@ -121,7 +121,7 @@ resource "aws_athena_workgroup" "ledger" {
   }
 }
 
-# The four trend questions of the spec (User Story 2), plus judge agreement (specs/013-judge-agreement), in the Athena console under Saved queries.
+# The four trend questions of the spec (User Story 2), plus judge agreement (specs/015-judge-agreement), in the Athena console under Saved queries.
 locals {
   ledger_queries = {
     first-try-pass-rate = {
@@ -166,7 +166,7 @@ locals {
       SQL
     }
     judge-agreement = {
-      description = "Owner vs judge agreement per day: Cohen's kappa with its interval, confusion matrix (specs/013)"
+      description = "Owner vs judge agreement per day: Cohen's kappa with its interval, confusion matrix (specs/015)"
       query       = <<-SQL
         SELECT day, ts, judge_model, prompt_hash, score AS kappa, metrics['kappa_low'] AS kappa_low,
                metrics['kappa_high'] AS kappa_high, metrics['agreement'] AS agreement, metrics['n'] AS n,

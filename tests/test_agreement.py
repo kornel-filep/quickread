@@ -1,4 +1,4 @@
-"""Judge agreement (specs/013-judge-agreement): kappa math, judge output validation, the daily run. Moto, fake judge."""
+"""Judge agreement (specs/015-judge-agreement): kappa math, judge output validation, the daily run. Moto, fake judge."""
 
 import json
 
