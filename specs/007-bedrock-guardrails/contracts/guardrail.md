@@ -25,6 +25,7 @@ Exceptions from the API propagate (fail closed).
 | `read_article` text | flagged | tool error "withheld ... use the excerpt"; URL in `blocked` |
 | `submit_digest` summaries | below threshold | error `item N: summary is not supported by the article text (grounding score S); ...`; on the last allowed submit the item is dropped if others remain; `ungrounded` += 1 |
 | topics chat message | flagged | change tools refuse for this turn; a note in the user turn tells the model |
+| `search_news` stored stories (title + summary) | flagged | left out of the tool result, which says `N story/stories withheld`; a guardrail error fails the tool closed (.specify/bugs/stored-story-injection) |
 
 ## Daily run
 

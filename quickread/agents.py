@@ -479,7 +479,7 @@ def _undo():
     return f"Reverted the {h['action']} of '{h['topic_id']}'."
 
 
-def _search_news(query, days=7, shown=None):
+def _search_news(query, days=7, shown=None, llm=None):
     query = str(query or "").strip()
     if not 1 <= len(query) <= 300:
         raise ToolFail("query must be 1-300 characters")
@@ -489,9 +489,20 @@ def _search_news(query, days=7, shown=None):
         stories = memory.search(query, days)
     except Exception as e:  # noqa: BLE001 - the model tells the reader instead of the chat failing
         raise ToolFail("the news memory is unavailable right now") from e
+    # Stored summaries are untrusted text too (.specify/bugs/stored-story-injection): screen each before the model sees it.
+    try:
+        kept = [s for s in stories if llm is None or not guard.flagged(llm, f"{s['title']}\n{s['summary']}")]
+    except Exception as e:  # noqa: BLE001 - fail closed: no unscreened story reaches the model
+        raise ToolFail("the news memory is unavailable right now") from e
+    withheld, note = len(stories) - len(kept), ""
+    if withheld:
+        log.warning("guardrail withheld %d stored stories from a chat answer", withheld)
+        note = (
+            f"\n({withheld} {'story' if withheld == 1 else 'stories'} withheld: the guardrail flagged instructions aimed at you.)"
+        )
     if shown is not None:
-        shown.update(s["url"] for s in stories)
-    return f"<untrusted_stories>\n{json.dumps(stories, ensure_ascii=False)}\n</untrusted_stories>"
+        shown.update(s["url"] for s in kept)
+    return f"<untrusted_stories>\n{json.dumps(kept, ensure_ascii=False)}\n</untrusted_stories>{note}"
 
 
 TOPIC_TOOLS = {
@@ -573,7 +584,7 @@ def run_topics_agent(message, session_id, llm=None):
     tools = {
         **TOPIC_TOOLS,
         "remove_topic": (*TOPIC_TOOLS["remove_topic"][:2], remove),
-        "search_news": (*TOPIC_TOOLS["search_news"][:2], lambda query, days=7: _search_news(query, days, shown)),
+        "search_news": (*TOPIC_TOOLS["search_news"][:2], lambda query, days=7: _search_news(query, days, shown, llm)),
     }
     if read_only:
         tools = {n: t if n in ("list_topics", "search_news") else (*t[:2], _refuse) for n, t in tools.items()}  # reads stay
