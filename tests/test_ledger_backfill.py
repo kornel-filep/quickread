@@ -52,7 +52,7 @@ def test_a_day_with_live_records_is_not_backfilled(ledger_bucket):
 
 
 def test_daily_buckets_start_at_midnight_utc():
-    from datetime import UTC, datetime
+    from datetime import datetime, timedelta, timezone
 
     seen = {}
 
@@ -62,9 +62,10 @@ def test_daily_buckets_start_at_midnight_utc():
 
         def paginate(self, **kw):
             seen.update(kw)
-            run = datetime(2026, 11, 27, 6, 0, tzinfo=UTC)
-            return [{"MetricDataResults": [{"Label": "DigestItems", "Timestamps": [run.replace(hour=0)], "Values": [7.0]}]}]
+            local = datetime(2026, 11, 27, 1, 0, tzinfo=timezone(timedelta(hours=1)))  # boto3 gives local time: 00:00 UTC
+            return [{"MetricDataResults": [{"Label": "DigestItems", "Timestamps": [local], "Values": [7.0]}]}]
 
     series = backfill.daily_series(CW(), [{"MetricName": "DigestItems", "Dimensions": []}], lambda n: "Sum")
     assert seen["StartTime"].hour == seen["StartTime"].minute == 0 and seen["EndTime"].hour == 0
+    assert seen["EndTime"] - seen["StartTime"] == timedelta(days=455)  # CloudWatch's retention: a day more shifts buckets
     assert series == {"DigestItems": {"2026-11-27": 7.0}}
