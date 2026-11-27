@@ -205,6 +205,11 @@ run "plan" {
     error_message = "the audio bucket must be private and reach both Lambdas (specs/007-polly-audio-digest)"
   }
   assert {
+    condition = (anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "s3:PutObject") && contains(st.resources, "${aws_s3_bucket.audio.arn}/images/*")])
+    && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement : contains(st.actions, "s3:GetObject") && contains(st.resources, "${aws_s3_bucket.audio.arn}/images/*")]))
+    error_message = "the daily run must store article pictures and the web view sign them, under images/ only (specs/012-article-pictures)"
+  }
+  assert {
     condition     = random_password.web.length >= 32
     error_message = "web password must be long"
   }

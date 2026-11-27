@@ -150,7 +150,8 @@ resource "aws_bedrock_guardrail" "agents" {
 
 # ---------------------------------------------------------------- audio digest (specs/007-polly-audio-digest)
 
-# Polly writes one MP3 per digest here; the web view hands out 1-hour presigned GET URLs. Kept as long as digests.
+# Polly writes one MP3 per digest here, and the daily run its article pictures (images/, specs/012-article-pictures);
+# the web view hands out 1-hour presigned GET URLs. Kept as long as digests.
 resource "aws_s3_bucket" "audio" {
   bucket_prefix = "quickread-audio-"
 }
@@ -331,7 +332,7 @@ locals {
         local.invoke_runtime,
         # audio digest: Polly synthesis tasks have no resource ARN; Polly writes the MP3 with this role's s3:PutObject
         { actions = ["polly:StartSpeechSynthesisTask", "polly:GetSpeechSynthesisTask"], resources = ["*"] },
-        { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] },
+        { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*", "${aws_s3_bucket.audio.arn}/images/*"] }, # + article pictures (specs/012)
       ]
     }
     web = {
@@ -347,7 +348,7 @@ locals {
           conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK"] }]
         },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
-        { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*"] }, # presigned audio URLs
+        { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*", "${aws_s3_bucket.audio.arn}/images/*"] }, # presigned audio and picture URLs
         local.invoke_runtime,
       ]
     }

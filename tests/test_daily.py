@@ -127,7 +127,7 @@ def test_run_emits_one_metrics_line(setup, capsys):
     assert names == {"Collected": "Count", "AlreadySent": "Count", "Repeats": "Count", "Candidates": "Count",
                      "DigestItems": "Count", "FeedErrors": "Count", "DigestFallback": "Count", "MemoryErrors": "Count",
                      "AgentSeconds": "Seconds", "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count",
-                     "AudioFailed": "Count", "PodcastFallback": "Count"}  # fmt: skip
+                     "AudioFailed": "Count", "PodcastFallback": "Count", "ImagesStored": "Count"}  # fmt: skip
     assert (m["DigestItems"], m["DigestFallback"], m["Repeats"], m["MemoryErrors"], m["day"]) == (3, 0, 0, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
 
@@ -223,6 +223,22 @@ def test_audio_is_stored_and_linked(setup, monkeypatch, capsys):
     assert "https://web.example/digest/2026-11-26" in msg.body
     [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
     assert m["AudioFailed"] == 0
+
+
+def test_pictures_are_attached_before_the_digest_is_stored(setup, monkeypatch, capsys):
+    seen = {}
+
+    def attach(items, candidates, day):
+        seen["urls"] = {c["url"] for c in candidates}
+        items[0]["image"] = f"images/{day}/0.jpg"
+        return 1
+
+    monkeypatch.setattr(daily.images, "attach", attach)
+    daily.handler()
+    stored = dg.get("2026-11-26")["items"]
+    assert stored[0]["image"] == "images/2026-11-26/0.jpg" and all(it["url"] in seen["urls"] for it in stored)
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert m["ImagesStored"] == 1
 
 
 def test_audio_failure_still_sends_the_email(setup, monkeypatch, capsys):

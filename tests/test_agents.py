@@ -72,6 +72,12 @@ def test_requests_are_greedy_and_schemas_have_no_additional_properties():
     assert "additionalProperties" not in json.dumps(llm.requests[0]["toolConfig"])
 
 
+def test_picture_urls_never_reach_the_model():  # specs/012-article-pictures FR-005
+    llm = FakeLLM([[tool("submit_digest", **GOOD)], [text("ok")]])
+    agents.run_digest_agent([{**CANDS[0], "image": "https://cdn.example/secret.jpg"}], TOPICS, llm)
+    assert "cdn.example" not in json.dumps(llm.requests)
+
+
 def test_digest_agent_is_reminded_once_to_submit():
     llm = FakeLLM([[text("Here is your digest: ...")], [tool("submit_digest", **GOOD)], [text("ok")]])
     out = agents.run_digest_agent(CANDS, TOPICS, llm)
