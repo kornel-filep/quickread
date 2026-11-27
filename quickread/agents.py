@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 
 import boto3
 from botocore.config import Config
@@ -478,7 +479,7 @@ def _undo():
     return f"Reverted the {h['action']} of '{h['topic_id']}'."
 
 
-def _search_news(query, days=7):
+def _search_news(query, days=7, shown=None):
     query = str(query or "").strip()
     if not 1 <= len(query) <= 300:
         raise ToolFail("query must be 1-300 characters")
@@ -488,6 +489,8 @@ def _search_news(query, days=7):
         stories = memory.search(query, days)
     except Exception as e:  # noqa: BLE001 - the model tells the reader instead of the chat failing
         raise ToolFail("the news memory is unavailable right now") from e
+    if shown is not None:
+        shown.update(s["url"] for s in stories)
     return f"<untrusted_stories>\n{json.dumps(stories, ensure_ascii=False)}\n</untrusted_stories>"
 
 
@@ -520,6 +523,27 @@ READ_ONLY_NOTE = (
 )
 
 
+_URL = re.compile(r"https?://[^\s<>()\[\]\"']+")
+
+
+def keep_story_links(reply, shown):
+    """Links in a chat reply must be stories search_news returned this turn; others are planted (.specify/bugs/memory-link-leak)."""
+    removed = 0
+
+    def check(m):
+        nonlocal removed
+        url = m[0].rstrip(".,;:!?")
+        if url in shown:
+            return m[0]
+        removed += 1
+        return "[link removed]" + m[0][len(url) :]
+
+    reply = _URL.sub(check, reply)
+    if removed:
+        log.warning("removed %d link(s) from a chat reply that are not stories QuickRead sent", removed)
+    return reply
+
+
 def _refuse(**_):
     raise ToolFail("catalogue changes are disabled for this message (the guardrail flagged it as a prompt attack)")
 
@@ -545,11 +569,16 @@ def run_topics_agent(message, session_id, llm=None):
             raise ToolFail("ask the reader to confirm removing this topic and wait for their answer")
         return _remove(topic_id, confirmed)
 
-    tools = {**TOPIC_TOOLS, "remove_topic": (*TOPIC_TOOLS["remove_topic"][:2], remove)}
+    shown: set[str] = set()
+    tools = {
+        **TOPIC_TOOLS,
+        "remove_topic": (*TOPIC_TOOLS["remove_topic"][:2], remove),
+        "search_news": (*TOPIC_TOOLS["search_news"][:2], lambda query, days=7: _search_news(query, days, shown)),
+    }
     if read_only:
         tools = {n: t if n in ("list_topics", "search_news") else (*t[:2], _refuse) for n, t in tools.items()}  # reads stay
     try:
-        return run(llm, TOPICS_SYSTEM, messages, tools, agent="topics", session_id=session_id) or "Done."
+        return keep_story_links(run(llm, TOPICS_SYSTEM, messages, tools, agent="topics", session_id=session_id), shown) or "Done."
     except Exception:
         SESSIONS.pop(session_id, None)  # a half-finished turn would make the next request invalid
         ASKED_REMOVAL.pop(session_id, None)
