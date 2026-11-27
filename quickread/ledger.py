@@ -17,7 +17,7 @@ import boto3
 log = logging.getLogger("quickread")
 
 # keep in step with projection.suite.values in infra/ledger.tf, or Athena never sees the new suite
-SUITES = ("podcast_check", "digest_check", "run", "live_judge", "feedback", "golden_offline", "golden_live")
+SUITES = ("podcast_check", "digest_check", "run", "live_judge", "feedback", "golden_offline", "golden_live", "judge_agreement")
 FIELDS = ("subject", "attempt", "passed", "score", "codes", "detail", "metrics", "model_id", "prompt_hash", "judge_model")
 DETAIL_CHARS = 300
 # First match wins: check messages (podcast.validate, digest.validate, the grounding and judge checks) -> stable codes

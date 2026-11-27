@@ -6,13 +6,15 @@ Live quality (judge Lambda, canary, SLOs and their alarms) is in `specs/007-live
 
 | span name | when | attributes |
 |---|---|---|
-| `invoke_agent {agent}` (`digest`, `topics`, `podcast`) | one per agent run (`agents.run`) | `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`, `gen_ai.system=aws.bedrock`, `gen_ai.provider.name=aws.bedrock`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` (summed over turns), `quickread.agent.turns`, `session.id` (when known). Event `malformed_model_output_retry` (attribute `gen_ai.response.finish_reasons`) for each retried malformed turn. Status ERROR with the exception when the run raises. |
+| `invoke_agent {agent}` (`digest`, `topics`, `podcast`) | one per agent run (`agents.run`) | `gen_ai.operation.name=invoke_agent`, `gen_ai.agent.name`, `gen_ai.system` and `gen_ai.provider.name` = `aws.bedrock`, or `anthropic` for a `claude-` model (specs/013), `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` (summed over turns), `quickread.agent.turns`, `session.id` (when known). Event `malformed_model_output_retry` (attribute `gen_ai.response.finish_reasons`) for each retried malformed turn. Status ERROR with the exception when the run raises. |
 | `execute_tool {tool}` | one per tool call | `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.tool.type=function`; on a tool error: status ERROR (message ≤ 200 chars) and `error.type`. |
 
 Spans written by libraries (not QuickRead code): Lambda invocation and AWS SDK calls (ADOT layer; this includes
 the story memory's `InvokeModel` embeddings and S3 Vectors `QueryVectors`/`PutVectors`), the
 runtime's `POST /invocations` server span, and `chat {model}` for each Bedrock `Converse` call
-(`gen_ai.usage.*`, `gen_ai.response.finish_reasons`). Guardrail checks are `Bedrock Runtime.ApplyGuardrail` AWS SDK
+(`gen_ai.usage.*`, `gen_ai.response.finish_reasons`). A `claude-` model call (specs/013-claude-provider) gets the
+Anthropic SDK's own `anthropic.messages.create` span instead (GenAI attributes, metadata only, no prompt text), through the
+same ADOT tracer provider. Guardrail checks are `Bedrock Runtime.ApplyGuardrail` AWS SDK
 spans (specs/007-bedrock-guardrails); logs name only the URLs of held-back articles, never their text.
 
 Never in any span, log or metric: the web password, session cookies, the cookie key.
@@ -53,6 +55,6 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 Permanent check results next to the short-lived telemetry: `quickread/ledger.py` writes one JSON Lines object per suite
 and run to `s3://quickread-quality-<account>/ledger/suite=<suite>/dt=<day>/`, queried through the Glue table
 `quickread_quality.checks` in the Athena workgroup `quickread`. Writers: daily (`digest_check`, `podcast_check`, `run`,
-the same numbers as the run's EMF line), judge (`live_judge`), web (`feedback`), CI (`golden_offline`, `golden_live`).
+the same numbers as the run's EMF line), judge (`live_judge`, `judge_agreement`), web (`feedback`), CI (`golden_offline`, `golden_live`).
 A write never raises and never carries article text, prompts, cookies or secrets. Record fields:
 [`specs/010-quality-ledger/contracts/ledger.md`](../../010-quality-ledger/contracts/ledger.md).

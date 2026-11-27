@@ -43,6 +43,12 @@ resource "aws_secretsmanager_secret" "web" {
   name = "quickread/web"
 }
 
+# Anthropic API key for the optional Claude models (specs/013-claude-provider). No value here, so it never enters the
+# state: Kornel puts the key in once (infra/README.md). Unused while every model id is a Bedrock one.
+resource "aws_secretsmanager_secret" "anthropic" {
+  name = "quickread/anthropic"
+}
+
 resource "aws_secretsmanager_secret_version" "web" {
   secret_id     = aws_secretsmanager_secret.web.id
   secret_string = jsonencode({ password = random_password.web.result, cookie_key = random_password.cookie_key.result })
@@ -225,6 +231,11 @@ data "aws_iam_policy_document" "agent" {
     ]
   }
   statement {
+    # the Anthropic API key, read only when MODEL_ID is a claude- id (specs/013-claude-provider)
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.anthropic.arn]
+  }
+  statement {
     # topics agent: search_news reads the story memory (GetVectors is needed for metadata and filters)
     actions   = ["s3vectors:QueryVectors", "s3vectors:GetVectors"]
     resources = [aws_s3vectors_index.stories.index_arn]
@@ -360,6 +371,10 @@ locals {
       env     = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
       statements = [
         { actions = ["dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
+        { # judge agreement (specs/015) reads ratings and topics, nothing else
+          actions    = ["dynamodb:Query"], resources = [aws_dynamodb_table.main.arn]
+          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK", "TOPIC"] }]
+        },
         { # the judge only: the eu. profile routes to Nova Pro in any EU region
           actions   = ["bedrock:InvokeModel"]
           resources = ["arn:aws:bedrock:*::foundation-model/${trimprefix(local.judge_model, "eu.")}", "${format(local.arn_pfx, "bedrock")}:inference-profile/${local.judge_model}"]

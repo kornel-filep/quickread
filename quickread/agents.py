@@ -7,7 +7,7 @@ import os
 import boto3
 from botocore.config import Config
 
-from quickread import collect, digest as dg, guard, memory, podcast, topics as store
+from quickread import claude, collect, digest as dg, guard, memory, podcast, topics as store
 
 MODEL = os.environ.get("MODEL_ID", "eu.amazon.nova-2-lite-v1:0")
 MAX_READS = 10
@@ -36,6 +36,11 @@ def client():
         region_name=os.environ.get("BEDROCK_REGION") or os.environ.get("AWS_REGION"),
         config=Config(read_timeout=300),
     )
+
+
+def converse(llm, **kw):
+    """Bedrock Converse call, or the same call on the Anthropic API for a `claude-` model id (specs/013)."""
+    return claude.converse(**kw) if claude.is_claude(kw["modelId"]) else llm.converse(**kw)
 
 
 def invoke_runtime(payload, session_id, timeout=900):
@@ -75,11 +80,12 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
         if tools
         else {}
     )
+    provider = "anthropic" if claude.is_claude(MODEL) else "aws.bedrock"
     attrs = {
         "gen_ai.operation.name": "invoke_agent",
         "gen_ai.agent.name": agent,
-        "gen_ai.system": "aws.bedrock",
-        "gen_ai.provider.name": "aws.bedrock",
+        "gen_ai.system": provider,
+        "gen_ai.provider.name": provider,
         "gen_ai.request.model": MODEL,
     }
     if session_id:
@@ -89,11 +95,15 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
         try:
             for _ in range(max_turns):
                 turns += 1
-                resp = llm.converse(
+                resp = converse(
+                    llm,
                     modelId=MODEL,
                     system=[{"text": system}],
                     messages=messages,
-                    inferenceConfig={"maxTokens": 10000, "temperature": 0},  # greedy: AWS's advice for Nova tool use
+                    inferenceConfig={
+                        "maxTokens": 10000,
+                        "temperature": 0,
+                    },  # greedy: AWS's advice for Nova tool use (Claude drops it)
                     **tool_config,
                 )
                 usage = resp.get("usage") or {}

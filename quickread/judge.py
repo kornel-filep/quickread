@@ -9,7 +9,7 @@ import os
 import random
 import re
 
-from quickread import agents, collect, daily, digest as dg, ledger, obs
+from quickread import agents, agreement, collect, daily, digest as dg, ledger, obs
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -28,7 +28,8 @@ def verdicts(llm, cases, summaries):
         "type": "object", "required": ["i", "supported", "facts_kept", "why"],
         "properties": {"i": {"type": "integer"}, "supported": {"type": "boolean"}, "facts_kept": {"type": "integer"},
                        "why": {"type": "string"}}}}}}  # fmt: skip
-    resp = llm.converse(
+    resp = agents.converse(
+        llm,
         modelId=JUDGE_MODEL,
         inferenceConfig={"maxTokens": 8000, "temperature": 0},
         messages=[
@@ -57,7 +58,10 @@ def verdicts(llm, cases, summaries):
             "toolChoice": {"tool": {"name": "record_verdicts"}},
         },
     )
-    found = next(b["toolUse"]["input"] for b in resp["output"]["message"]["content"] if "toolUse" in b)["verdicts"]
+    # A Claude judge cannot be forced to call the tool (specs/013); a prose answer gives no verdicts, so every item
+    # counts as "judge gave no verdict" (unsupported) instead of crashing the run.
+    calls = [b["toolUse"]["input"] for b in resp["output"]["message"]["content"] if "toolUse" in b]
+    found = (calls or [{}])[0].get("verdicts") or []
     return {v["i"]: v for v in found if isinstance(v.get("i"), int)}
 
 
@@ -72,10 +76,17 @@ def source_text(item):
 
 
 def handler(event=None, context=None):
-    """Score a sample of one day's digest (default today) and print the scores as one EMF line (data-model.md)."""
+    """Score a sample of one day's digest (default today), then check the judge against the owner's ratings."""
     day = (event or {}).get("day") or daily.today()
     if not isinstance(day, str) or not _DAY.fullmatch(day):
         raise ValueError("day must be YYYY-MM-DD")
+    out = score_sample(day)
+    m = agreement.run(day, agents.client(), JUDGE_MODEL)  # specs/015-judge-agreement
+    return {**out, "agreement": {k: m[k] for k in ("n", "agreement", "kappa") if k in m}}
+
+
+def score_sample(day):
+    """Score a sample of the day's digest and print the scores as one EMF line (data-model.md)."""
     d = dg.get(day)
     reason = "no digest" if not d else "fallback digest" if d.get("fallback") else "empty digest" if not d.get("items") else None
     if reason:

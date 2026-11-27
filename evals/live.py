@@ -1,9 +1,13 @@
 """Live evals: the golden set (evals/golden/) against the real agents on Bedrock, scored by a judge model.
 
-Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--only LIST]   (exits 1 below a bar)
+Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--model ID] [--judge ID] [--only LIST]
+       (exits 1 below a bar)
   --only LIST    comma-separated sections to run (chats, ranking, summaries, podcasts, dedup, recall, guardrail)
   --publish      put every score into CloudWatch (namespace QuickRead/Evals, dimension Suite=golden)
   --report FILE  write the scores and failures as JSON (specs/006-observability-evals/data-model.md)
+  --model ID     model under test (default MODEL_ID, Nova 2 Lite); --judge ID the judge (default JUDGE_MODEL_ID, Nova Pro).
+                 A `claude-` id runs on the Anthropic API (specs/013-claude-provider; key in ANTHROPIC_API_KEY or the
+                 Secrets Manager secret quickread/anthropic).
 Topic chats and recall questions run against an in-memory (moto) table, and recall uses an in-memory copy of the
 story memory, so nothing besides Bedrock (and CloudWatch with --publish) is touched.
 Bars: specs/006-observability-evals/contracts/evals.md.
@@ -28,7 +32,7 @@ sys.path.insert(0, str(ROOT.parent))
 import boto3  # noqa: E402
 
 from evals import golden  # noqa: E402
-from quickread import agents, collect, guard, judge, memory, podcast, rank, topics as store  # noqa: E402
+from quickread import agents, claude, collect, guard, judge, memory, podcast, rank, topics as store  # noqa: E402
 
 NAMESPACE = "QuickRead/Evals"
 
@@ -443,6 +447,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--publish", action="store_true", help="put the scores into CloudWatch")
     ap.add_argument("--report", metavar="FILE", help="write a JSON report")
+    ap.add_argument("--model", metavar="ID", default=agents.MODEL, help="model under test")
+    ap.add_argument("--judge", metavar="ID", default=judge.JUDGE_MODEL, help="judge model")
     ap.add_argument("--only", metavar="LIST", help=f"comma-separated subset of: {', '.join(SECTIONS)}")
     args = ap.parse_args(argv)
     only = args.only.split(",") if args.only else [s for s in SECTIONS if s != "guardrail" or guard.enabled()]
@@ -450,7 +456,12 @@ def main(argv=None):
         ap.error(f"unknown section(s) {unknown}; choose from {', '.join(SECTIONS)}")
     if "guardrail" in only and not guard.enabled():
         ap.error("the guardrail section needs GUARDRAIL_ID")
+    if args.model == args.judge:
+        sys.exit(f"The judge must differ from the model under test (both are {args.model}).")
+    agents.MODEL, judge.JUDGE_MODEL = args.model, args.judge
     llm, cloudwatch = aws_clients()
+    if claude.is_claude(args.model) or claude.is_claude(args.judge):
+        claude.client()  # reads the key now: the moto runs below would answer the Secrets Manager call with a fake
     started = datetime.now(UTC).isoformat(timespec="seconds")
     print(f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'}")
     rows, failures = [], []

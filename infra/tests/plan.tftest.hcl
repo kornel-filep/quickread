@@ -210,6 +210,12 @@ run "plan" {
     error_message = "the daily run must store article pictures and the web view sign them, under images/ only (specs/012-article-pictures)"
   }
   assert {
+    condition = (aws_secretsmanager_secret.anthropic.name == "quickread/anthropic"
+      && aws_bedrockagentcore_agent_runtime.agents.environment_variables.MODEL_ID == "eu.amazon.nova-2-lite-v1:0"
+    && anytrue([for st in data.aws_iam_policy_document.agent.statement : contains(st.actions, "secretsmanager:GetSecretValue") && st.resources == toset([aws_secretsmanager_secret.anthropic.arn])]))
+    error_message = "the runtime can read the Anthropic key secret (specs/013-claude-provider), and the agents stay on Nova by default"
+  }
+  assert {
     condition     = random_password.web.length >= 32
     error_message = "web password must be long"
   }

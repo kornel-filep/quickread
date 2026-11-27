@@ -10,7 +10,9 @@ dependencies = [
 
 [dependency-groups]
 # The AgentCore Runtime's zip only (scripts/build.sh): ADOT traces the agents. The Lambdas get it from the ADOT layer.
-agent = ["aws-opentelemetry-distro>=0.24"]
+# anthropic (specs/013-claude-provider): the optional Claude models, for the agents and evals only. It pulls in
+# opentelemetry-api, which must not land in the Lambda zip (it would shadow the ADOT layer's copy).
+agent = ["aws-opentelemetry-distro>=0.24", "anthropic>=2.14"]
 dev = [
   {include-group = "agent"},
   "pytest>=8",
