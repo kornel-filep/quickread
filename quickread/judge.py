@@ -28,7 +28,8 @@ def verdicts(llm, cases, summaries):
         "type": "object", "required": ["i", "supported", "facts_kept", "why"],
         "properties": {"i": {"type": "integer"}, "supported": {"type": "boolean"}, "facts_kept": {"type": "integer"},
                        "why": {"type": "string"}}}}}}  # fmt: skip
-    resp = llm.converse(
+    resp = agents.converse(
+        llm,
         modelId=JUDGE_MODEL,
         inferenceConfig={"maxTokens": 8000, "temperature": 0},
         messages=[
@@ -57,7 +58,10 @@ def verdicts(llm, cases, summaries):
             "toolChoice": {"tool": {"name": "record_verdicts"}},
         },
     )
-    found = next(b["toolUse"]["input"] for b in resp["output"]["message"]["content"] if "toolUse" in b)["verdicts"]
+    # A Claude judge cannot be forced to call the tool (specs/013); a prose answer gives no verdicts, so every item
+    # counts as "judge gave no verdict" (unsupported) instead of crashing the run.
+    calls = [b["toolUse"]["input"] for b in resp["output"]["message"]["content"] if "toolUse" in b]
+    found = (calls or [{}])[0].get("verdicts") or []
     return {v["i"]: v for v in found if isinstance(v.get("i"), int)}
 
 
