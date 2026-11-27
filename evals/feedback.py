@@ -18,20 +18,9 @@ sys.path.insert(0, str(ROOT.parent))
 
 from evals import golden  # noqa: E402
 from quickread import digest as dg  # noqa: E402
-from quickread.topics import table  # noqa: E402
+from quickread.feedback import ratings  # noqa: E402
 
 LABEL = {"up": "interested", "down": "neutral"}  # 👎 = not useful today, not "matches a non-interest"
-
-
-def ratings():
-    items, start = [], None
-    while True:
-        kw = {"ExclusiveStartKey": start} if start else {}
-        resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "FEEDBACK"}, **kw)
-        items += resp["Items"]
-        start = resp.get("LastEvaluatedKey")
-        if not start:
-            return items
 
 
 def drafts(rated):

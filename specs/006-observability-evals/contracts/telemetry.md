@@ -55,6 +55,6 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 Permanent check results next to the short-lived telemetry: `quickread/ledger.py` writes one JSON Lines object per suite
 and run to `s3://quickread-quality-<account>/ledger/suite=<suite>/dt=<day>/`, queried through the Glue table
 `quickread_quality.checks` in the Athena workgroup `quickread`. Writers: daily (`digest_check`, `podcast_check`, `run`,
-the same numbers as the run's EMF line), judge (`live_judge`), web (`feedback`), CI (`golden_offline`, `golden_live`).
+the same numbers as the run's EMF line), judge (`live_judge`, `judge_agreement`), web (`feedback`), CI (`golden_offline`, `golden_live`).
 A write never raises and never carries article text, prompts, cookies or secrets. Record fields:
 [`specs/010-quality-ledger/contracts/ledger.md`](../../010-quality-ledger/contracts/ledger.md).

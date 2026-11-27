@@ -62,6 +62,11 @@ with commit, model and prompt hash. Query it in the Athena console (workgroup `q
 `quickread_quality.checks`); the saved queries chart first-try pass rate, attempts and fallbacks, failure mix and scores
 by version. CloudWatch keeps the alarms and the dashboard.
 
+Judge agreement (spec: [`specs/015-judge-agreement`](specs/015-judge-agreement/spec.md)): can you trust the judge? Every
+morning the judge model also says, for each story you rated, whether you would find it useful given your topics; the
+saved query `judge-agreement` shows how often it agrees with your 👍/👎 (Cohen's kappa with a 95% interval, confusion
+matrix, both 👍 rates) per day and judge version. Under 30 ratings the row says the sample is too small.
+
 ## Commands
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+ (web UI) and, for infrastructure checks, [OpenTofu](https://opentofu.org/).
