@@ -23,3 +23,20 @@ export const item = (n: number, extra = {}) => ({
 export function at(path: string) {
   history.replaceState(null, "", path)
 }
+
+/** jsdom has no matchMedia: fakes the device theme. Returns a function that flips it and notifies listeners. */
+export function deviceTheme(dark: boolean) {
+  const listeners = new Set<() => void>()
+  const query = {
+    get matches() {
+      return dark
+    },
+    addEventListener: (_: string, f: () => void) => listeners.add(f),
+    removeEventListener: (_: string, f: () => void) => listeners.delete(f),
+  }
+  window.matchMedia = () => query as unknown as MediaQueryList
+  return (next: boolean) => {
+    dark = next
+    listeners.forEach((f) => f())
+  }
+}

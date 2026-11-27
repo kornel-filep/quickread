@@ -2,6 +2,7 @@ import { Newspaper, ThumbsDown, ThumbsUp } from "lucide-react"
 import { useEffect, useState } from "react"
 
 import { api, type Rating } from "@/api"
+import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
@@ -30,6 +31,7 @@ export default function Rate({ link, go }: { link: RateLink; go: (path: string) 
   const Icon = link.rating === "up" ? ThumbsUp : ThumbsDown
   return (
     <main className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
+      <ThemeToggle className="fixed top-3 right-3" />
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <span className="mx-auto mb-2 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
