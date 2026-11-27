@@ -1,0 +1,32 @@
+// specs/016-qa-dashboard/contracts/qa-api.md
+export type Suite = { id: string; label: string; live: boolean }
+export type Config = { suites: Suite[]; models: string[]; judges: string[] }
+export type EvalPoint = {
+  suite: "golden_live" | "golden_offline"
+  metric: string
+  at: string
+  value: number
+  passed: boolean | null
+  git_sha: string | null
+  model: string | null
+  judge: string | null
+  source: string | null
+}
+export type ProductionPoint = { day: string; measure: string; value: number; n: number }
+export type History = { days: number; evals: EvalPoint[]; production: ProductionPoint[] }
+export type Status = "queued" | "running" | "passed" | "failed" | "errored"
+export type Run = {
+  id: string
+  status: Status
+  suites: string[]
+  model: string | null
+  judge: string | null
+  guardrail: boolean
+  git_sha: string | null
+  started: string | null
+  ended: string | null
+  log_url: string | null
+}
+export type Metric = { name: string; value: number; op?: string; bar?: number; passed: boolean }
+export type Report = { passed: boolean; metrics: Metric[]; failures: { id: string; why: string }[]; model?: string; judge?: string }
+export type RunDetail = { run: Run; reports: { live?: Report; offline?: Report } }

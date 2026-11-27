@@ -1,0 +1,325 @@
+"""QA dashboard API (specs/016-qa-dashboard): sign-in reuse, run validation and guard, run views, history shaping."""
+
+import json
+import os
+import shutil
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+
+import boto3
+import pytest
+
+from qa import app
+
+PASSWORD = "correct horse battery staple"
+MODELS = ["eu.amazon.nova-2-lite-v1:0", "eu.amazon.nova-micro-v1:0", "claude-haiku-5-5"]
+JUDGES = ["eu.amazon.nova-pro-v1:0", "eu.amazon.nova-2-lite-v1:0"]
+GOOD = {"suites": ["ranking"], "model": MODELS[1], "judge": JUDGES[0], "guardrail": False}
+
+
+def build(uuid="0" * 8 + "-1111-2222-3333-" + "4" * 12, status="SUCCEEDED", phase="COMPLETED", **env):
+    env = {
+        "SUITES": "ranking,offline",
+        "MODEL_ID": MODELS[0],
+        "JUDGE_MODEL_ID": JUDGES[0],
+        "GUARDRAIL": "off",
+        "GIT_SHA": "abc1234",
+        **env,
+    }
+    return {
+        "id": f"quickread-qa-evals:{uuid}",
+        "buildStatus": status,
+        "currentPhase": phase,
+        "startTime": datetime(2026, 11, 27, 10, 0, tzinfo=UTC),
+        "endTime": datetime(2026, 11, 27, 10, 9, tzinfo=UTC) if status != "IN_PROGRESS" else None,
+        "environment": {"environmentVariables": [{"name": k, "value": v, "type": "PLAINTEXT"} for k, v in env.items()]},
+        "logs": {"deepLink": "https://console.aws.amazon.com/cloudwatch/home#logsV2:x"},
+    }
+
+
+class FakeCodeBuild:
+    def __init__(self, builds=()):
+        self.builds, self.started = list(builds), []
+
+    def list_builds_for_project(self, projectName, sortOrder):
+        assert projectName == "quickread-qa-evals" and sortOrder == "DESCENDING"
+        return {"ids": [b["id"] for b in self.builds]}
+
+    def batch_get_builds(self, ids):
+        return {"builds": [b for b in reversed(self.builds) if b["id"] in ids]}  # AWS keeps no order either
+
+    def start_build(self, projectName, environmentVariablesOverride):
+        self.started.append({e["name"]: e["value"] for e in environmentVariablesOverride})
+        return {"build": build(status="IN_PROGRESS", phase="QUEUED", **self.started[-1])}
+
+
+class FakeAthena:
+    """Answers the evals query and the production query with fixed rows, after one RUNNING poll."""
+
+    def __init__(self, state="SUCCEEDED"):
+        self.state, self.started, self.polls = state, [], 0
+
+    def start_query_execution(self, QueryString, WorkGroup, QueryExecutionContext, ExecutionParameters):
+        self.started.append((QueryString, WorkGroup, QueryExecutionContext, ExecutionParameters))
+        return {"QueryExecutionId": "evals" if "golden_live" in QueryString else "production"}
+
+    def get_query_execution(self, QueryExecutionId):
+        self.polls += 1
+        state = "RUNNING" if self.polls == 1 else self.state
+        return {"QueryExecution": {"Status": {"State": state, "StateChangeReason": "syntax error"}}}
+
+    def get_paginator(self, name):
+        assert name == "get_query_results"
+        return self
+
+    def paginate(self, QueryExecutionId):
+        def page(cols, rows):
+            head = {"Data": [{"VarCharValue": n} for n, _ in cols]}
+            data = [{"Data": [{"VarCharValue": v} if v is not None else {} for v in r]} for r in rows]
+            return {
+                "ResultSet": {
+                    "ResultSetMetadata": {"ColumnInfo": [{"Name": n, "Type": t} for n, t in cols]},
+                    "Rows": [head, *data],
+                }
+            }
+
+        if QueryExecutionId == "evals":
+            cols = [("suite", "varchar"), ("metric", "varchar"), ("at", "varchar"), ("value", "double"), ("passed", "boolean"),
+                    ("git_sha", "varchar"), ("model", "varchar"), ("judge", "varchar"), ("source", "varchar")]  # fmt: skip
+            yield page(
+                cols,
+                [
+                    [
+                        "golden_live",
+                        "digest pick precision",
+                        "2026-11-27T10:00:00+00:00",
+                        "0.9",
+                        "true",
+                        "abc",
+                        MODELS[0],
+                        JUDGES[0],
+                        "ci",
+                    ]
+                ],
+            )
+            yield {"ResultSet": {"Rows": [{"Data": [{"VarCharValue": "golden_offline"}, {"VarCharValue": "golden integrity"},
+                   {"VarCharValue": "2026-11-27T10:01:00+00:00"}, {"VarCharValue": "1.0"}, {"VarCharValue": "true"}, {}, {}, {}, {"VarCharValue": "ci"}]}]}}  # fmt: skip
+        else:
+            cols = [("day", "varchar"), ("suite", "varchar"), ("value", "double"), ("n", "bigint")]
+            yield page(
+                cols,
+                [
+                    ["2026-11-27", "live_judge", "0.8", "6"],
+                    ["2026-11-27", "feedback", "0.75", "4"],
+                    ["2026-11-27", "judge_agreement", None, "1"],
+                ],
+            )
+
+
+@pytest.fixture
+def qa_env(aws, monkeypatch):
+    monkeypatch.setenv("QA_MODELS", json.dumps(MODELS))
+    monkeypatch.setenv("QA_JUDGES", json.dumps(JUDGES))
+    monkeypatch.setenv("PROJECT", "quickread-qa-evals")
+    monkeypatch.setenv("RUNS_BUCKET", "qa-runs")
+    boto3.client("s3").create_bucket(Bucket="qa-runs", CreateBucketConfiguration={"LocationConstraint": "eu-central-1"})
+    fakes = {"codebuild": FakeCodeBuild(), "athena": FakeAthena()}
+    real = boto3.client
+    monkeypatch.setattr(app.boto3, "client", lambda name, **kw: fakes.get(name) or real(name, **kw))
+    monkeypatch.setattr(app.time, "sleep", lambda s: None)
+    return fakes
+
+
+def req(method, path, data=None, cookie=None, query=None):
+    ev = {
+        "requestContext": {"http": {"method": method}},
+        "rawPath": path,
+        "headers": {"content-type": "application/json"} if method == "POST" else {},
+        "body": json.dumps(data) if data is not None else "",
+        "queryStringParameters": query,
+    }
+    if cookie:
+        ev["cookies"] = [f"session={cookie}"]
+    return app.handler(ev)
+
+
+def body(resp):
+    return json.loads(resp["body"])
+
+
+@pytest.fixture
+def cookie(qa_env):
+    assert req("POST", "/api/login", {"password": "wrong"})["statusCode"] == 401
+    resp = req("POST", "/api/login", {"password": PASSWORD})
+    assert resp["statusCode"] == 204 and "HttpOnly" in resp["cookies"][0]
+    return resp["cookies"][0].split(";")[0].split("=", 1)[1]
+
+
+@pytest.mark.parametrize("method,path", [("GET", "/api/config"), ("GET", "/api/runs"), ("POST", "/api/runs"),
+                                         ("GET", "/api/history"), ("GET", "/api/runs/" + "0" * 36)])  # fmt: skip
+def test_every_route_needs_a_session(qa_env, method, path):
+    resp = req(method, path, {} if method == "POST" else None, cookie="1.bad.cookie")
+    assert resp["statusCode"] == 401
+    assert qa_env["codebuild"].started == [] and qa_env["athena"].started == []
+
+
+def test_writes_must_be_json(cookie):
+    ev = {"requestContext": {"http": {"method": "POST"}}, "rawPath": "/api/runs", "headers": {"content-type": "text/plain"},
+          "body": "suites=ranking", "cookies": [f"session={cookie}"]}  # fmt: skip
+    assert app.handler(ev)["statusCode"] == 415
+
+
+def test_config_lists_suites_and_allowed_models(cookie):
+    data = body(req("GET", "/api/config", cookie=cookie))
+    assert [s["id"] for s in data["suites"]] == list(app.SUITES)
+    assert {s["id"] for s in data["suites"] if not s["live"]} == {"offline"}
+    assert data["models"] == MODELS and data["judges"] == JUDGES
+
+
+def test_start_run_passes_the_choice_to_codebuild(cookie, qa_env):
+    resp = req("POST", "/api/runs", {**GOOD, "suites": ["offline", "ranking", "ranking"], "guardrail": True}, cookie=cookie)
+    assert resp["statusCode"] == 201
+    assert qa_env["codebuild"].started == [
+        {"SUITES": "ranking,offline", "MODEL_ID": MODELS[1], "JUDGE_MODEL_ID": JUDGES[0], "GUARDRAIL": "on"}
+    ]
+    run = body(resp)["run"]
+    assert run["status"] == "queued" and run["suites"] == ["ranking", "offline"] and run["guardrail"] is True
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"suites": []},
+        {"suites": "ranking"},
+        {"suites": ["ranking", "bogus"]},
+        {"model": "eu.amazon.nova-premier-v1:0"},
+        {"judge": "claude-haiku-5-5"},  # a model, but not an allowed judge
+        {"model": JUDGES[1], "judge": JUDGES[1]},  # the judge must differ from the model under test
+        {"guardrail": "yes"},
+    ],
+)
+def test_bad_run_requests_start_nothing(cookie, qa_env, change):
+    resp = req("POST", "/api/runs", {**GOOD, **change}, cookie=cookie)
+    assert resp["statusCode"] == 400 and body(resp)["error"]
+    assert qa_env["codebuild"].started == []
+
+
+def test_one_run_at_a_time(cookie, qa_env):
+    qa_env["codebuild"].builds = [build(status="IN_PROGRESS", phase="BUILD"), build("1" * 36)]
+    resp = req("POST", "/api/runs", GOOD, cookie=cookie)
+    assert resp["statusCode"] == 409 and qa_env["codebuild"].started == []
+
+
+def test_run_list_maps_builds(cookie, qa_env):
+    qa_env["codebuild"].builds = [
+        build("a" * 36, status="IN_PROGRESS", phase="PROVISIONING"),
+        build("b" * 36, status="IN_PROGRESS", phase="BUILD", GUARDRAIL="on"),
+        build("c" * 36, status="FAILED"),
+        build("d" * 36, status="TIMED_OUT"),
+        build("e" * 36),
+    ]
+    runs = body(req("GET", "/api/runs", cookie=cookie))["runs"]
+    assert [r["status"] for r in runs] == ["queued", "running", "failed", "errored", "passed"]
+    assert runs[1]["guardrail"] is True and runs[4] == {
+        "id": "e" * 36, "status": "passed", "suites": ["ranking", "offline"], "model": MODELS[0], "judge": JUDGES[0],
+        "guardrail": False, "git_sha": "abc1234", "started": "2026-11-27T10:00:00+00:00", "ended": "2026-11-27T10:09:00+00:00",
+        "log_url": "https://console.aws.amazon.com/cloudwatch/home#logsV2:x",
+    }  # fmt: skip
+
+
+def test_run_page_has_its_reports(cookie, qa_env):
+    rid = "f" * 36
+    qa_env["codebuild"].builds = [build(rid)]
+    report = {
+        "passed": False,
+        "metrics": [{"name": "digest produced", "value": 1, "op": "==", "bar": 1, "passed": True}],
+        "failures": [{"id": "rank-001", "why": "x"}],
+    }
+    boto3.client("s3").put_object(Bucket="qa-runs", Key=f"runs/{rid}/live.json", Body=json.dumps(report))
+    data = body(req("GET", f"/api/runs/{rid}", cookie=cookie))
+    assert data["run"]["id"] == rid and data["reports"] == {"live": report}  # no offline report written: left out
+
+
+@pytest.mark.parametrize("rid", ["a" * 36, "../../etc", "a" * 37])
+def test_unknown_or_malformed_run_is_404(cookie, qa_env, rid):
+    assert req("GET", f"/api/runs/{rid}", cookie=cookie)["statusCode"] == 404
+
+
+def test_history_shapes_ledger_rows(cookie, qa_env):
+    data = body(req("GET", "/api/history", cookie=cookie, query={"days": "30"}))
+    started = qa_env["athena"].started
+    assert len(started) == 2 and all(s[1] == "quickread" and s[2] == {"Database": "quickread_quality"} for s in started)
+    assert all(len(s[3]) == 1 and s[3][0].startswith("'20") for s in started)  # only the start day, app-computed
+    assert data["days"] == 30
+    assert data["evals"][0] == {"suite": "golden_live", "metric": "digest pick precision", "at": "2026-11-27T10:00:00+00:00",
+                                "value": 0.9, "passed": True, "git_sha": "abc", "model": MODELS[0], "judge": JUDGES[0], "source": "ci"}  # fmt: skip
+    assert data["evals"][1]["metric"] == "golden integrity" and data["evals"][1]["model"] is None  # second page, no header
+    assert data["production"] == [
+        {"day": "2026-11-27", "measure": "Live judge faithfulness", "value": 0.8, "n": 6},
+        {"day": "2026-11-27", "measure": "Owner approval", "value": 0.75, "n": 4},
+    ]  # kappa undefined (null) leaves no point
+
+
+@pytest.mark.parametrize("days", ["0", "731", "abc", "-5"])
+def test_history_period_is_validated(cookie, qa_env, days):
+    assert req("GET", "/api/history", cookie=cookie, query={"days": days})["statusCode"] == 400
+    assert qa_env["athena"].started == []
+
+
+def test_history_failure_is_a_502(cookie, qa_env):
+    qa_env["athena"].state = "FAILED"
+    resp = req("GET", "/api/history", cookie=cookie)
+    assert resp["statusCode"] == 502 and "syntax error" in body(resp)["error"]
+
+
+def test_guardrail_suite_turns_the_guardrail_on(cookie, qa_env):
+    req("POST", "/api/runs", {**GOOD, "suites": ["guardrail"], "guardrail": False}, cookie=cookie)
+    assert qa_env["codebuild"].started[0]["GUARDRAIL"] == "on"  # evals/live.py needs GUARDRAIL_ID for that section
+
+
+# ---- scripts/qa_run.sh with stand-ins for uv and aws that log their arguments and write the reports
+
+
+STUB = """#!/bin/sh
+echo "$(basename "$0") $*" >> "$LOG"
+case "$*" in
+  *"bedrock list-guardrails"*) echo gr-123 ;;
+  *"evals/live.py"*) echo "GUARDRAIL_ID=${GUARDRAIL_ID:-}" >> "$LOG"; echo '{}' > build/live.json; exit "${LIVE_EXIT:-0}" ;;
+  *"evals/offline.py"*) [ -n "${NO_OFFLINE_REPORT:-}" ] || echo '{}' > build/offline.json ;;
+esac
+"""
+
+
+def qa_run(tmp_path, suites, guardrail="off", **env):
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    shutil.copy(Path(__file__).parent.parent / "scripts/qa_run.sh", root / "scripts/qa_run.sh")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for name in ("uv", "aws"):
+        (bin_ / name).write_text(STUB)
+        (bin_ / name).chmod(0o755)
+    log = tmp_path / "log"
+    run_env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LOG": str(log), "SUITES": suites, "GUARDRAIL": guardrail,
+               "MODEL_ID": "m", "JUDGE_MODEL_ID": "j", "RUNS_BUCKET": "runs", "CODEBUILD_BUILD_ID": "quickread-qa-evals:abc", **env}  # fmt: skip
+    code = subprocess.run(["sh", str(root / "scripts/qa_run.sh")], env=run_env, capture_output=True, check=False).returncode  # noqa: S603, S607
+    return code, log.read_text().splitlines()
+
+
+def test_run_script_runs_live_and_offline_and_keeps_both(tmp_path):
+    code, log = qa_run(tmp_path, "ranking,summaries,offline", guardrail="on")
+    assert code == 0
+    assert "uv run python evals/live.py --only ranking,summaries --report build/live.json" in log
+    assert "GUARDRAIL_ID=gr-123" in log
+    assert "aws s3 cp --quiet build/live.json s3://runs/runs/abc/live.json" in log
+    assert "uv run python -m quickread.ledger golden_live build/live.json qa" in log
+    assert "uv run python -m quickread.ledger golden_offline build/offline.json qa" in log
+
+
+def test_run_script_offline_only_and_failures(tmp_path):
+    code, log = qa_run(tmp_path, "offline")
+    assert code == 0 and not any("live.py" in line or "bedrock" in line for line in log)
+    assert qa_run(tmp_path / "a", "ranking", LIVE_EXIT="1")[0] == 1  # a missed bar fails the build, report still kept
+    code, log = qa_run(tmp_path / "b", "offline", NO_OFFLINE_REPORT="1")
+    assert code == 1 and not any("quickread.ledger" in line for line in log)  # nothing to keep: the run broke

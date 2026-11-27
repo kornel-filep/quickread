@@ -5,6 +5,9 @@
 #   build/agent.zip      the AgentCore Runtime (arm64 only): the same plus aws-opentelemetry-distro, which its entry
 #                        point `opentelemetry-instrument main.py` needs.
 #   build/canary.zip     the Synthetics canary: quickread/canary.py alone, as python/canary.py (specs/007-live-quality-evals).
+#   build/qa.zip         the QA dashboard's Lambda (specs/016-qa-dashboard): the web Lambda's packages + qa/, with the
+#                        QA UI (web/dist-qa) where quickread/web.py serves static files from.
+#   build/qa-src.zip     git archive of HEAD: the source a QA dashboard run tests.
 set -eu
 cd "$(dirname "$0")/.."
 rm -rf build && mkdir -p build/pkg
@@ -29,4 +32,7 @@ pack() { # pack <dir> <zip> <uv export args...>: install the locked wheels, add 
 pack build/pkg quickread.zip
 pack build/agent agent.zip --group agent
 mkdir -p build/canary/python && cp quickread/canary.py build/canary/python/ && (cd build/canary && zip -qrX ../canary.zip python)
+cp -r build/pkg build/qa && rm -rf build/qa/quickread/static && cp -r web/dist-qa build/qa/quickread/static && cp -r qa build/qa/
+find build/qa -name '__pycache__' -prune -exec rm -rf {} + && (cd build/qa && zip -qrX ../qa.zip .)
+git archive --format=zip -o build/qa-src.zip HEAD
 ls -lh build/*.zip

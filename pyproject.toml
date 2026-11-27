@@ -38,7 +38,7 @@ ignore = ["E501"]  # the formatter owns line length; long strings stay readable
 [tool.mypy]
 python_version = "3.13"
 ignore_missing_imports = true
-files = ["quickread", "main.py", "evals"]
+files = ["quickread", "main.py", "evals", "qa"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true

@@ -102,11 +102,12 @@ def from_report(report):
 
 
 def main(argv):
-    """python -m quickread.ledger <suite> <report.json>: CI keeps an eval run (needs LEDGER_BUCKET and GIT_SHA)."""
-    suite, path = argv
+    """python -m quickread.ledger <suite> <report.json> [source]: CI (source ci, the default) or a QA dashboard run
+    (source qa, specs/016-qa-dashboard) keeps an eval run. Needs LEDGER_BUCKET and GIT_SHA."""
+    suite, path, source = (*argv, "ci") if len(argv) == 2 else argv
     report = json.loads(open(path, encoding="utf-8").read())
     day = report.get("started", datetime.now(UTC).isoformat())[:10]
-    ok = write(suite, day, from_report(report), source="ci")
+    ok = write(suite, day, from_report(report), source=source)
     print(f"ledger {suite}: {'written' if ok else 'NOT written'}")
     return 0 if ok else 1
 

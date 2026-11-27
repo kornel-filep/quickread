@@ -10,7 +10,18 @@ import { Label } from "@/components/ui/label"
 import { PasswordInput } from "@/components/ui/password-input"
 import { Spinner } from "@/components/ui/spinner"
 
-export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
+/** Sign-in card; the QA dashboard (specs/016-qa-dashboard) reuses it with its own name, line and icon. */
+export default function Login({
+  onSignedIn,
+  title = "QuickRead",
+  description = "Your daily digest. Sign in to read it.",
+  Icon = Newspaper,
+}: {
+  onSignedIn: () => void
+  title?: string
+  description?: string
+  Icon?: React.ComponentType<{ className?: string }>
+}) {
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
@@ -34,10 +45,10 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <span className="mx-auto mb-2 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Newspaper className="size-5" />
+            <Icon className="size-5" />
           </span>
-          <CardTitle className="text-xl">QuickRead</CardTitle>
-          <CardDescription>Your daily digest. Sign in to read it.</CardDescription>
+          <CardTitle className="text-xl">{title}</CardTitle>
+          <CardDescription>{description}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={submit} className="grid gap-4">

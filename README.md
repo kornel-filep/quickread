@@ -62,6 +62,14 @@ with commit, model and prompt hash. Query it in the Athena console (workgroup `q
 `quickread_quality.checks`); the saved queries chart first-try pass rate, attempts and fallbacks, failure mix and scores
 by version. CloudWatch keeps the alarms and the dashboard.
 
+QA dashboard (spec: [`specs/016-qa-dashboard`](specs/016-qa-dashboard/spec.md)): a separate, password-protected app at
+`https://quickread-qa.<domain>` with its own stack ([`infra/qa/`](infra/qa/)). It charts every golden eval metric over time
+per commit and model, and the daily production measures (live judge, judge agreement, owner approval, first-try pass rates),
+straight from the quality ledger with Athena. It also starts eval runs of the deployed commit in AWS CodeBuild: pick the
+evals, the model under test, the judge and the guardrail; the run's scores against the bars land on its page and, tagged
+`source=qa`, in the ledger. One run at a time. Code: [`qa/app.py`](qa/app.py), UI in [`web/qa/`](web/qa/), runner
+[`scripts/qa_run.sh`](scripts/qa_run.sh).
+
 ## Commands
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+ (web UI) and, for infrastructure checks, [OpenTofu](https://opentofu.org/).
@@ -73,7 +81,8 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+
 | `make eval-live` | The golden set against the real agents on Bedrock, with a judge model. Needs AWS credentials. Add `ARGS="--publish --report build/eval-report.json"` to chart the scores in CloudWatch and keep a JSON report. With an `aws login` session, run `eval "$(aws configure export-credentials --format env)"` first (boto3 cannot read that login without `botocore[crt]`). |
 | `make feedback-drafts` | The owner's 👍/👎 ratings as draft golden ranking cases in `build/feedback-drafts.jsonl`, to review and add to the golden set. Needs AWS credentials. |
 | `uv run python scripts/ledger_backfill.py` | One-off: copies CloudWatch metric history, 30 days of check failures from the logs and the stored ratings into the quality ledger. Re-running overwrites. Needs AWS credentials. |
-| `make build` | Builds `build/quickread.zip` (Lambdas, with the web UI) and `build/agent.zip` (AgentCore Runtime, plus ADOT). |
-| `cd web && npm run dev` | The web UI on localhost (API calls need a deployed backend; tests mock them). |
+| `make build` | Builds `build/quickread.zip` (Lambdas, with the web UI), `build/agent.zip` (AgentCore Runtime, plus ADOT), and the QA dashboard's `build/qa.zip` and `build/qa-src.zip`. |
+| `uv run python evals/live.py --only ranking,summaries` | Live evals of only some sections (chats, ranking, summaries, podcasts, dedup, recall, guardrail). |
+| `cd web && npm run dev` | The web UI on localhost (API calls need a deployed backend; tests mock them). `npm run dev:qa` for the QA dashboard. |
 
 Deploying: see [`infra/README.md`](infra/README.md).

@@ -68,3 +68,12 @@ def test_cli_turns_an_eval_report_into_records(ledger_bucket, tmp_path):
         .list_objects_v2(Bucket="ledger")["Contents"][0]["Key"]
         .startswith("ledger/suite=golden_live/dt=2026-11-27/")
     )
+
+
+def test_cli_tags_a_qa_dashboard_run(ledger_bucket, tmp_path):
+    path = tmp_path / "r.json"
+    path.write_text(
+        json.dumps({"model": "m", "started": "2026-11-27T10:00:00+00:00", "metrics": [{"name": "x", "value": 1, "passed": True}]})
+    )
+    assert ledger.main(["golden_offline", str(path), "qa"]) == 0
+    assert [r["source"] for r in ledger_bucket("golden_offline")] == ["qa"]

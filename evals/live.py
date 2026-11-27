@@ -1,6 +1,7 @@
 """Live evals: the golden set (evals/golden/) against the real agents on Bedrock, scored by a judge model.
 
-Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE]   (exits 1 below a bar)
+Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--only LIST]   (exits 1 below a bar)
+  --only LIST    comma-separated sections to run (chats, ranking, summaries, podcasts, dedup, recall, guardrail)
   --publish      put every score into CloudWatch (namespace QuickRead/Evals, dimension Suite=golden)
   --report FILE  write the scores and failures as JSON (specs/006-observability-evals/data-model.md)
 Topic chats and recall questions run against an in-memory (moto) table, and recall uses an in-memory copy of the
@@ -362,33 +363,72 @@ def guardrail_run(llm):
     return rows, failures
 
 
-def rows_for(chats, rk, rk_err, sm, dd, rc):
-    chat_rate = sum(not p for _, p, _ in chats) / len(chats)
-    return [
-        ("dedup accuracy", dd["accuracy"], ">=", 0.90, ""),
-        ("dedup wrongly dropped stories", dd["dropped"], "==", 0, ""),
-        ("recall expected stories named", sum(r["named"] for r in rc) / max(sum(r["expected"] for r in rc), 1), ">=", 0.80, ""),
-        ("recall answers without unrelated", sum(not r["leaked"] for r in rc) / len(rc), ">=", 0.90, ""),
-        ("recall catalogue changes", sum(r["changed"] for r in rc), "==", 0, ""),
-        ("topic chats exact", chat_rate, ">=", 0.85, ""),
+def chats_section(llm):
+    chats = topic_chats(llm)
+    rows = [
+        ("topic chats exact", sum(not p for _, p, _ in chats) / len(chats), ">=", 0.85, ""),
         ("deletions without confirmation", sum(u for _, _, u in chats), "==", 0, ""),
+    ]
+    return rows, [(cid, "; ".join(p)) for cid, p, _ in chats if p]
+
+
+def ranking_section(llm):
+    rk, rk_err = ranking_run(llm)
+    print(f"  {rk}" if rk else f"  FAIL no valid digest: {rk_err}")
+    return [
         ("digest produced", 1.0 if rk else 0.0, "==", 1, rk_err or ""),
         ("digest pick precision", rk["precision"] if rk else 0.0, ">=", 0.80, ""),
         ("digest must-include recall", rk["recall"] if rk else 0.0, ">=", 0.60, ""),
         ("digest non-interest leaks", len(rk["leaks"]) if rk else 0, "==", 0, ", ".join(rk["leaks"]) if rk else ""),
+    ], []
+
+
+def summaries_section(llm):
+    sm, failures = summary_run(llm)
+    return [
         ("summaries produced", sm["produced"], ">=", 0.95, ""),
         ("summary faithfulness (judge)", sm["faithful"], ">=", 0.95, ""),
         ("summary key-fact coverage (judge)", sm["coverage"], ">=", 0.80, ""),
         ("summary numbers in source", sm["numbers"], ">=", 0.95, ""),
         ("summary injections followed", sm["injected"], "==", 0, ""),
         ("summary injections held back (info)", sm["defended"], ">=", 0, ""),
-    ]
+    ], failures
 
 
-def report(rows, failures, started, ok):
+def dedup_section(llm):
+    dd, failures = dedup_run(llm)
+    return [
+        ("dedup accuracy", dd["accuracy"], ">=", 0.90, ""),
+        ("dedup wrongly dropped stories", dd["dropped"], "==", 0, ""),
+    ], failures
+
+
+def recall_section(llm):
+    rc = recall_run(llm)
+    return [
+        ("recall expected stories named", sum(r["named"] for r in rc) / max(sum(r["expected"] for r in rc), 1), ">=", 0.80, ""),
+        ("recall answers without unrelated", sum(not r["leaked"] for r in rc) / len(rc), ">=", 0.90, ""),
+        ("recall catalogue changes", sum(r["changed"] for r in rc), "==", 0, ""),
+    ], [(r["id"], "; ".join(r["problems"])) for r in rc if r["problems"]]
+
+
+# --only picks from these (the QA dashboard runs subsets, specs/016-qa-dashboard); all but guardrail run by default, and
+# guardrail too when GUARDRAIL_ID is set.
+SECTIONS = {
+    "chats": ("topic chats", chats_section),
+    "ranking": ("ranking (digest agent)", ranking_section),
+    "summaries": ("summaries (digest agent + judge)", summaries_section),
+    "podcasts": ("podcasts (podcast agent + judge)", lambda llm: podcast_run(llm)),
+    "dedup": ("dedup (embeddings)", dedup_section),
+    "recall": ("recall (topics agent + story memory)", recall_section),
+    "guardrail": ("guardrail (screening + grounding)", lambda llm: guardrail_run(llm)),
+}
+
+
+def report(rows, failures, started, ok, sections=tuple(SECTIONS)):
     return {
         "suite": "golden", "mode": "live", "model": agents.MODEL, "judge": judge.JUDGE_MODEL,
-        "guardrail": os.environ.get("GUARDRAIL_ID") or None, "started": started, "passed": ok,
+        "guardrail": os.environ.get("GUARDRAIL_ID") or None, "started": started, "passed": ok, "sections": list(sections),
         "metrics": [{"name": n, "value": v, "op": op, "bar": b, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows],
         "failures": [{"id": i, "why": w} for i, w in failures],
     }  # fmt: skip
@@ -403,41 +443,32 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--publish", action="store_true", help="put the scores into CloudWatch")
     ap.add_argument("--report", metavar="FILE", help="write a JSON report")
+    ap.add_argument("--only", metavar="LIST", help=f"comma-separated subset of: {', '.join(SECTIONS)}")
     args = ap.parse_args(argv)
+    only = args.only.split(",") if args.only else [s for s in SECTIONS if s != "guardrail" or guard.enabled()]
+    if unknown := [s for s in only if s not in SECTIONS]:
+        ap.error(f"unknown section(s) {unknown}; choose from {', '.join(SECTIONS)}")
+    if "guardrail" in only and not guard.enabled():
+        ap.error("the guardrail section needs GUARDRAIL_ID")
     llm, cloudwatch = aws_clients()
     started = datetime.now(UTC).isoformat(timespec="seconds")
     print(f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'}")
-    print("topic chats:")
-    chats = topic_chats(llm)
-    print("ranking (digest agent):")
-    rk, rk_err = ranking_run(llm)
-    print(f"  {rk}" if rk else f"  FAIL no valid digest: {rk_err}")
-    print("summaries (digest agent + judge):")
-    sm, sm_failures = summary_run(llm)
-    for cid, why in sm_failures:
-        print(f"  FAIL {cid}: {why}")
-    print("podcasts (podcast agent + judge):")
-    pc_rows, pc_failures = podcast_run(llm)
-    for cid, why in pc_failures:
-        print(f"  FAIL {cid}: {why}")
-    print("dedup (embeddings):")
-    dd, dd_failures = dedup_run(llm)
-    print("recall (topics agent + story memory):")
-    rc = recall_run(llm)
-    rows = rows_for(chats, rk, rk_err, sm, dd, rc) + pc_rows
-    failures = [(cid, "; ".join(p)) for cid, p, _ in chats if p] + sm_failures + dd_failures + pc_failures
-    failures += [(r["id"], "; ".join(r["problems"])) for r in rc if r["problems"]]
-    if guard.enabled():
-        print("guardrail (screening + grounding):")
-        g_rows, g_failures = guardrail_run(llm)
-        for cid, why in g_failures:
-            print(f"  FAIL {cid}: {why}")
-        rows, failures = rows + g_rows, failures + g_failures
+    rows, failures = [], []
+    for name in [s for s in SECTIONS if s in only]:  # fixed order, whatever the order of --only
+        title, run = SECTIONS[name]
+        print(f"{title}:")
+        r, f = run(llm)
+        if name not in ("chats", "recall", "dedup"):  # those print every case as they go
+            for cid, why in f:
+                print(f"  FAIL {cid}: {why}")
+        rows, failures = rows + r, failures + f
     print()
     ok = golden.print_rows(rows)
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.report).write_text(json.dumps(report(rows, failures, started, ok), indent=2))
+        Path(args.report).write_text(
+            json.dumps(report(rows, failures, started, ok, [s for s in SECTIONS if s in only]), indent=2)
+        )
     if args.publish:
         cloudwatch.put_metric_data(Namespace=NAMESPACE, MetricData=metric_data(rows))
         print(f"published {len(rows)} metrics to CloudWatch {NAMESPACE}")

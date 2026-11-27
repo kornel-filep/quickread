@@ -54,10 +54,10 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = local.state
       },
       {
-        Sid      = "StateObject" # the main stack's state and its lock file only, not ci.tfstate
+        Sid      = "StateObject" # the main and QA dashboard (specs/016-qa-dashboard) states and their lock files, not ci.tfstate
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        Resource = "${local.state}/quickread/terraform.tfstate*"
+        Resource = ["${local.state}/quickread/terraform.tfstate*", "${local.state}/quickread-qa/terraform.tfstate*"]
       },
       {
         # code bucket, audio digest bucket (specs/007-polly-audio-digest), canary results (specs/007-live-quality-evals),
@@ -65,7 +65,7 @@ resource "aws_iam_role_policy" "deploy" {
         Sid      = "Buckets"
         Effect   = "Allow"
         Action   = "s3:*"
-        Resource = flatten([for b in ["code", "audio", "canary", "quality"] : ["arn:aws:s3:::quickread-${b}-*", "arn:aws:s3:::quickread-${b}-*/*"]])
+        Resource = flatten([for b in ["code", "audio", "canary", "quality", "qa"] : ["arn:aws:s3:::quickread-${b}-*", "arn:aws:s3:::quickread-${b}-*/*"]])
       },
       {
         Sid    = "LedgerCatalog" # specs/010-quality-ledger: the Glue database and table Athena queries
@@ -112,7 +112,7 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "arn:aws:iam::${local.account}:role/quickread-*"
         Condition = {
           StringEquals = {
-            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com", "bedrock.amazonaws.com", "synthetics.amazonaws.com"]
+            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com", "bedrock.amazonaws.com", "synthetics.amazonaws.com", "codebuild.amazonaws.com"]
           }
         }
       },
@@ -122,6 +122,7 @@ resource "aws_iam_role_policy" "deploy" {
         Action = [
           "dynamodb:*", "secretsmanager:*", "ses:*", "bedrock-agentcore:*", "lambda:*", "logs:*",
           "scheduler:*", "budgets:*", "resource-groups:*", "sns:*", "cloudwatch:*", "synthetics:*", "s3vectors:*",
+          "codebuild:*", # the QA dashboard's eval runner (specs/016-qa-dashboard)
         ]
         Resource = [
           format(local.arn, "dynamodb", "table/quickread"),
@@ -145,6 +146,8 @@ resource "aws_iam_role_policy" "deploy" {
           format(local.arn, "lambda", "function:cwsyn-quickread-*"),
           format(local.arn, "lambda", "layer:cwsyn-quickread-*"),
           format(local.arn, "logs", "log-group:/aws/lambda/cwsyn-quickread-*"),
+          format(local.arn, "codebuild", "project/quickread-*"),
+          format(local.arn, "logs", "log-group:/aws/codebuild/quickread-*"),
         ]
       },
       {

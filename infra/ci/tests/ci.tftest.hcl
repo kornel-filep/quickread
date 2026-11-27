@@ -55,9 +55,9 @@ run "plan" {
   assert {
     condition = !anytrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
-      anytrue([for r in flatten([s.Resource]) : strcontains(r, "quickread-tofu-state-123456789012/") && !strcontains(r, "/quickread/terraform.tfstate")])
+      anytrue([for r in flatten([s.Resource]) : strcontains(r, "quickread-tofu-state-123456789012/") && !strcontains(r, "/quickread/terraform.tfstate") && !strcontains(r, "/quickread-qa/terraform.tfstate")])
     ])
-    error_message = "the deploy role may only touch the main stack's state object, not ci.tfstate"
+    error_message = "the deploy role may only touch the main and QA dashboard state objects, not ci.tfstate"
   }
   assert {
     # enabling Transaction Search (aws_xray_trace_segment_destination) creates aws/spans with the caller's rights
