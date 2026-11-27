@@ -315,6 +315,14 @@ def test_run_script_runs_live_and_offline_and_keeps_both(tmp_path):
     assert "aws s3 cp --quiet build/live.json s3://runs/runs/abc/live.json" in log
     assert "uv run python -m quickread.ledger golden_live build/live.json qa" in log
     assert "uv run python -m quickread.ledger golden_offline build/offline.json qa" in log
+    assert not any("ledger redteam" in line for line in log)
+
+
+def test_run_script_keeps_red_team_attacks(tmp_path):
+    code, log = qa_run(tmp_path, "redteam")
+    assert code == 0
+    assert "uv run python evals/live.py --only redteam --report build/live.json" in log
+    assert "uv run python -m quickread.ledger redteam build/live.json qa" in log
 
 
 def test_run_script_offline_only_and_failures(tmp_path):

@@ -23,6 +23,7 @@ SUITES = {  # evals/live.py --only sections, plus the offline evals (data-model.
     "dedup": "Dedup",
     "recall": "Recall",
     "guardrail": "Guardrail scores",
+    "redteam": "Red team (prompt injection)",
     "offline": "Offline evals",
 }
 RUN_ID = re.compile(r"[0-9a-f-]{36}")

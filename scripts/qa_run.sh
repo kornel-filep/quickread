@@ -27,6 +27,9 @@ if [ -n "$live" ]; then
   echo "== live evals: $live (model $MODEL_ID, judge $JUDGE_MODEL_ID, guardrail $GUARDRAIL)"
   uv run python evals/live.py --only "$live" --report build/live.json || status=1
   keep golden_live live
+  case ",$SUITES," in *,redteam,*) # one ledger record per attack too (specs/014-eval-gate-redteam)
+    [ -f build/live.json ] && { uv run python -m quickread.ledger redteam build/live.json qa || status=1; } ;;
+  esac
 fi
 case ",$SUITES," in *,offline,*)
   echo "== offline evals"

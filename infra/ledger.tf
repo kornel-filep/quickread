@@ -59,7 +59,7 @@ resource "aws_glue_catalog_table" "checks" {
     "projection.enabled"    = "true"
     "projection.suite.type" = "enum"
     # keep in step with quickread/ledger.py SUITES: a suite missing here is written but never queried
-    "projection.suite.values"     = "podcast_check,digest_check,run,live_judge,feedback,golden_offline,golden_live,judge_agreement"
+    "projection.suite.values"     = "podcast_check,digest_check,run,live_judge,feedback,golden_offline,golden_live,judge_agreement,golden_pr,redteam"
     "projection.dt.type"          = "date"
     "projection.dt.format"        = "yyyy-MM-dd"
     "projection.dt.range"         = "2025-01-01,NOW"

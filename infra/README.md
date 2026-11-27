@@ -157,6 +157,26 @@ guardrail (it has no state access to read the id).
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
 under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
 
+## Eval gate on pull requests (specs/014-eval-gate-redteam)
+
+The `eval-gate` job runs the golden set and the prompt-injection red team on the real model for every non-draft pull
+request that touches `quickread/`, `evals/`, `main.py`, `pyproject.toml`, `uv.lock` or the workflow, and fails when a
+score regresses against `evals/baseline.json`. It uses its own role, `github-evals-quickread` from `infra/ci`, which
+only pull requests of this repository can assume and which can only call the models, apply and list guardrails, and
+write the `golden_pr` and `redteam` ledger suites. One-time setup, from a machine with admin credentials:
+
+```bash
+cd infra/ci && tofu init -backend-config=../backend.hcl -backend-config=key=quickread/ci.tfstate && tofu apply
+gh variable set AWS_EVALS_ROLE_ARN --body "$(tofu output -raw evals_role_arn)"
+```
+
+Branch protection and rulesets need GitHub Pro for a private repository, so a red `eval-gate` cannot block the merge
+button by itself. `CLAUDE.md` makes it the rule instead: no merge with a failed or running gate unless Kornel says so.
+With GitHub Pro, add `eval-gate` to main's required status checks to enforce it.
+
+Until `AWS_EVALS_ROLE_ARN` is set the job is skipped. Raise the baseline after an improvement: download the run's
+`eval-gate` artifact, `uv run python evals/gate.py eval-report.json --write-baseline`, commit `evals/baseline.json`.
+
 ## Story memory (specs/007-semantic-memory)
 
 `main.tf` creates the S3 Vectors bucket `quickread-memory` with the index `stories`. The daily Lambda embeds its

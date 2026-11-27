@@ -22,7 +22,7 @@ State transitions: queued → running → passed | failed | errored.
 
 | id | What runs |
 |---|---|
-| `chats`, `ranking`, `summaries`, `podcasts`, `dedup`, `recall`, `guardrail` | sections of `evals/live.py --only` |
+| `chats`, `ranking`, `summaries`, `podcasts`, `dedup`, `recall`, `guardrail`, `redteam` | sections of `evals/live.py --only`; `redteam` (specs/014-eval-gate-redteam) also writes one ledger record per attack |
 | `offline` | `evals/offline.py` (no model calls) |
 
 `guardrail` turns the guardrail on for the whole run and adds its screening/grounding scores; the form's guardrail

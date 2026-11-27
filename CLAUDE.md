@@ -44,6 +44,8 @@ SLOs): `specs/007-live-quality-evals/`. Path-scoped details are in
   checkov, pytest, offline evals, web tests and build, `tofu fmt/validate/test`. `make lint` runs only the
   linters. Fix findings; do not add `noqa`/skips without a reason on the same line (checkov skips go in
   `.checkov.yaml` with the reason).
+- Never merge a PR whose `eval-gate` check failed or is still running (specs/014-eval-gate-redteam), unless Kornel
+  says in words to merge anyway. The private repo's plan has no branch protection, so this rule is the block.
 - Changing prompts, tools, the model, ranking or digest validation: add or update cases in `evals/golden/`,
   run `make check`, and say in the PR whether `make eval-live` was run (it needs AWS credentials; this
   cloud sandbox has none, so state that live scores are unverified).

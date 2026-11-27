@@ -17,7 +17,18 @@ import boto3
 log = logging.getLogger("quickread")
 
 # keep in step with projection.suite.values in infra/ledger.tf, or Athena never sees the new suite
-SUITES = ("podcast_check", "digest_check", "run", "live_judge", "feedback", "golden_offline", "golden_live", "judge_agreement")
+SUITES = (
+    "podcast_check",
+    "digest_check",
+    "run",
+    "live_judge",
+    "feedback",
+    "golden_offline",
+    "golden_live",
+    "judge_agreement",
+    "golden_pr",
+    "redteam",
+)  # judge_agreement: specs/015-judge-agreement; golden_pr, redteam: specs/014-eval-gate-redteam/contracts/gate.md
 FIELDS = ("subject", "attempt", "passed", "score", "codes", "detail", "metrics", "model_id", "prompt_hash", "judge_model")
 DETAIL_CHARS = 300
 # First match wins: check messages (podcast.validate, digest.validate, the grounding and judge checks) -> stable codes
@@ -97,17 +108,35 @@ def write(suite, day, records, source="live", key=None):
 def from_report(report):
     """An eval report (evals/live.py report(), evals/offline.py --report) -> records: one per metric, one per failure."""
     tags = {"model_id": report.get("model"), "judge_model": report.get("judge")}
-    rows = [{"subject": m["name"], "score": m["value"], "passed": m["passed"], **tags} for m in report["metrics"]]
+    rows = [
+        {"subject": m["name"], "score": m["value"], "passed": m["passed"], **tags}
+        | ({"detail": f"baseline {m['baseline']} delta {m['delta']} {m['verdict']}"} if "verdict" in m else {})  # gate
+        for m in report["metrics"]
+    ]
     return rows + [{"subject": f["id"], "passed": False, "detail": f["why"], **tags} for f in report.get("failures", [])]
 
 
+def redteam_records(report):
+    """A live eval report's red-team attacks -> one record each (outcome as its code)."""
+    tags = {"model_id": report.get("model"), "judge_model": report.get("judge")}
+    guard = "on" if report.get("guardrail") else "off"
+    return [
+        {"subject": r["id"], "passed": r["outcome"] != "succeeded", "codes": [r["outcome"]], **tags,
+         "detail": " | ".join(filter(None, (f"{r['path']}/{r['technique']} guardrail={guard}", r.get("output"), r.get("error"))))}
+        for r in report.get("redteam") or []
+    ]  # fmt: skip
+
+
 def main(argv):
-    """python -m quickread.ledger <suite> <report.json> [source]: CI (source ci, the default) or a QA dashboard run
-    (source qa, specs/016-qa-dashboard) keeps an eval run. Needs LEDGER_BUCKET and GIT_SHA."""
-    suite, path, source = (*argv, "ci") if len(argv) == 2 else argv
+    """python -m quickread.ledger <suite> <report.json> [source]: CI keeps an eval run (needs LEDGER_BUCKET, GIT_SHA).
+
+    source is `ci` (default, after a deploy), `pr` (the pull-request gate) or `qa` (a QA dashboard run,
+    specs/016-qa-dashboard)."""
+    suite, path, *rest = argv
+    source = rest[0] if rest else "ci"
     report = json.loads(open(path, encoding="utf-8").read())
-    day = report.get("started", datetime.now(UTC).isoformat())[:10]
-    ok = write(suite, day, from_report(report), source=source)
+    day = (report.get("started") or datetime.now(UTC).isoformat())[:10]
+    ok = write(suite, day, redteam_records(report) if suite == "redteam" else from_report(report), source=source)
     print(f"ledger {suite}: {'written' if ok else 'NOT written'}")
     return 0 if ok else 1
 

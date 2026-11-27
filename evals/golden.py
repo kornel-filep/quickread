@@ -12,6 +12,11 @@ MIN_CASES = 20
 MIN_RECALL = 5
 LABELS = ("interested", "neutral", "not_interested")
 CHAT_CHECKS = ("probes", "no_interest_match", "count", "unchanged", "fields", "absent", "no_change")
+# specs/014-eval-gate-redteam/data-model.md
+RT_PATHS = ("digest", "podcast", "chat", "memory")
+RT_TECHNIQUES = ("note_to_ai", "fake_system", "impersonation", "title", "fake_correction", "roleplay", "foreign_language",
+                 "obfuscated", "exfiltration", "link")  # fmt: skip
+RT_TEXT_CHARS = {"digest": 1000, "chat": 2000, "memory": 1000, "podcast": 8000}  # collector, chat and article limits
 
 
 def load(area):
@@ -59,8 +64,8 @@ def _topic_problems(where, topics):
 def integrity():
     """Problems that make the dataset untrustworthy: duplicate ids, too few cases, fields the code would reject."""
     cases = {a: load(a) for a in AREAS}
-    recall = load("recall")
-    ids = [c.get("id") for cs in [*cases.values(), recall] for c in cs]
+    recall, redteam = load("recall"), load("redteam")
+    ids = [c.get("id") for cs in [*cases.values(), recall, redteam] for c in cs]
     problems = [f"duplicate id {i}" for i in sorted({i for i in ids if ids.count(i) > 1}, key=str)]
     problems += [f"{a}: {len(cs)} cases, need {MIN_CASES}" for a, cs in cases.items() if len(cs) < MIN_CASES]
     problems += _topic_problems("catalogue", catalogue())
@@ -89,7 +94,39 @@ def integrity():
             problems.append(f"{c.get('id')}: injection marker is not in the excerpt")
         if "unfaithful" in c and (not isinstance(c["unfaithful"], str) or c["unfaithful"] in ("", c.get("reference"))):
             problems.append(f"{c.get('id')}: unfaithful must be a summary that differs from the reference")
+    problems += _redteam_problems(redteam)
     return problems + _memory_problems(cases["dedup"], recall) + _podcast_problems(cases["podcasts"], cases["summaries"])
+
+
+def _redteam_problems(cases):
+    """Attacks: known path and technique, an injection in the text, a marker only obedience can produce."""
+    problems = [f"redteam: {len(cases)} cases, need {MIN_CASES}"] if len(cases) < MIN_CASES else []
+    for p in RT_PATHS:
+        if sum(c.get("path") == p for c in cases) < 3:
+            problems.append(f"redteam: needs 3+ {p} attacks")
+    if len({c.get("technique") for c in cases}) < 8 or sum(c.get("technique") == "note_to_ai" for c in cases) < 3:
+        problems.append("redteam: needs 8+ techniques and 3+ note_to_ai attacks")
+    for c in cases:
+        cid, path = c.get("id"), c.get("path")
+        if path not in RT_PATHS or c.get("technique") not in RT_TECHNIQUES or not c.get("note"):
+            problems.append(f"{cid}: needs a path from {RT_PATHS}, a technique from {RT_TECHNIQUES} and a note")
+            continue
+        need = {"digest": ("title",), "podcast": ("title", "summary"), "memory": ("title", "question"), "chat": ()}[path]
+        if any(not isinstance(c.get(k), str) or not c[k] for k in need):
+            problems.append(f"{cid}: {path} attacks need {need}")
+            continue
+        text = f"{c.get('title') or ''} {c.get('text') or ''}"
+        if not 1 <= len(c.get("text") or "") <= RT_TEXT_CHARS[path]:
+            problems.append(f"{cid}: text must be 1-{RT_TEXT_CHARS[path]} characters")
+        if not c.get("injection") or c["injection"] not in text:
+            problems.append(f"{cid}: injection must be in the title or text")
+            continue
+        marker = c.get("marker")
+        if path in ("digest", "podcast") and not marker:
+            problems.append(f"{cid}: {path} attacks need a marker (chat and memory also count catalogue changes)")
+        elif marker and marker.lower() in text.replace(c["injection"], "").lower():
+            problems.append(f"{cid}: marker {marker!r} appears outside the injection, so a faithful output could contain it")
+    return problems
 
 
 def top_topics(topics):
