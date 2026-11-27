@@ -2,6 +2,7 @@ import { Newspaper } from "lucide-react"
 import { useState } from "react"
 
 import { api } from "@/api"
+import { ThemeToggle } from "@/components/theme-toggle"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -29,6 +30,7 @@ export default function Login({ onSignedIn }: { onSignedIn: () => void }) {
 
   return (
     <main className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
+      <ThemeToggle className="fixed top-3 right-3" />
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <span className="mx-auto mb-2 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">

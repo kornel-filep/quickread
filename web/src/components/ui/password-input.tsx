@@ -13,7 +13,7 @@ export function PasswordInput({ className, ...props }: Omit<React.ComponentProps
       <input
         type={isVisible ? "text" : "password"}
         className={cn(
-          "h-10 w-full rounded-md border-2 bg-neutral-50 p-2 pr-11 outline-hidden focus-within:border-blue-700 dark:bg-neutral-950",
+          "h-10 w-full rounded-md border-2 border-input bg-transparent p-2 pr-11 outline-hidden focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50 dark:bg-input/30",
           className
         )}
         {...props}
@@ -21,7 +21,7 @@ export function PasswordInput({ className, ...props }: Omit<React.ComponentProps
       <button
         type="button"
         aria-label={isVisible ? "Hide password" : "Show password"}
-        className="absolute inset-y-0 right-0 flex w-11 cursor-pointer items-center justify-center text-neutral-500"
+        className="absolute inset-y-0 right-0 flex w-11 cursor-pointer items-center justify-center text-muted-foreground"
         onClick={() => setIsVisible((prev) => !prev)}
       >
         {isVisible ? <Eye size={20} /> : <EyeOff size={20} />}

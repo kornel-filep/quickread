@@ -2,6 +2,7 @@ import { LogOut, MessageCircle, Newspaper, Tags } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 
 import { api, SignedOutContext } from "@/api"
+import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
 import { TabsBtn, TabsProvider } from "@/components/ui/tab"
 import Chat, { type Line } from "@/pages/Chat"
@@ -69,13 +70,14 @@ export default function App() {
               {TABS.map(({ value, label, Icon }) => (
                 <TabsBtn key={value} value={value} className="px-3 text-sm font-medium">
                   <span className="relative z-2 flex items-center gap-1.5">
-                    <Icon className="size-4" />
+                    <Icon className="hidden size-4 sm:block" />
                     {label}
                   </span>
                 </TabsBtn>
               ))}
             </TabsProvider>
           </nav>
+          <ThemeToggle />
           <Button
             variant="ghost"
             size="icon"
