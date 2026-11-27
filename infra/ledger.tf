@@ -84,7 +84,7 @@ resource "aws_glue_catalog_table" "checks" {
 
     ser_de_info {
       serialization_library = "org.openx.data.jsonserde.JsonSerDe"
-      parameters            = { "ignore.malformed.json" = "true" }
+      parameters            = { "ignore.malformed.json" = "true", "case.insensitive" = "false" } # keep metric names as written (DigestFallback)
     }
 
     # specs/010-quality-ledger/contracts/ledger.md

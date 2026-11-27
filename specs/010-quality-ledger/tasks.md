@@ -9,6 +9,8 @@
 - [x] T007 `infra/ci/main.tf`: deploy role may manage `quickread-quality-*`, the Glue database/table and the Athena workgroup, and write ledger objects
 - [x] T008 `scripts/ledger_backfill.py` + tests (FR-007)
 - [x] T009 Docs: `contracts/telemetry.md` (ledger section), README; `make check`; `/ponytail-review`
+- [x] T011 Backfill day buckets start at midnight UTC (T010 found the 2026-11-27 run filed under 2026-11-26: buckets started at the script's run time); test
+- [x] T012 Athena kept map keys lowercase (`metrics['DigestFallback']` was null): JSON SerDe `case.insensitive = false`
 - [ ] T010 After deploy: run the backfill, run the saved queries, confirm SC-001/SC-002 next morning
 
 ## Convergence (2026-11-27)
