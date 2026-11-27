@@ -17,10 +17,10 @@ One JSON object per line. Unknown keys are dropped by the writer; missing keys a
 | `metrics` | map<string,double> | the run's / judge's EMF numbers, or backfilled daily metrics |
 | `git_sha`, `model_id`, `prompt_hash`, `judge_model` | string | version tags |
 | `trace_id` | string | X-Ray root of the Lambda invocation |
-| `source` | string | `live`, `ci`, `backfill` |
+| `source` | string | `live`, `ci`, `backfill`, `pr` |
 
 Suites (`suite` partition): `podcast_check`, `digest_check`, `run`, `live_judge`, `feedback`, `golden_offline`,
-`golden_live`.
+`golden_live`, plus `golden_pr` and `redteam` (specs/013-eval-gate-redteam/contracts/gate.md; source `pr` or `ci`).
 
 ## Saved queries (Athena workgroup `quickread`, database `quickread_quality`, table `checks`)
 

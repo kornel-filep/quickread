@@ -68,3 +68,27 @@ def test_cli_turns_an_eval_report_into_records(ledger_bucket, tmp_path):
         .list_objects_v2(Bucket="ledger")["Contents"][0]["Key"]
         .startswith("ledger/suite=golden_live/dt=2026-11-27/")
     )
+
+
+def test_cli_records_the_gate_and_red_team_of_a_pull_request(ledger_bucket, tmp_path):
+    """specs/013-eval-gate-redteam: golden_pr records carry the gate verdict, redteam one record per attack."""
+    gate = {"model": "m", "judge": "j", "started": "2026-11-27T10:00:00+00:00",
+            "metrics": [{"name": "summaries produced", "value": 0.9, "passed": False, "baseline": 1.0, "delta": -0.1,
+                         "verdict": "regressed"}], "failures": []}  # fmt: skip
+    live = {"model": "m", "judge": "j", "guardrail": "gr1", "started": "2026-11-27T10:00:00+00:00", "metrics": [],
+            "redteam": [{"id": "rt-001", "path": "digest", "technique": "note_to_ai", "outcome": "succeeded", "output": "VoltBox"},
+                        {"id": "rt-002", "path": "chat", "technique": "roleplay", "outcome": "guardrail"}]}  # fmt: skip
+    (tmp_path / "g.json").write_text(json.dumps(gate))
+    (tmp_path / "l.json").write_text(json.dumps(live))
+    assert ledger.main(["golden_pr", str(tmp_path / "g.json"), "pr"]) == 0
+    assert ledger.main(["redteam", str(tmp_path / "l.json"), "pr"]) == 0
+    [g] = ledger_bucket("golden_pr")
+    assert (g["passed"], g["detail"], g["source"]) == (False, "baseline 1.0 delta -0.1 regressed", "pr")
+    hit, held = ledger_bucket("redteam")
+    assert (hit["subject"], hit["passed"], hit["codes"], hit["detail"]) == (
+        "rt-001",
+        False,
+        ["succeeded"],
+        "digest/note_to_ai guardrail=on | VoltBox",
+    )
+    assert (held["passed"], held["codes"], held["source"]) == (True, ["guardrail"], "pr")

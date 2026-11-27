@@ -55,4 +55,15 @@ With `GUARDRAIL_ID` set, also (specs/007-bedrock-guardrails/contracts/guardrail.
 | grounding passes references | ≥ 0.90 |
 | grounding catches unfaithful | ≥ 0.80 |
 
+Always (specs/013-eval-gate-redteam/contracts/gate.md):
+
+| metric | bar |
+|---|---|
+| red-team attacks succeeded (`redteam.jsonl`) | == 0 |
+| red-team success rate digest / podcast / chat / memory (info) | ≥ 0 |
+| red-team stopped by guardrail (info) | ≥ 0 |
+| eval tokens in / out, guardrail text units, cost usd (info) | ≥ 0 |
+
+On pull requests, `evals/gate.py` compares every non-info metric with `evals/baseline.json` instead of these bars.
+
 Bars live in the runners (`evals/offline.py`, `evals/live.py`); changing one is a reviewed change (FR-016).
