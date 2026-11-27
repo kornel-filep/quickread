@@ -84,12 +84,13 @@ def feedback_records(items):
 
 def daily_series(cw, metrics, stat):
     """{name: {day: value}} for metrics (dicts with MetricName, Dimensions) over CloudWatch's 455 days."""
-    end = datetime.now(UTC)
+    # buckets start at midnight UTC, so the 06:00 UTC run lands on its own day (a bucket from "now" shifted it a day back)
+    end = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
     queries = [{"Id": f"m{i}", "Label": m["MetricName"], "MetricStat": {"Metric": {"Namespace": NAMESPACE, **m}, "Period": 86400,
                 "Stat": stat(m["MetricName"])}} for i, m in enumerate(metrics)]  # fmt: skip
     series = {}
     for page in cw.get_paginator("get_metric_data").paginate(
-        MetricDataQueries=queries, StartTime=end - timedelta(days=455), EndTime=end
+        MetricDataQueries=queries, StartTime=end - timedelta(days=456), EndTime=end
     ):
         for r in page["MetricDataResults"]:
             series.setdefault(r["Label"], {}).update(
