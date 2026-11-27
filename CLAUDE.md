@@ -46,6 +46,8 @@ SLOs): `specs/007-live-quality-evals/`. Path-scoped details are in
   `.checkov.yaml` with the reason).
 - Never merge a PR whose `eval-gate` check failed or is still running (specs/014-eval-gate-redteam), unless Kornel
   says in words to merge anyway. The private repo's plan has no branch protection, so this rule is the block.
+  The gate runs against the PR's own deployed agents (specs/017-pr-agent-stacks), which the job always destroys; a
+  failed `sweep` run on main means a PR stack leaked: read its log and clean up before merging more.
 - Changing prompts, tools, the model, ranking or digest validation: add or update cases in `evals/golden/`,
   run `make check`, and say in the PR whether `make eval-live` was run (it needs AWS credentials; this
   cloud sandbox has none, so state that live scores are unverified).

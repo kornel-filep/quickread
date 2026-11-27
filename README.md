@@ -63,7 +63,9 @@ with commit, model and prompt hash. Query it in the Athena console (workgroup `q
 by version. CloudWatch keeps the alarms and the dashboard.
 
 Eval gate and red team (spec: [`specs/014-eval-gate-redteam`](specs/014-eval-gate-redteam/spec.md)): every pull request
-that can change the AI runs the golden set on the real model, plus 25 prompt-injection attacks
+that can change the AI deploys its own copy of the agents to AWS (runtime, guardrail, catalogue table, story memory,
+spec: [`specs/017-pr-agent-stacks`](specs/017-pr-agent-stacks/spec.md)), runs the golden set against that deployed
+agent as production would call it, then destroys the stack whatever the result. The run includes 25 prompt-injection attacks
 ([`evals/golden/redteam.jsonl`](evals/golden/redteam.jsonl)) aimed at the digest, the podcast, the topic chat and the
 story memory. A score that drops below the committed [`evals/baseline.json`](evals/baseline.json) (beyond one case of
 noise) blocks the merge. Successful attacks are listed on the pull request and charted, but do not block: the model

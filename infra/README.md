@@ -157,13 +157,32 @@ guardrail (it has no state access to read the id).
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
 under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
 
-## Eval gate on pull requests (specs/014-eval-gate-redteam)
+## Eval gate on pull requests (specs/014-eval-gate-redteam, specs/017-pr-agent-stacks)
 
-The `eval-gate` job runs the golden set and the prompt-injection red team on the real model for every non-draft pull
-request that touches `quickread/`, `evals/`, `main.py`, `pyproject.toml`, `uv.lock` or the workflow, and fails when a
-score regresses against `evals/baseline.json`. It uses its own role, `github-evals-quickread` from `infra/ci`, which
-only pull requests of this repository can assume and which can only call the models, apply and list guardrails, and
-write the `golden_pr` and `redteam` ledger suites. One-time setup, from a machine with admin credentials:
+The `eval-gate` job (`.github/workflows/pr-agent.yml`) runs for every non-draft pull request that touches `quickread/`,
+`evals/`, `main.py`, `pyproject.toml`, `uv.lock`, a workflow, `infra/modules/`, `infra/pr/` or the build and stack
+scripts. It deploys that pull request's agents as their own stack (`infra/pr`, the same `infra/modules/agents` module
+production uses), runs the golden set and the prompt-injection red team against the deployed runtime
+(`evals/live.py --stack`), fails when a score regresses against `evals/baseline.json`, and always destroys the stack.
+
+| piece | name |
+|---|---|
+| state | `s3://quickread-tofu-state-<account>/quickread/pr/<N>.tfstate` |
+| runtime, guardrail | `quickread_pr_<N>_agents`, `quickread-pr-<N>` |
+| table, story memory, code bucket | `quickread-pr-<N>`, `quickread-pr-<N>-memory`, `quickread-pr-<N>-code-*` |
+| article server | Lambda `quickread-pr-<N>-articles` with a function URL: the golden articles as web pages |
+| tags | `Project=quickread-pr`, `PullRequest=<N>` |
+
+Cleanup: the job's last step destroys the stack (also on failure or cancel); closing the PR runs `destroy`; the hourly
+`sweep` job destroys stacks older than 2 hours, removes stale locks and orphaned runtime log groups, and fails, naming
+them, when a resource tagged `Project=quickread-pr` or a `quickread-pr-*` role has no state behind it. By hand:
+`scripts/pr_stack.sh up|down <N>` and `scripts/pr_stack.sh sweep` (needs `make build` for `up`).
+
+The jobs use their own role, `github-evals-quickread` from `infra/ci`, which pull requests of this repository (and main,
+for the sweeper) can assume. It can create and delete only `quickread-pr-*` / `quickread_pr_*` resources and
+pull-request state, every role it creates must carry the permissions boundary `github-pr-boundary-quickread`, and it
+cannot touch production's table, memory, secrets, roles, runtime, guardrail or state. It also writes the `golden_pr`
+and `redteam` ledger suites. One-time setup, from a machine with admin credentials:
 
 ```bash
 cd infra/ci && tofu init -backend-config=../backend.hcl -backend-config=key=quickread/ci.tfstate && tofu apply
@@ -174,7 +193,8 @@ Branch protection and rulesets need GitHub Pro for a private repository, so a re
 button by itself. `CLAUDE.md` makes it the rule instead: no merge with a failed or running gate unless Kornel says so.
 With GitHub Pro, add `eval-gate` to main's required status checks to enforce it.
 
-Until `AWS_EVALS_ROLE_ARN` is set the job is skipped. Raise the baseline after an improvement: download the run's
+A run costs model tokens (the job summary prints the estimate from the report's `usage`) plus cents of runtime, Lambda,
+DynamoDB and S3. Until `AWS_EVALS_ROLE_ARN` is set the job is skipped. Raise the baseline after an improvement: download the run's
 `eval-gate` artifact, `uv run python evals/gate.py eval-report.json --write-baseline`, commit `evals/baseline.json`.
 
 ## Story memory (specs/007-semantic-memory)

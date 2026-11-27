@@ -94,14 +94,6 @@ run "plan" {
     error_message = "feeds must reach the daily Lambda"
   }
   assert {
-    condition     = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_artifact[0].code_configuration[0].entry_point == tolist(["opentelemetry-instrument", "main.py"])
-    error_message = "runtime must start main.py under ADOT (specs/006-observability-evals)"
-  }
-  assert {
-    condition     = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_artifact[0].code_configuration[0].code[0].s3[0].prefix == "agent.zip"
-    error_message = "runtime must run the zip that contains ADOT"
-  }
-  assert {
     condition = alltrue([for f in aws_lambda_function.fn : f.tracing_config[0].mode == "Active" && contains(f.layers, var.adot_layer_arn)
     && f.environment[0].variables.AWS_LAMBDA_EXEC_WRAPPER == "/opt/otel-instrument" && f.logging_config[0].log_format == "JSON"])
     error_message = "every Lambda must be traced with ADOT and log JSON"
@@ -152,23 +144,12 @@ run "plan" {
   }
   assert {
     condition = (aws_s3vectors_index.stories.dimension == 1024 && aws_s3vectors_index.stories.distance_metric == "cosine"
-      && aws_lambda_function.fn["daily"].environment[0].variables.MEMORY_BUCKET == "quickread-memory"
-    && aws_bedrockagentcore_agent_runtime.agents.environment_variables.MEMORY_BUCKET == "quickread-memory")
-    error_message = "story memory: 1024-d cosine index (memory.DIMENSION), reachable from the daily run and the agents"
+    && aws_lambda_function.fn["daily"].environment[0].variables.MEMORY_BUCKET == "quickread-memory")
+    error_message = "story memory: 1024-d cosine index (memory.DIMENSION), reachable from the daily run (the agents: modules/agents tests)"
   }
   assert {
     condition     = strcontains(aws_cloudwatch_dashboard.main.dashboard_body, "GuardrailBlocked") && strcontains(aws_cloudwatch_dashboard.main.dashboard_body, "GuardrailUngrounded")
     error_message = "the dashboard must chart the guardrail metrics"
-  }
-  assert {
-    condition = (one([for f in aws_bedrock_guardrail.agents.content_policy_config[0].filters_config : f if f.type == "PROMPT_ATTACK"]).input_strength == "HIGH"
-      && aws_bedrock_guardrail.agents.content_policy_config[0].tier_config[0].tier_name == "STANDARD"
-    && one(aws_bedrock_guardrail.agents.contextual_grounding_policy_config[0].filters_config).type == "GROUNDING")
-    error_message = "guardrail: prompt attacks (STANDARD tier) and grounding (specs/007-bedrock-guardrails)"
-  }
-  assert {
-    condition     = contains(keys(aws_bedrockagentcore_agent_runtime.agents.environment_variables), "GUARDRAIL_ID")
-    error_message = "the agents must get the guardrail id"
   }
   assert {
     condition = alltrue([for st in data.aws_iam_policy_document.fn["web"].statement : !contains(st.actions, "dynamodb:PutItem") || (
@@ -210,10 +191,8 @@ run "plan" {
     error_message = "the daily run must store article pictures and the web view sign them, under images/ only (specs/012-article-pictures)"
   }
   assert {
-    condition = (aws_secretsmanager_secret.anthropic.name == "quickread/anthropic"
-      && aws_bedrockagentcore_agent_runtime.agents.environment_variables.MODEL_ID == "eu.amazon.nova-2-lite-v1:0"
-    && anytrue([for st in data.aws_iam_policy_document.agent.statement : contains(st.actions, "secretsmanager:GetSecretValue") && st.resources == toset([aws_secretsmanager_secret.anthropic.arn])]))
-    error_message = "the runtime can read the Anthropic key secret (specs/013-claude-provider), and the agents stay on Nova by default"
+    condition     = aws_secretsmanager_secret.anthropic.name == "quickread/anthropic" && var.model_id == "eu.amazon.nova-2-lite-v1:0"
+    error_message = "the Anthropic key secret exists (specs/013-claude-provider; the runtime's grant: modules/agents tests), and the agents stay on Nova by default"
   }
   assert {
     condition     = random_password.web.length >= 32

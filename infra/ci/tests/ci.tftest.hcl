@@ -6,6 +6,9 @@ mock_provider "aws" {
   mock_data "aws_route53_zone" {
     defaults = { arn = "arn:aws:route53:::hostedzone/Z0TEST" }
   }
+  mock_resource "aws_iam_policy" {
+    defaults = { arn = "arn:aws:iam::123456789012:policy/github-pr-boundary-quickread" }
+  }
   mock_resource "aws_iam_openid_connect_provider" {
     defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
   }
@@ -93,22 +96,65 @@ run "plan" {
   assert {
     condition = jsondecode(aws_iam_role.evals.assume_role_policy).Statement[0].Condition.StringEquals == {
       "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-      "token.actions.githubusercontent.com:sub" = "repo:kornel-filep@28757957/quickread@1472833255:pull_request"
+      "token.actions.githubusercontent.com:sub" = [
+        "repo:kornel-filep@28757957/quickread@1472833255:pull_request",
+        "repo:kornel-filep@28757957/quickread@1472833255:ref:refs/heads/main",
+      ]
     }
-    error_message = "only pull requests of kornel-filep/quickread may assume the evals role"
+    error_message = "only pull requests of kornel-filep/quickread (and main, for the sweeper) may assume the PR role"
   }
   assert {
-    # specs/014-eval-gate-redteam: the PR role calls models, the guardrail and writes two ledger prefixes, nothing else
-    condition = length(setsubtract(flatten([for s in jsondecode(aws_iam_role_policy.evals.policy).Statement : flatten([s.Action])]),
-    ["bedrock:InvokeModel", "bedrock:ApplyGuardrail", "bedrock:ListGuardrails", "s3:PutObject"])) == 0
-    error_message = "the evals role may only invoke models, apply and list guardrails, and put ledger objects"
+    # specs/017-pr-agent-stacks: everything the PR role names is a pull-request resource, its state, its ledger suites,
+    # the state bucket's key list, or a model; never production's table, memory, secrets, roles, runtime or state
+    condition = alltrue([
+      for r in flatten([for s in jsondecode(aws_iam_role_policy.evals.policy).Statement : flatten([s.Resource])]) :
+      r == "*" || r == "arn:aws:s3:::quickread-tofu-state-123456789012" || can(regex("quickread-pr-|quickread_pr_|/quickread/pr/|/ledger/suite=(golden_pr|redteam)/|foundation-model/amazon\\.|inference-profile/|guardrail/\\*$|guardrail-profile/|workload-identity-directory/default$|log-group:\\*$", r))
+    ])
+    error_message = "the PR role may only name pull-request resources, pull-request state, its ledger suites and models"
   }
   assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.evals.policy).Statement :
-      alltrue([for r in flatten([s.Resource]) : strcontains(r, "/ledger/suite=golden_pr/") || strcontains(r, "/ledger/suite=redteam/")])
-      if contains(flatten([s.Action]), "s3:PutObject")
+      s.Resource != "*" || s.Sid == "Models" || try(s.Condition.StringEquals["aws:RequestTag/Project"], "") == "quickread-pr"
+      || length(setsubtract(flatten([s.Action]), ["iam:ListRoles", "tag:GetResources", "bedrock-agentcore:ListAgentRuntimes", "bedrock-agentcore:ListAgentRuntimeVersions", "bedrock-agentcore:ListAgentRuntimeEndpoints", "bedrock-agentcore:ListWorkloadIdentities"])) == 0
     ])
-    error_message = "the evals role may only write the golden_pr and redteam ledger suites"
+    error_message = "a PR-role grant on * is a list call, or a create that must carry the Project=quickread-pr tag"
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.evals.policy).Statement :
+      try(s.Condition.StringEquals["iam:PermissionsBoundary"], "") == aws_iam_policy.pr_boundary.arn
+      if length(setintersection(flatten([s.Action]), ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary", "iam:AttachRolePolicy"])) > 0
+    ])
+    error_message = "the PR role may create or change a role only with the boundary in place"
+  }
+  assert {
+    condition = !anytrue([
+      for a in flatten([for s in jsondecode(aws_iam_role_policy.evals.policy).Statement : flatten([s.Action])]) :
+      a == "*" || a == "iam:*" || strcontains(a, "PermissionsBoundary") && a != "iam:PutRolePermissionsBoundary" || can(regex("^iam:.*Policy(Version)?$", a)) && !contains(["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy"], a)
+    ])
+    error_message = "the PR role cannot remove a boundary or touch managed policies (the boundary itself)"
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.evals.policy).Statement :
+      try(s.Condition.StringEquals["aws:ResourceTag/Project"], "") == "quickread-pr" || try(s.Condition.Null["aws:ResourceTag/Project"], "") == "true"
+      if contains(flatten([s.Resource]), "arn:aws:bedrock:*:123456789012:guardrail/*")
+    ])
+    error_message = "guardrail ids are random: the PR role may only act on guardrails tagged (or being tagged) as pull-request ones"
+  }
+  assert {
+    condition = (!anytrue([for s in jsondecode(aws_iam_policy.pr_boundary.policy).Statement : anytrue([for a in flatten([s.Action]) : startswith(a, "iam:") || strcontains(a, "*")])])
+      && alltrue([for s in jsondecode(aws_iam_policy.pr_boundary.policy).Statement : alltrue([for r in flatten([s.Resource]) : !can(regex("table/quickread$|bucket/quickread-memory|secret:", r))])])
+    && !startswith(aws_iam_policy.pr_boundary.name, "quickread-pr-"))
+    error_message = "the boundary grants no IAM or wildcard actions, nothing of production's data, and is out of the PR role's reach"
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.evals.policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : strcontains(r, "/ledger/suite=golden_pr/") || strcontains(r, "/ledger/suite=redteam/") || strcontains(r, "quickread-pr-") || strcontains(r, "/quickread/pr/")])
+      if contains(flatten([s.Action]), "s3:PutObject") || contains(flatten([s.Action]), "s3:*")
+    ])
+    error_message = "the PR role may only write its two ledger suites, pull-request buckets and pull-request state"
   }
 }

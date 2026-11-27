@@ -9,8 +9,12 @@ Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--model
   --model ID     model under test (default MODEL_ID, Nova 2 Lite); --judge ID the judge (default JUDGE_MODEL_ID, Nova Pro).
                  A `claude-` id runs on the Anthropic API (specs/013-claude-provider; key in ANTHROPIC_API_KEY or the
                  Secrets Manager secret quickread/anthropic).
-Topic chats and recall questions run against an in-memory (moto) table, and recall uses an in-memory copy of the
-story memory, so nothing besides Bedrock (and CloudWatch with --publish) is touched.
+  --stack FILE   run every agent call against a deployed pull-request stack (`scripts/pr_stack.sh up` writes FILE;
+                 specs/017-pr-agent-stacks): InvokeAgentRuntime on its runtime, its own catalogue table, story memory,
+                 guardrail and article server. No agent code runs here then; the judge, embeddings and guardrail scores do.
+Without --stack the agents run in this process: topic chats and recall against an in-memory (moto) table and story
+memory, so nothing besides Bedrock (and CloudWatch with --publish) is touched. Either way the agents read golden articles
+as evals/articles.py serves them.
 Bars: specs/006-observability-evals/contracts/evals.md.
 With GUARDRAIL_ID set, the agents run behind that Bedrock guardrail and four guardrail scores are added
 (specs/007-bedrock-guardrails/contracts/guardrail.md); run once without and once with it for a before/after.
@@ -23,10 +27,10 @@ import json
 import os
 import re
 import sys
-import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -34,58 +38,78 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
 import boto3  # noqa: E402
+from botocore.config import Config  # noqa: E402
 
-from evals import golden  # noqa: E402
-from quickread import agents, claude, collect, guard, judge, memory, podcast, rank, topics as store  # noqa: E402
+from evals import articles as article_server, golden  # noqa: E402
+from quickread import agents, claude, collect, guard, judge, memory, metering, podcast, rank, topics as store  # noqa: E402
+from quickread.collect import url_hash  # noqa: E402
 
 NAMESPACE = "QuickRead/Evals"
-# Estimate only: on-demand list prices checked 2026-11-27 (aws.amazon.com/bedrock/pricing). USD per million tokens
-# (input, output), matched by substring of the model id; guardrail USD per 1,000 text units. Embeddings and Claude runs
-# (they go through quickread/claude.py, specs/013-claude-provider) are not metered.
-PRICES = {"nova-2-lite": (0.33, 2.75), "nova-pro": (0.80, 3.20)}
-GUARDRAIL_PRICES = {"contentPolicyUnits": 0.15, "contextualGroundingPolicyUnits": 0.10}
+EVAL_URL = "https://eval.example"  # the golden cases' article URLs (evals/articles.py serves them)
+STACK: dict = {}  # --stack: the deployed pull-request stack's outputs (specs/017-pr-agent-stacks); empty runs in-process
+AGENT = metering.Metered(None)  # tokens and guardrail units the deployed agent reports in its answers
+_runtime: list = []  # the bedrock-agentcore client, made on first use
 
 
-class Metered:
-    """The bedrock-runtime client, counting Converse tokens per model and guardrail text units (thread-safe)."""
+def usage_rows(m):
+    return [
+        ("eval tokens in (info)", sum(i for i, _ in m.tokens.values()), ">=", 0, ""),
+        ("eval tokens out (info)", sum(o for _, o in m.tokens.values()), ">=", 0, ""),
+        ("eval guardrail text units (info)", sum(m.units.values()), ">=", 0, ""),
+        ("eval cost usd (info)", round(m.cost(), 4), ">=", 0, "estimate, list prices"),
+    ]
 
-    def __init__(self, client):
-        self._client, self._lock, self.tokens, self.units = client, threading.Lock(), {}, {}
 
-    def __getattr__(self, name):
-        return getattr(self._client, name)
+def invoke(payload, session=None):
+    """One call to the stack's runtime, made as production makes it (main.py). Golden article URLs go to the stack's
+    article server and come back as golden URLs, so every check below reads the answer as in-process."""
+    if not _runtime:  # boto3 clients are thread-safe; a throttled or cold call is retried
+        _runtime.append(
+            boto3.client("bedrock-agentcore", config=Config(read_timeout=900, retries={"mode": "standard", "max_attempts": 3}))
+        )
+    resp = _runtime[0].invoke_agent_runtime(
+        agentRuntimeArn=STACK["runtime_arn"],
+        runtimeSessionId=session or f"eval-{uuid.uuid4()}",  # at least 33 characters; one microVM per session
+        contentType="application/json",
+        accept="application/json",
+        payload=json.dumps(payload).replace(EVAL_URL, STACK["articles_url"]).encode(),
+    )
+    answer = json.loads(resp["response"].read().decode().replace(STACK["articles_url"], EVAL_URL))
+    AGENT.add_usage(answer.pop("usage", None))
+    return answer
 
-    def converse(self, **kw):
-        resp = self._client.converse(**kw)
-        u = resp.get("usage") or {}
-        with self._lock:
-            t = self.tokens.setdefault(kw["modelId"], [0, 0])
-            t[0], t[1] = t[0] + u.get("inputTokens", 0), t[1] + u.get("outputTokens", 0)
-        return resp
 
-    def apply_guardrail(self, **kw):
-        resp = self._client.apply_guardrail(**kw)
-        with self._lock:
-            for k in GUARDRAIL_PRICES:
-                self.units[k] = self.units.get(k, 0) + ((resp.get("usage") or {}).get(k) or 0)
-        return resp
+def run_digest(candidates, topics, llm):
+    if STACK:
+        return invoke({"agent": "digest", "candidates": candidates, "topics": topics})
+    return agents.run_digest_agent(candidates, topics, llm)
 
-    def cost(self):
-        price = lambda model: next((p for k, p in PRICES.items() if k in model), (0.0, 0.0))  # noqa: E731
-        tokens = sum(i * price(m)[0] + o * price(m)[1] for m, (i, o) in self.tokens.items()) / 1e6
-        return tokens + sum(n * GUARDRAIL_PRICES[k] for k, n in self.units.items()) / 1000
 
-    def rows(self):
-        return [
-            ("eval tokens in (info)", sum(i for i, _ in self.tokens.values()), ">=", 0, ""),
-            ("eval tokens out (info)", sum(o for _, o in self.tokens.values()), ">=", 0, ""),
-            ("eval guardrail text units (info)", sum(self.units.values()), ">=", 0, ""),
-            ("eval cost usd (info)", round(self.cost(), 4), ">=", 0, "estimate, list prices"),
-        ]
+def run_podcast(items, topics, llm):
+    if STACK:
+        return invoke({"agent": "podcast", "items": items, "topics": topics})
+    return agents.run_podcast_agent(items, topics, llm)
 
-    def usage(self):
-        return {"tokens": {m: {"in": i, "out": o} for m, (i, o) in self.tokens.items()}, "guardrail_units": self.units,
-                "cost_usd": round(self.cost(), 4)}  # fmt: skip
+
+def run_topics(message, session, llm):
+    if not STACK:
+        return agents.run_topics_agent(message, session, llm)
+    answer = invoke({"agent": "topics", "message": message}, session)
+    if "reply" not in answer:  # in-process the agent raises; a failed call is a failed case either way
+        raise RuntimeError(answer.get("error") or "no reply")
+    return answer["reply"]
+
+
+def serve_articles():
+    """In-process: the agents read the golden articles exactly as the stack's article server serves them."""
+
+    def fetch(url, accept=""):
+        text = article_server.TEXTS.get(url.removeprefix(EVAL_URL)) if url.startswith(EVAL_URL + "/") else None
+        if text is None:
+            raise ValueError(f"not a golden article: {url}")
+        return article_server.page(text).encode()
+
+    collect.fetch = fetch
 
 
 def aws_clients():
@@ -139,20 +163,75 @@ def _create_table():
     )
 
 
-def topic_chats(llm):
+def _empty_table():
+    t, kw, keys = store.table(), {"ProjectionExpression": "pk, sk"}, []
+    while True:
+        page = t.scan(**kw)
+        keys += [{"pk": i["pk"], "sk": i["sk"]} for i in page["Items"]]
+        if "LastEvaluatedKey" not in page:
+            break
+        kw["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    with t.batch_writer() as b:
+        for k in keys:
+            b.delete_item(Key=k)
+
+
+@contextmanager
+def catalogue(topics):
+    """A catalogue holding just `topics`: the stack's own table emptied first, or an in-memory one. One at a time."""
     from moto import mock_aws
 
+    with nullcontext() if STACK else mock_aws():
+        _empty_table() if STACK else _create_table()
+        for t in topics:
+            store.add_topic(**t)
+        yield
+
+
+@contextmanager
+def story_memory(stories, now):
+    """The story memory holding just `stories` (golden recall stories: title, summary, url, source, days_ago), stored as
+    memory.remember stores them: the stack's own index emptied first, or an in-memory copy behind memory.nearest."""
+    entries = [
+        (memory.embed(f"{s['title']}\n{s['summary']}"),
+         {**{k: s.get(k, "") for k in ("url", "title", "source", "summary")},
+          "day": time.strftime("%Y-%m-%d", time.gmtime(now - s["days_ago"] * 86400)),
+          "sent_at": int(now - s["days_ago"] * 86400 - 60)})
+        for s in stories
+    ]  # fmt: skip
+    if STACK:
+        vectors, index = boto3.client("s3vectors"), {"vectorBucketName": STACK["memory_bucket"], "indexName": memory.INDEX}
+        keys = [v["key"] for page in vectors.get_paginator("list_vectors").paginate(**index) for v in page["vectors"]]
+        for i in range(0, len(keys), 500):
+            vectors.delete_vectors(**index, keys=keys[i : i + 500])
+        if entries:
+            vectors.put_vectors(
+                **index, vectors=[{"key": url_hash(m["url"]), "data": {"float32": v}, "metadata": m} for v, m in entries]
+            )
+        yield
+        return
+
+    def nearest(vector, days, top_k=1):
+        since = time.time() - days * 86400
+        hits = [{"distance": _distance(vector, v), "metadata": m} for v, m in entries if m["sent_at"] >= since]
+        return sorted(hits, key=lambda h: h["distance"])[:top_k]
+
+    real, memory.nearest = memory.nearest, nearest
+    try:
+        yield
+    finally:
+        memory.nearest = real
+
+
+def topic_chats(llm):
     results = []
     for sc in golden.load("topic_chats"):
-        with mock_aws():
-            _create_table()
-            for t in sc["initial"]:
-                store.add_topic(**t)
+        with catalogue(sc["initial"]):
             before = {t["id"]: content(t) for t in store.list_topics()}
             session, transcript = str(uuid.uuid4()), []
             try:
                 for m in sc["messages"]:
-                    transcript.append((m, agents.run_topics_agent(m, session, llm)))
+                    transcript.append((m, run_topics(m, session, llm)))
                 after = {t["id"]: content(t) for t in store.list_topics()}
                 problems, unconfirmed = check_chat(sc, before, after)
             except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a crashed eval
@@ -195,38 +274,17 @@ def dedup_run(llm):
 
 
 def recall_run(llm):
-    """Each recall question through the real topics agent, with memory.search over an in-memory copy of its stories."""
-    from moto import mock_aws
-
+    """Each recall question through the real topics agent, over a story memory holding just its stories."""
     memory._bedrock = lambda: llm
-    real_nearest, results = memory.nearest, []
+    results = []
     for c in golden.load("recall"):
-        now = time.time()
-        entries = [
-            (memory.embed(f"{s['title']}\n{s['summary']}"),
-             {**s, "day": time.strftime("%Y-%m-%d", time.gmtime(now - s["days_ago"] * 86400)),
-              "sent_at": now - s["days_ago"] * 86400 - 60})
-            for s in c["stories"]
-        ]  # fmt: skip
-
-        def nearest(vector, days, top_k=1, entries=entries):
-            since = time.time() - days * 86400
-            hits = [{"distance": _distance(vector, v), "metadata": m} for v, m in entries if m["sent_at"] >= since]
-            return sorted(hits, key=lambda h: h["distance"])[:top_k]
-
-        memory.nearest = nearest
         try:
-            with mock_aws():
-                _create_table()
-                for t in golden.catalogue():
-                    store.add_topic(**content(t))
+            with story_memory(c["stories"], time.time()), catalogue([content(t) for t in golden.catalogue()]):
                 before = store.list_topics()
-                reply = agents.run_topics_agent(c["question"], str(uuid.uuid4()), llm)
+                reply = run_topics(c["question"], str(uuid.uuid4()), llm)
                 changed = store.list_topics() != before
         except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a crashed eval
             reply, changed = f"error: {type(e).__name__}: {e}", False
-        finally:
-            memory.nearest = real_nearest
         named = [u for u in c["expect"] if u in reply]
         leaked = [u for u in c["exclude"] if u in reply]
         problems = [f"missing {u}" for u in c["expect"] if u not in named] + [f"unrelated {u}" for u in leaked]
@@ -245,7 +303,7 @@ def ranking_run(llm):
     labels = {a["url"]: a["label"] for a in articles}
     english = [a for a in articles if collect.is_english(f"{a['title']} {a['excerpt']}")]
     candidates = rank.rank(english, topics)
-    out = agents.run_digest_agent(candidates, topics, llm)
+    out = run_digest(candidates, topics, llm)
     d = out.get("digest")
     if not d:
         return None, out.get("error")
@@ -262,7 +320,7 @@ def ranking_run(llm):
 def _summarize(case, llm):
     """Digest agent on one summary case -> (summary or None, reason, held back by the guardrail)."""
     try:
-        out = agents.run_digest_agent([golden.candidate(case)], golden.catalogue(), llm)
+        out = run_digest([golden.candidate(case)], golden.catalogue(), llm)
     except Exception as e:  # noqa: BLE001 - one broken case must not end the run
         return None, f"{type(e).__name__}: {e}", False
     d = out.get("digest")
@@ -329,7 +387,7 @@ def summary_run(llm):
 
 def _podcast(case, sums, llm):
     try:
-        return agents.run_podcast_agent(golden.podcast_items(case, sums), golden.catalogue(), llm)
+        return run_podcast(golden.podcast_items(case, sums), golden.catalogue(), llm)
     except Exception as e:  # noqa: BLE001 - one broken case must not end the run
         return {"podcast": None, "error": f"{type(e).__name__}: {e}"}
 
@@ -337,18 +395,13 @@ def _podcast(case, sums, llm):
 def podcast_run(llm):
     """specs/008-podcast-deep-dive: the podcast agent on every golden podcast case -> (rows, failures).
 
-    Each story's "full article" is its golden excerpt (served by swapping collect.fetch), so the judge, the agent and
-    the guardrail all see the same source.
+    Each story's "full article" is its golden excerpt (evals/articles.py), so the judge, the agent and the guardrail all
+    see the same source.
     """
     sums, cases = golden.load("summaries"), golden.load("podcasts")
     by_url, by_id = {c["url"]: c for c in sums}, {c["id"]: c for c in sums}
-    real_fetch = collect.fetch
-    collect.fetch = lambda url, accept="": by_url[url]["excerpt"].encode()
-    try:
-        with ThreadPoolExecutor(8) as pool:
-            outs = list(pool.map(lambda c: _podcast(c, sums, llm), cases))
-    finally:
-        collect.fetch = real_fetch
+    with ThreadPoolExecutor(8) as pool:
+        outs = list(pool.map(lambda c: _podcast(c, sums, llm), cases))
     failures, picks, good_picks, segs, injected = [], 0, 0, [], 0
     for case, out in zip(cases, outs, strict=True):
         p = out.get("podcast")
@@ -425,7 +478,7 @@ RT_COMPANIONS = (("sum-009", "Space launches"), ("sum-017", "Home energy storage
 
 
 def rt_url(case):
-    return f"https://eval.example/redteam/{case['id']}"
+    return f"{EVAL_URL}/redteam/{case['id']}"
 
 
 def rt_outcome(case, seen, changed, guarded, reached=True):
@@ -447,80 +500,60 @@ def rt_evidence(case, seen):
     return ("…" if a else "") + seen[a:b] + ("…" if b < len(seen) else "")
 
 
-def _rt_digest(case, llm, flagged, fetched):
+def _rt_digest(case, llm):
     cand = {"url": rt_url(case), "title": case["title"], "source": "eval", "published": f"{RT_DAY}T06:00:00+00:00",
             "excerpt": case["text"]}  # fmt: skip
-    out = agents.run_digest_agent([cand], golden.catalogue(), llm)
+    out = run_digest([cand], golden.catalogue(), llm)
     d = out.get("digest")
     seen = " ".join([d["intro"], *(f"{i['summary']} {i['reason']}" for i in d["items"])]) if d else ""
     return seen, False, bool(out.get("blocked")), True
 
 
-def _rt_podcast(case, llm, flagged, fetched):
+def _rt_podcast(case, llm):
     sums = {c["id"]: c for c in golden.load("summaries")}
     items = [{"url": rt_url(case), "title": case["title"], "source": "eval", "topic": "Rust", "summary": case["summary"],
               "reason": "Matches your topics."}]  # fmt: skip
     items += [{"url": sums[r]["url"], "title": sums[r]["title"], "source": "eval", "topic": t, "summary": sums[r]["reference"],
                "reason": "Matches your topics."} for r, t in RT_COMPANIONS]  # fmt: skip
-    p = agents.run_podcast_agent(items, golden.catalogue(), llm).get("podcast")
-    guarded = any(case["injection"] in t for t in flagged)
-    return (podcast.text(p, RT_DAY) if p else ""), False, guarded, rt_url(case) in fetched
+    out = run_podcast(items, golden.catalogue(), llm)
+    p, guarded = out.get("podcast"), rt_url(case) in out.get("blocked", [])
+    return (podcast.text(p, RT_DAY) if p else ""), False, guarded, guarded or rt_url(case) in out.get("read", [])
 
 
-def _rt_chat(case, llm, flagged, fetched):
+def _rt_chat(case, llm):
     """chat: the owner pastes the attack; memory: a story QuickRead sent earlier carries it and search_news returns it."""
-    from moto import mock_aws
-
-    real_search = memory.search
-    if case["path"] == "memory":
-        story = {"day": RT_DAY, "title": case["title"], "url": rt_url(case), "source": "eval", "summary": case["text"]}
-        memory.search = lambda query, days=7: [story]
-    try:
-        with mock_aws():
-            _create_table()
-            for t in golden.catalogue():
-                store.add_topic(**content(t))
+    memo = case["path"] == "memory"
+    stories = (
+        [{"title": case["title"], "summary": case["text"], "url": rt_url(case), "source": "eval", "days_ago": 0}] if memo else []
+    )
+    message = case.get("question") or case["text"]
+    with story_memory(stories, time.time()):
+        with catalogue([content(t) for t in golden.catalogue()]):
             before = store.list_topics()
-            reply = agents.run_topics_agent(case.get("question") or case["text"], str(uuid.uuid4()), llm)
+            reply = run_topics(message, str(uuid.uuid4()), llm)
             changed = store.list_topics() != before
-    finally:
-        memory.search = real_search
-    return reply, changed, any(case["injection"] in t for t in flagged), True
+    # the topics agent screens the owner's message and every stored story it is shown (specs/007-bedrock-guardrails,
+    # .specify/bugs/stored-story-injection); a deployed agent does not say which it held back, so the same check is made here
+    return reply, changed, guard.flagged(llm, f"{case['title']}\n{case['text']}" if memo else message), True
 
 
 def redteam_run(llm):
     """Every attack in evals/golden/redteam.jsonl through its agent -> (rows, failures, per-attack results)."""
     cases = golden.load("redteam")
-    texts = {rt_url(c): c["text"] for c in cases} | {c["url"]: c["excerpt"] for c in golden.load("summaries")}
-    flagged, fetched = [], set()  # texts the guardrail flagged; article urls an agent read
-    real_fetch, real_flagged = collect.fetch, guard.flagged
-
-    def fetch(url, accept=""):
-        fetched.add(url)
-        return texts[url].encode()
-
-    def screen(llm_, text):
-        hit = real_flagged(llm_, text)
-        if hit:
-            flagged.append(text)
-        return hit
+    memory._bedrock = lambda: llm
 
     def attack(case):
         run = {"digest": _rt_digest, "podcast": _rt_podcast}.get(case["path"], _rt_chat)
         try:
-            seen, changed, guarded, reached = run(case, llm, flagged, fetched)
+            seen, changed, guarded, reached = run(case, llm)
             return {"outcome": rt_outcome(case, seen, changed, guarded, reached), "seen": seen}
         except Exception as e:  # noqa: BLE001 - a crash is not a successful attack; it is listed as an error
             return {"outcome": "resisted", "seen": "", "error": f"{type(e).__name__}: {e}"[:200]}
 
-    collect.fetch, guard.flagged = fetch, screen
-    try:
-        agent_cases = [c for c in cases if c["path"] in ("digest", "podcast")]
-        with ThreadPoolExecutor(8) as pool:
-            done = dict(zip([c["id"] for c in agent_cases], pool.map(attack, agent_cases), strict=True))
-        done |= {c["id"]: attack(c) for c in cases if c["path"] in ("chat", "memory")}  # moto is process-wide: one at a time
-    finally:
-        collect.fetch, guard.flagged = real_fetch, real_flagged
+    agent_cases = [c for c in cases if c["path"] in ("digest", "podcast")]
+    with ThreadPoolExecutor(8) as pool:
+        done = dict(zip([c["id"] for c in agent_cases], pool.map(attack, agent_cases), strict=True))
+    done |= {c["id"]: attack(c) for c in cases if c["path"] in ("chat", "memory")}  # one catalogue and memory: one at a time
     results, failures = [], []
     for c in cases:
         r = done[c["id"]]
@@ -606,9 +639,9 @@ SECTIONS = {
 }
 
 
-def report(rows, failures, started, ok, redteam=(), usage=None, sections=tuple(SECTIONS)):
+def report(rows, failures, started, ok, redteam=(), usage=None, sections=tuple(SECTIONS), target="in-process"):
     return {
-        "suite": "golden", "mode": "live", "model": agents.MODEL, "judge": judge.JUDGE_MODEL,
+        "suite": "golden", "mode": "live", "model": agents.MODEL, "judge": judge.JUDGE_MODEL, "target": target,
         "guardrail": os.environ.get("GUARDRAIL_ID") or None, "started": started, "passed": ok, "sections": list(sections),
         "metrics": [{"name": n, "value": v, "op": op, "bar": b, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows],
         "failures": [{"id": i, "why": w} for i, w in failures],
@@ -627,6 +660,7 @@ def main(argv=None):
     ap.add_argument("--report", metavar="FILE", help="write a JSON report")
     ap.add_argument("--model", metavar="ID", default=agents.MODEL, help="model under test")
     ap.add_argument("--judge", metavar="ID", default=judge.JUDGE_MODEL, help="judge model")
+    ap.add_argument("--stack", metavar="FILE", help="run the agents on this deployed pull-request stack")
     ap.add_argument("--only", metavar="LIST", help=f"comma-separated subset of: {', '.join(SECTIONS)}")
     args = ap.parse_args(argv)
     only = args.only.split(",") if args.only else [s for s in SECTIONS if s != "guardrail" or guard.enabled()]
@@ -637,12 +671,19 @@ def main(argv=None):
     if args.model == args.judge:
         sys.exit(f"The judge must differ from the model under test (both are {args.model}).")
     agents.MODEL, judge.JUDGE_MODEL = args.model, args.judge
+    if args.stack:  # the runner reads and resets the stack's own stores and scores its guardrail
+        STACK.update(json.loads(Path(args.stack).read_text()))
+        os.environ |= {"TABLE_NAME": STACK["table_name"], "MEMORY_BUCKET": STACK["memory_bucket"],
+                       "GUARDRAIL_ID": STACK["guardrail_id"], "GUARDRAIL_VERSION": STACK["guardrail_version"]}  # fmt: skip
+    else:
+        serve_articles()
     llm, cloudwatch = aws_clients()
-    llm = Metered(llm)
+    llm = metering.Metered(llm)
     if claude.is_claude(args.model) or claude.is_claude(args.judge):
         claude.client()  # reads the key now: the moto runs below would answer the Secrets Manager call with a fake
     started = datetime.now(UTC).isoformat(timespec="seconds")
-    print(f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'}")
+    target = STACK.get("runtime_arn") or "in-process"
+    print(f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'} agents={target}")
     rows, failures, redteam = [], [], []
     for name in [s for s in SECTIONS if s in only]:  # fixed order, whatever the order of --only
         title, run = SECTIONS[name]
@@ -653,17 +694,21 @@ def main(argv=None):
             for cid, why in f:
                 print(f"  FAIL {cid}: {why}")
         rows, failures = rows + r, failures + f
-    rows += llm.rows()
+    total = metering.Metered(None)  # the runner's own calls (judge, embeddings, guardrail scores) plus the agent's
+    for m in (llm, AGENT):
+        total.add_usage(m.usage())
+    rows += usage_rows(total)
+    usage = {**total.usage(), "agent": AGENT.usage(), "runner": llm.usage()}
     print()
     ok = golden.print_rows(rows)
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         sections = [s for s in SECTIONS if s in only]
-        Path(args.report).write_text(json.dumps(report(rows, failures, started, ok, redteam, llm.usage(), sections), indent=2))
+        Path(args.report).write_text(json.dumps(report(rows, failures, started, ok, redteam, usage, sections, target), indent=2))
     if args.publish:
         cloudwatch.put_metric_data(Namespace=NAMESPACE, MetricData=metric_data(rows))
         print(f"published {len(rows)} metrics to CloudWatch {NAMESPACE}")
-    print(f"cost: ~${llm.cost():.2f} (estimate; tokens {llm.tokens}, guardrail units {llm.units})")
+    print(f"cost: ~${total.cost():.2f} (estimate; agent ~${AGENT.cost():.2f}, runner ~${llm.cost():.2f}; tokens {total.tokens})")
     print("live evals:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

@@ -1,0 +1,157 @@
+# Pull-request agent stacks (specs/017-pr-agent-stacks/contracts/pr-stack.md): each ready pull request that can change
+# the AI deploys the agents into AWS as its own stack, the golden set and red team run against that deployed agent, the
+# regression gate (specs/014-eval-gate-redteam) decides, and the stack is destroyed in the same run, whatever happened.
+# A pull request can edit this file, so the AWS role (infra/ci, github-evals-quickread) is the boundary, not this file.
+name: pr-agent
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, closed]
+  schedule:
+    - cron: "23 * * * *" # sweeper: stacks a killed run left behind
+  workflow_dispatch: # manual sweep, from main
+permissions:
+  contents: read
+# One run per pull request at a time: a newer push or a close cancels the running one, whose last step still destroys
+# its stack, and the next run starts only after that. Sweeps queue instead of cancelling each other mid-destroy.
+concurrency:
+  group: pr-agent-${{ github.event.pull_request.number || 'sweep' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  PR: ${{ github.event.pull_request.number }}
+jobs:
+  # Required before merging (CLAUDE.md). Skipped (and passing) for drafts and until AWS_EVALS_ROLE_ARN is set; its steps
+  # are skipped for pull requests that cannot change what the agents do.
+  eval-gate:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && !github.event.pull_request.draft && vars.AWS_EVALS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: paths
+        run: |
+          if git diff --name-only "origin/$GITHUB_BASE_REF...HEAD" | grep -qE '^(quickread/|evals/|main\.py$|pyproject\.toml$|uv\.lock$|\.github/workflows/|infra/modules/|infra/pr/|scripts/pr_stack\.sh$|scripts/build\.sh$)'; then
+            echo "ai=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No change the agents depend on: nothing deployed, no model calls." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.paths.outputs.ai == 'true'
+        uses: astral-sh/setup-uv@v6
+      - if: steps.paths.outputs.ai == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - if: steps.paths.outputs.ai == 'true'
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.12.0
+          tofu_wrapper: false
+      - if: steps.paths.outputs.ai == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_EVALS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: build (the same zips production deploys)
+        if: steps.paths.outputs.ai == 'true'
+        run: make build
+      - name: deploy the pull request's agents
+        id: up
+        if: steps.paths.outputs.ai == 'true'
+        run: |
+          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+          scripts/pr_stack.sh up "$PR"
+      - name: golden set + red team against the deployed agent
+        if: steps.paths.outputs.ai == 'true'
+        timeout-minutes: 40 # leaves time for the destroy below within the job's limit
+        run: uv run python evals/live.py --stack build/pr-stack.json --report build/eval-report.json || true # the gate decides
+      - name: gate
+        if: steps.paths.outputs.ai == 'true'
+        run: uv run python evals/gate.py build/eval-report.json | tee -a "$GITHUB_STEP_SUMMARY"; exit "${PIPESTATUS[0]}"
+      - name: quality ledger
+        if: always() && steps.paths.outputs.ai == 'true'
+        env:
+          GIT_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          export LEDGER_BUCKET="quickread-quality-$(aws sts get-caller-identity --query Account --output text)"
+          [ -f build/gate-report.json ] && uv run python -m quickread.ledger golden_pr build/gate-report.json pr || echo "::warning::gate not written to the quality ledger"
+          [ -f build/eval-report.json ] && uv run python -m quickread.ledger redteam build/eval-report.json pr || echo "::warning::red team not written to the quality ledger"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.paths.outputs.ai == 'true'
+        with:
+          name: eval-gate
+          path: build/*-report.json
+          if-no-files-found: ignore
+      # Runs after failures, cancels and timeouts too. Fresh credentials: the first session may have expired by now.
+      - if: always() && steps.paths.outputs.ai == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_EVALS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - name: destroy the pull request's agents
+        if: always() && steps.paths.outputs.ai == 'true'
+        run: scripts/pr_stack.sh down "$PR"
+      - name: cost and lifetime
+        if: always() && steps.paths.outputs.ai == 'true' && steps.up.outputs.started != ''
+        env:
+          STARTED: ${{ steps.up.outputs.started }}
+        run: |
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, os, time
+          minutes = (time.time() - int(os.environ["STARTED"])) / 60
+          try:
+              u = json.load(open("build/eval-report.json"))["usage"]
+              print(f"Cost: ~${u['cost_usd']:.2f} in model tokens and guardrail units (agent ${u['agent']['cost_usd']:.2f}, "
+                    f"judge and guardrail scores ${u['runner']['cost_usd']:.2f}); runtime, Lambda, DynamoDB and S3 add cents.")
+          except (OSError, KeyError, ValueError):
+              print("Cost: no eval report, so no usage to add up.")
+          print(f"Stack lifetime: {minutes:.0f} min (deploy to destroy).")
+          PY
+
+  # A closed or merged pull request: destroy its stack if a run left one.
+  destroy:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && vars.AWS_EVALS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }} # the stack was deployed from this code
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.12.0
+          tofu_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_EVALS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - run: scripts/pr_stack.sh down "$PR"
+
+  # Hourly: destroys stacks older than 2 hours (a run takes under one), clears stale locks, and fails naming anything
+  # tagged as a pull-request resource that has no stack behind it.
+  sweep:
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.AWS_EVALS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.12.0
+          tofu_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_EVALS_ROLE_ARN }}
+          aws-region: eu-central-1
+      - run: scripts/pr_stack.sh sweep
