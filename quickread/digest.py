@@ -210,7 +210,7 @@ def mark_sent(urls):
 def send(subject, html_body, text):
     addr = os.environ["EMAIL"]
     boto3.client("ses").send_email(
-        Source=addr,
+        Source=os.environ["SENDER"],  # quickread@<domain>: DKIM and SPF align, unlike the owner's gmail (specs/009)
         Destination={"ToAddresses": [addr]},
         Message={
             "Subject": {"Data": subject, "Charset": "UTF-8"},

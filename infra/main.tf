@@ -317,18 +317,16 @@ locals {
         TIMEZONE       = var.timezone
         MEMORY_BUCKET  = aws_s3vectors_vector_bucket.memory.vector_bucket_name
         BEDROCK_REGION = var.bedrock_region
-        # rating links in the email (specs/007-digest-feedback): the web URL is looked up by name at send time, because
-        # referencing aws_lambda_function_url.web here is a cycle through this for_each resource
-        WEB_FUNCTION  = "quickread-web"
-        WEB_SECRET_ID = aws_secretsmanager_secret.web.id
-        AUDIO_BUCKET  = aws_s3_bucket.audio.id
+        SENDER         = local.sender
+        WEB_URL        = local.web_url # rating and listen links in the email (specs/009-custom-domain)
+        WEB_SECRET_ID  = aws_secretsmanager_secret.web.id
+        AUDIO_BUCKET   = aws_s3_bucket.audio.id
       }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
-        { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn] },
+        { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn, aws_sesv2_email_identity.domain.arn] },
         { actions = ["s3vectors:QueryVectors", "s3vectors:GetVectors", "s3vectors:PutVectors"], resources = [aws_s3vectors_index.stories.index_arn] },
         { actions = ["bedrock:InvokeModel"], resources = [local.embed_model] },
-        { actions = ["lambda:GetFunctionUrlConfig"], resources = ["${format(local.arn_pfx, "lambda")}:function:quickread-web"] },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         local.invoke_runtime,
         # audio digest: Polly synthesis tasks have no resource ARN; Polly writes the MP3 with this role's s3:PutObject

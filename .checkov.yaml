@@ -36,3 +36,12 @@ skip-check:
   - CKV2_AWS_57
   # 30 days of logs is enough for a personal digest; a year multiplies log storage for no use.
   - CKV_AWS_338
+  # CloudFront in front of the web view (specs/009-custom-domain/research.md R2, R3, R7): a pass-through front door
+  # for one user; the app keeps its own sign-in, CSRF guard and security headers.
+  - CKV_AWS_86   # access logging: the web Lambda's logs and traces and the hourly canary already show failures
+  - CKV_AWS_68   # WAF: from about $5/month for a password-protected single-user app
+  - CKV2_AWS_47  # WAF Log4j rule set: no WAF (above); the app is Python
+  - CKV_AWS_310  # origin failover: there is one origin (the function URL) to fail over to
+  - CKV_AWS_305  # default root object: the Lambda serves / itself
+  - CKV_AWS_374  # geo restriction: sign-in is the gate; blocking countries adds nothing for a single-user app
+  - CKV2_AWS_32  # response headers policy: the app sets its own CSP and other security headers on every response

@@ -111,7 +111,7 @@ resource "aws_synthetics_canary" "web" {
   run_config {
     timeout_in_seconds = 60
     environment_variables = {
-      WEB_URL       = aws_lambda_function_url.web.function_url
+      WEB_URL       = local.web_url # through the domain, so DNS, certificate and CloudFront are checked too
       WEB_SECRET_ID = aws_secretsmanager_secret.web.id
     }
   }

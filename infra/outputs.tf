@@ -1,5 +1,5 @@
 output "web_url" {
-  value = aws_lambda_function_url.web.function_url
+  value = local.web_url
 }
 
 output "web_secret_id" {

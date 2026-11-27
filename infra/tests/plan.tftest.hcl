@@ -15,6 +15,9 @@ mock_provider "aws" {
   mock_resource "aws_sesv2_email_identity" {
     defaults = { arn = "arn:aws:ses:eu-central-1:123456789012:identity/owner@example.com" }
   }
+  mock_data "aws_route53_zone" {
+    defaults = { zone_id = "Z0TEST" }
+  }
   mock_resource "aws_dynamodb_table" {
     defaults = { arn = "arn:aws:dynamodb:eu-central-1:123456789012:table/quickread" }
   }
@@ -37,7 +40,24 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:sns:eu-central-1:123456789012:quickread-alerts" }
   }
 }
+mock_provider "aws" {
+  alias = "us_east_1"
+  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn = "arn:aws:acm:us-east-1:123456789012:certificate/test"
+      domain_validation_options = [{
+        domain_name = "quickread.example.com", resource_record_name = "_x.quickread.example.com.", resource_record_type = "CNAME", resource_record_value = "_y.acm-validations.aws."
+      }]
+    }
+  }
+}
 mock_provider "random" {}
+
+# Easy DKIM tokens exist only after apply; the DKIM records index them.
+override_resource {
+  target = aws_sesv2_email_identity.domain
+  values = { dkim_signing_attributes = { tokens = ["t1", "t2", "t3"] } }
+}
 mock_provider "awscc" {}
 
 variables {
@@ -46,6 +66,7 @@ variables {
   code_zip   = "tests/fake-code.bin"
   agent_zip  = "tests/fake-code.bin"
   canary_zip = "tests/fake-code.bin"
+  domain     = "example.com"
 }
 
 run "plan" {
@@ -147,9 +168,26 @@ run "plan" {
     error_message = "the web Lambda may write owner ratings only, never topics or digests (specs/007-digest-feedback)"
   }
   assert {
-    condition = (aws_lambda_function.fn["daily"].environment[0].variables.WEB_FUNCTION == aws_lambda_function.fn["web"].function_name
-    && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "lambda:GetFunctionUrlConfig")]))
-    error_message = "the daily Lambda must be able to find the web URL for the email's rating links"
+    condition = (aws_lambda_function.fn["daily"].environment[0].variables.WEB_URL == "https://quickread.example.com/"
+    && aws_synthetics_canary.web.run_config[0].environment_variables.WEB_URL == "https://quickread.example.com/")
+    error_message = "email links and the canary must use the web view's domain (specs/009-custom-domain)"
+  }
+  assert {
+    condition = (aws_cloudfront_distribution.web.aliases == toset(["quickread.example.com"])
+      && one(aws_cloudfront_distribution.web.default_cache_behavior).viewer_protocol_policy == "redirect-to-https"
+      && one(aws_cloudfront_distribution.web.default_cache_behavior).cache_policy_id == "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      && one(aws_cloudfront_distribution.web.default_cache_behavior).origin_request_policy_id == "b689b0a8-53d0-40ab-baf2-68738e2966ac"
+      && one(aws_cloudfront_distribution.web.viewer_certificate).minimum_protocol_version == "TLSv1.2_2021"
+    && one(aws_cloudfront_distribution.web.viewer_certificate).acm_certificate_arn == aws_acm_certificate_validation.web.certificate_arn)
+    error_message = "the web view's front door must be HTTPS-only with a validated certificate and never cache (signed-in pages)"
+  }
+  assert {
+    condition = (aws_lambda_function.fn["daily"].environment[0].variables.SENDER == "quickread@example.com"
+      && aws_route53_record.dmarc.records == toset(["v=DMARC1; p=quarantine"])
+      && aws_sesv2_email_identity_mail_from_attributes.domain.mail_from_domain == "mail.example.com"
+      && length(aws_route53_record.dkim) == 3
+    && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "ses:SendEmail") && length(st.resources) == 2]))
+    error_message = "the digest must be sent from the domain with DKIM, an aligned MAIL FROM and DMARC (specs/009-custom-domain)"
   }
   assert {
     condition = (aws_s3_bucket_public_access_block.audio.block_public_acls && aws_s3_bucket_public_access_block.audio.block_public_policy
