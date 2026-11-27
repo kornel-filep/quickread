@@ -297,3 +297,46 @@ def test_no_podcast_when_late_or_fallback(setup, monkeypatch):
     assert [p["agent"] for p, _ in setup] == ["digest"] and setup.spoken[0].startswith("This is QuickRead")
     text, titles, fell_back = daily.episode("2026-11-27", {"fallback": True, "intro": "i", "items": []}, [], 0)
     assert (titles, fell_back) == ([], True)
+
+
+# ---- quality ledger (specs/010-quality-ledger)
+
+
+def test_ledger_keeps_every_attempt_and_the_run(setup, ledger_bucket, monkeypatch):
+    agent = daily.agents.invoke_runtime
+    tries = [["the segments must cover 2 different topics: segments 0 and 1 are all 'Rust'; …"], []]
+
+    def with_attempts(p, s, t=900):
+        out = agent(p, s)
+        return {**out, "attempts": tries if p["agent"] == "podcast" else [[]]}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", with_attempts)
+    monkeypatch.setattr(daily.feedback, "web_url", lambda: "https://web.example/")
+    daily.handler()
+    pod = ledger_bucket("podcast_check")
+    assert [(r["attempt"], r["passed"], r["codes"]) for r in pod] == [(1, False, ["topic_repeat"]), (2, True, [])]
+    assert pod[0]["prompt_hash"] == daily.ledger.prompt_hash(daily.agents.PODCAST_SYSTEM) and pod[0]["git_sha"] == "abc1234"
+    [dig] = ledger_bucket("digest_check")
+    assert (dig["subject"], dig["attempt"], dig["passed"]) == ("digest", 1, True)
+    [run] = ledger_bucket("run")
+    assert run["passed"] and run["metrics"]["DigestItems"] == 3 and run["metrics"]["PodcastFallback"] == 0
+
+
+def test_ledger_records_a_crashed_podcast_and_a_failed_run(setup, ledger_bucket, monkeypatch):
+    agent = daily.agents.invoke_runtime
+
+    def boom(p, s, t=900):
+        if p["agent"] == "podcast":
+            raise TimeoutError("read timeout")
+        return agent(p, s)
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", boom)
+    daily.handler()
+    [pod] = ledger_bucket("podcast_check")
+    assert (pod["attempt"], pod["codes"], pod["detail"]) == (0, ["error"], "TimeoutError: read timeout")
+    monkeypatch.setattr(daily, "today", lambda: "2026-11-27")
+    monkeypatch.setattr(daily.store, "list_topics", lambda: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        daily.handler()
+    failed = [r for r in ledger_bucket("run") if r["day"] == "2026-11-27"]
+    assert [(r["passed"], r["codes"]) for r in failed] == [(False, ["error"])]

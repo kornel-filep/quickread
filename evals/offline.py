@@ -1,13 +1,16 @@
 """Offline evals (no AWS): the deterministic half of the golden set (evals/golden/), topic-change scenarios and
 adversarial agent output. Bars: specs/006-observability-evals/contracts/evals.md.
 
-Usage: python evals/offline.py   (exits 1 if any metric misses its bar)
+Usage: python evals/offline.py [--report FILE]   (exits 1 if any metric misses its bar; the report feeds the quality
+ledger in CI, specs/010-quality-ledger)
 """
 
+import argparse
 import json
 import os
 import re
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -145,7 +148,11 @@ def integrity():
     return [("golden integrity", 0.0 if problems else 1.0, "==", 1.0, "; ".join(problems[:10]))]
 
 
-def main():
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--report", metavar="FILE", help="write a JSON report (same shape as evals/live.py)")
+    args = ap.parse_args(argv)
+    started = datetime.now(UTC).isoformat(timespec="seconds")
     for k, v in {
         "AWS_ACCESS_KEY_ID": "testing",
         "AWS_SECRET_ACCESS_KEY": "testing",
@@ -155,9 +162,21 @@ def main():
     }.items():
         os.environ[k] = v  # moto only; never touch a real account
     os.environ.pop("AWS_PROFILE", None)
-    ok = golden.print_rows(
-        integrity() + selection() + reference_summaries() + topic_scenarios() + adversarial() + podcast_scripts()
-    )
+    rows = integrity() + selection() + reference_summaries() + topic_scenarios() + adversarial() + podcast_scripts()
+    ok = golden.print_rows(rows)
+    if args.report:
+        metrics = [{"name": n, "value": v, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows]
+        failures = [{"id": n, "why": note} for n, v, op, b, note in rows if note and not golden.passed(v, op, b)]
+        report = {
+            "suite": "golden",
+            "mode": "offline",
+            "started": started,
+            "passed": ok,
+            "metrics": metrics,
+            "failures": failures,
+        }
+        Path(args.report).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.report).write_text(json.dumps(report, indent=2))
     print("offline evals:", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

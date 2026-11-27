@@ -9,7 +9,7 @@ import os
 import random
 import re
 
-from quickread import agents, collect, daily, digest as dg, obs
+from quickread import agents, collect, daily, digest as dg, ledger, obs
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -86,10 +86,14 @@ def handler(event=None, context=None):
     cases = [{"title": it["title"], "excerpt": source_text(it), "key_facts": []} for it in items]
     found = verdicts(agents.client(), cases, [it["summary"] for it in items])
     unsupported = numbers_ok = 0
+    tags = {"model_id": agents.MODEL, "judge_model": JUDGE_MODEL}
+    records = []
     for n, (it, c) in enumerate(zip(items, cases, strict=True)):
         v = found.get(n, {"supported": False, "why": "judge gave no verdict"})
         missing = numbers_missing(it["summary"], f"{c['title']} {c['excerpt']}")
         numbers_ok += not missing
+        codes = (["unsupported"] if not v["supported"] else []) + (["numbers_missing"] if missing else [])
+        records.append({"subject": it["url"], "passed": not codes, "codes": codes, "detail": v.get("why"), **tags})
         if not v["supported"]:
             unsupported += 1
             log.warning("unsupported summary %s: %s", it["url"], str(v.get("why", ""))[:200])
@@ -98,9 +102,12 @@ def handler(event=None, context=None):
 
     judged = len(items)
     faithfulness, numbers = round((judged - unsupported) / judged, 3), round(numbers_ok / judged, 3)
-    obs.emf(
-        {"LiveJudged": judged, "LiveUnsupported": unsupported, "LiveFaithfulness": faithfulness, "LiveNumbersInSource": numbers},
-        units={"LiveFaithfulness": "None", "LiveNumbersInSource": "None"},
-        day=day,
-    )
+    scores = {
+        "LiveJudged": judged,
+        "LiveUnsupported": unsupported,
+        "LiveFaithfulness": faithfulness,
+        "LiveNumbersInSource": numbers,
+    }
+    obs.emf(scores, units={"LiveFaithfulness": "None", "LiveNumbersInSource": "None"}, day=day)
+    ledger.write("live_judge", day, [*records, {"subject": "daily", "score": faithfulness, "metrics": scores, **tags}])
     return {"status": "scored", "day": day, "judged": judged, "faithfulness": faithfulness, "numbers_in_source": numbers}

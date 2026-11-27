@@ -45,6 +45,12 @@ variable "model_id" {
   default = "eu.amazon.nova-2-lite-v1:0"
 }
 
+variable "git_sha" {
+  description = "Commit being deployed; tags quality ledger records. The deploy job sets TF_VAR_git_sha."
+  type        = string
+  default     = ""
+}
+
 variable "bedrock_region" {
   description = "Region of the Bedrock endpoint the agents call."
   type        = string

@@ -55,6 +55,13 @@ the audio is a short deep-dive podcast: a podcast agent picks 2-3 stories from d
 articles and writes a spoken script that says only what the articles say (validated and, with the guardrail, grounded);
 if it fails, Polly reads the digest instead.
 
+Quality ledger (spec: [`specs/010-quality-ledger`](specs/010-quality-ledger/spec.md)): every quality check result is kept
+for good as JSON Lines in a private, versioned S3 bucket: each digest and podcast submit with its failure codes, each
+daily run, each live-judge verdict, each rating, and the offline and live golden evals of every deployed commit, tagged
+with commit, model and prompt hash. Query it in the Athena console (workgroup `quickread`, table
+`quickread_quality.checks`); the saved queries chart first-try pass rate, attempts and fallbacks, failure mix and scores
+by version. CloudWatch keeps the alarms and the dashboard.
+
 ## Commands
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+ (web UI) and, for infrastructure checks, [OpenTofu](https://opentofu.org/).
@@ -65,6 +72,7 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+
 | `make lint` | Only the linters. |
 | `make eval-live` | The golden set against the real agents on Bedrock, with a judge model. Needs AWS credentials. Add `ARGS="--publish --report build/eval-report.json"` to chart the scores in CloudWatch and keep a JSON report. With an `aws login` session, run `eval "$(aws configure export-credentials --format env)"` first (boto3 cannot read that login without `botocore[crt]`). |
 | `make feedback-drafts` | The owner's 👍/👎 ratings as draft golden ranking cases in `build/feedback-drafts.jsonl`, to review and add to the golden set. Needs AWS credentials. |
+| `uv run python scripts/ledger_backfill.py` | One-off: copies CloudWatch metric history, 30 days of check failures from the logs and the stored ratings into the quality ledger. Re-running overwrites. Needs AWS credentials. |
 | `make build` | Builds `build/quickread.zip` (Lambdas, with the web UI) and `build/agent.zip` (AgentCore Runtime, plus ADOT). |
 | `cd web && npm run dev` | The web UI on localhost (API calls need a deployed backend; tests mock them). |
 

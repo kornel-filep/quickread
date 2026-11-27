@@ -386,6 +386,11 @@ data "aws_iam_policy_document" "fn" {
     actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
     resources = ["*"]
   }
+  statement {
+    # quality ledger (specs/010-quality-ledger): every Lambda adds records, none reads or deletes them
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.ledger.arn}/ledger/*"]
+  }
   dynamic "statement" {
     for_each = each.value.statements
     content {
@@ -454,6 +459,10 @@ resource "aws_lambda_function" "fn" {
       TABLE_NAME              = aws_dynamodb_table.main.name
       AGENT_RUNTIME_ARN       = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn
       AWS_LAMBDA_EXEC_WRAPPER = "/opt/otel-instrument"
+      # quality ledger: where records go and the version tags they carry (specs/010-quality-ledger)
+      LEDGER_BUCKET = aws_s3_bucket.ledger.id
+      GIT_SHA       = var.git_sha
+      MODEL_ID      = var.model_id
     })
   }
 

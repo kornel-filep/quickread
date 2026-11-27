@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from quickread import agents, audio, collect, digest as dg, feedback, memory, obs, podcast, rank, topics as store, web
+from quickread import agents, audio, collect, digest as dg, feedback, ledger, memory, obs, podcast, rank, topics as store, web
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -36,6 +36,7 @@ def episode(day, digest, topics, run_started):
     or the digest read aloud when the digest is a fallback, the run is already slow, or the podcast fails."""
     if digest["fallback"] or time.monotonic() - run_started > PODCAST_START_SECONDS:
         return audio.script(digest, day), [], True
+    answer = {}
     try:
         answer = agents.invoke_runtime(
             {"agent": "podcast", "items": digest["items"], "topics": topics}, f"podcast-{day}-{uuid.uuid4()}", PODCAST_TIMEOUT
@@ -44,9 +45,13 @@ def episode(day, digest, topics, run_started):
         script, problems = podcast.validate(answer.get("podcast"), digest["items"], topics)
         if script is None:
             raise ValueError("; ".join(problems if answer.get("podcast") else [answer.get("error") or "no podcast"]))
-    except Exception:  # noqa: BLE001 - the digest read aloud is still worth sending
+    except Exception as e:  # noqa: BLE001 - the digest read aloud is still worth sending
         log.exception("podcast failed; reading the digest instead")
+        answer = answer or {"error": f"{type(e).__name__}: {e}"}  # the runtime call itself failed
         return audio.script(digest, day), [], True
+    finally:
+        tags = {"model_id": agents.MODEL, "prompt_hash": ledger.prompt_hash(agents.PODCAST_SYSTEM)}
+        ledger.write("podcast_check", day, ledger.attempts("podcast", answer, **tags))
     return podcast.text(script, day), [s["title"] for s in script["segments"]], False
 
 
@@ -56,6 +61,9 @@ def handler(event=None, context=None):
         return run(day)
     except Exception as e:
         log.exception("daily run failed")
+        ledger.write(
+            "run", day, [{"subject": "daily", "passed": False, "codes": ["error"], "detail": f"{type(e).__name__}: {e}"}]
+        )
         dg.send(*dg.notice(f"QuickRead {day}: digest failed", f"Today's QuickRead run failed: {type(e).__name__}: {e}"))
         raise
 
@@ -97,6 +105,8 @@ def run(day):
             log.exception("digest agent call failed")
             answer = {"digest": None, "error": f"{type(e).__name__}: {e}"}
         agent_seconds = time.monotonic() - started
+        tags = {"model_id": agents.MODEL, "prompt_hash": ledger.prompt_hash(agents.DIGEST_SYSTEM)}
+        ledger.write("digest_check", day, ledger.attempts("digest", answer, **tags))
         blocked = answer.get("blocked") or []  # specs/007-bedrock-guardrails: never resurface these in the fallback
         digest, problems = (
             dg.validate(answer.get("digest"), candidates, topics)
@@ -131,13 +141,13 @@ def run(day):
     except Exception:  # noqa: BLE001 - the email is out; a missed memory write only weakens tomorrow's dedup
         log.exception("could not remember today's stories")
         memory_errors += 1
-    obs.emf(
-        {"Collected": len(items), "AlreadySent": len(sent), "Repeats": len(repeats), "Candidates": len(candidates),
+    metrics = {"Collected": len(items), "AlreadySent": len(sent), "Repeats": len(repeats), "Candidates": len(candidates),
          "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
          "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
          "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0),
-         "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback)},
-        units={"AgentSeconds": "Seconds"},
-        day=day,
-    )  # fmt: skip
+         "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback)}  # fmt: skip
+    obs.emf(metrics, units={"AgentSeconds": "Seconds"}, day=day)
+    ledger.write(
+        "run", day, [{"subject": "daily", "passed": not digest["fallback"], "metrics": metrics, "model_id": agents.MODEL}]
+    )
     return {"status": "sent", "day": day, "items": len(digest["items"]), "fallback": digest["fallback"]}
