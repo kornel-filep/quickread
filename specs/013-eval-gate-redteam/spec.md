@@ -142,7 +142,10 @@ the cost computed from the listed prices.
   suites. Pull requests from the repository only.
 - **FR-011**: Offline checks (`make check`) cover the gate's comparison rules, the red-team scoring and the red-team
   set's integrity, without AWS.
-- **FR-012**: The gate is a required status check on `main`, so a failing gate blocks the merge.
+- **FR-012**: A failing gate blocks the merge. The repository's plan offers no branch protection or rulesets for a
+  private repository (checked 2026-11-27: HTTP 403 "Upgrade to GitHub Pro"), so the block is a rule in `CLAUDE.md`
+  (agents never merge with a failed or running gate unless the owner says so in words); with GitHub Pro the check
+  becomes a required status check.
 
 ### Key Entities
 

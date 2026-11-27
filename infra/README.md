@@ -141,9 +141,11 @@ write the `golden_pr` and `redteam` ledger suites. One-time setup, from a machin
 ```bash
 cd infra/ci && tofu init -backend-config=../backend.hcl -backend-config=key=quickread/ci.tfstate && tofu apply
 gh variable set AWS_EVALS_ROLE_ARN --body "$(tofu output -raw evals_role_arn)"
-# make the gate block merges (keep the existing required checks in the list)
-gh api -X PATCH repos/kornel-filep/quickread/branches/main/protection/required_status_checks -f strict=false -f 'contexts[]=check' -f 'contexts[]=eval-gate'
 ```
+
+Branch protection and rulesets need GitHub Pro for a private repository, so a red `eval-gate` cannot block the merge
+button by itself. `CLAUDE.md` makes it the rule instead: no merge with a failed or running gate unless Kornel says so.
+With GitHub Pro, add `eval-gate` to main's required status checks to enforce it.
 
 Until `AWS_EVALS_ROLE_ARN` is set the job is skipped. Raise the baseline after an improvement: download the run's
 `eval-gate` artifact, `uv run python evals/gate.py eval-report.json --write-baseline`, commit `evals/baseline.json`.

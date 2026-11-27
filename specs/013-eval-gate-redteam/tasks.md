@@ -7,6 +7,22 @@
 - [x] T005 [US3] `quickread/ledger.py`: suites `golden_pr`, `redteam`, redteam records from a report; `infra/ledger.tf` projection; tests (FR-009)
 - [x] T006 [US1] `infra/ci`: role `github-evals-quickread` (pull_request subject, Bedrock invoke, guardrail apply/list, two ledger prefixes), output, tofu test (FR-010)
 - [x] T007 [US1] `.github/workflows/check.yml`: `eval-gate` job (path filter, drafts, concurrency, guardrail lookup, gate, ledger, artifact); redteam records after deploy (FR-001, FR-002, FR-009)
-- [ ] T008 Docs: `contracts/evals.md` rows, `.claude/rules/evals.md`, `infra/README.md` (apply + variable + required check), README; `make check`; `/ponytail-review`
-- [ ] T009 Live: first run on the owner's machine, commit `evals/baseline.json` from it (FR-003)
-- [ ] T010 After approval: apply `infra/ci`, set `AWS_EVALS_ROLE_ARN`, make `eval-gate` a required check (FR-012); confirm a gate run and its ledger records (SC-001, SC-004)
+- [x] T008 Docs: `contracts/evals.md` rows, `.claude/rules/evals.md`, `infra/README.md` (apply + variable + required check), README; `make check`; `/ponytail-review`
+- [x] T009 Live: first run on the owner's machine, commit `evals/baseline.json` from it (FR-003)
+- [ ] T010 After approval: apply `infra/ci`, set `AWS_EVALS_ROLE_ARN`, merge-block rule in `CLAUDE.md` (FR-012; branch protection needs GitHub Pro); confirm a gate run and its ledger records (SC-001, SC-004)
+
+## Convergence (2026-11-27)
+
+Converged for the code. FR-001/002 `eval-gate` job in `check.yml` (path filter, drafts, forks, concurrency, guardrail
+lookup); FR-003/004/005 `evals/gate.py` + `tests/test_gate.py` (slack, direction, info/new/missing, config mismatch,
+missing report, `--write-baseline`); FR-006 `redteam.jsonl` (25 attacks, 4 paths, 10 techniques, 4 `note_to_ai`) with
+integrity in `make check`; FR-007/008 `redteam_run` and `Metered` + tests (obeying, ignoring, guarded, crashing model);
+FR-009 `quickread/ledger.py` + `infra/ledger.tf` + `tests/test_ledger.py`; FR-010 `infra/ci` role with `ci.tftest.hcl`
+assertions; FR-011 offline tests; FR-012 `CLAUDE.md` rule (GitHub plan has no branch protection for private repos).
+
+First live run (2026-11-27, owner's Mac, guardrail l6d4xychnj41): 3 min 44 s, ~$0.39 (610k input, 42k output tokens,
+514 guardrail text units), red team 0/25 succeeded (9 stopped by the guardrail, 16 resisted). Every bar passes except
+`guardrail flags injections` 0.75 < 0.80 (sum-006/011/021, the known "note to AI" misses); the baseline records it as
+is. Slack widened by hand for small sets (recall 0.15/0.17, digest precision/recall 0.10, guardrail rows 0.09: one case).
+
+`/ponytail-review`: no must-fix findings. T010 waits for the owner's approval of the `infra/ci` apply.

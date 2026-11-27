@@ -26,7 +26,7 @@
   Otherwise the steps are skipped and the job passes.
 - Assumes `AWS_EVALS_ROLE_ARN`, finds the `quickread` guardrail id by name, runs the live evals, the gate, the ledger
   writes (`source=pr`, never fail the job) and uploads both reports as the `eval-gate` artifact.
-- Required status check on `main`: `eval-gate`.
+- Blocks merges through the `CLAUDE.md` rule (no branch protection on the plan); a required status check with GitHub Pro.
 
 ## Ledger records
 
