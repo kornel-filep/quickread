@@ -100,8 +100,17 @@ def test_small_digest_is_judged_whole_and_dead_links_keep_the_excerpt(llm, monke
 def test_skips_publish_nothing(llm, capsys, digest, reason):
     if digest:
         dg.store(DAY, digest)
-    assert judge.handler({}) == {"status": "skipped", "day": DAY, "reason": reason}
+    assert judge.handler({}) == {"status": "skipped", "day": DAY, "reason": reason, "agreement": {"n": 0}}
     assert metrics(capsys) == [] and llm.items == []
+
+
+def test_agreement_runs_even_when_faithfulness_skips(llm, monkeypatch):
+    seen = []
+    monkeypatch.setattr(judge.agreement, "run", lambda day, client, model: seen.append((day, client, model)) or
+                        {"n": 3, "agreement": 1.0, "both_up": 3})  # fmt: skip
+    out = judge.handler({})
+    assert out["reason"] == "no digest" and out["agreement"] == {"n": 3, "agreement": 1.0}
+    assert seen == [(DAY, llm, judge.JUDGE_MODEL)]
 
 
 def test_rescores_an_explicit_day(llm):

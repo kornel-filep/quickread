@@ -25,9 +25,10 @@ SUITES = (
     "feedback",
     "golden_offline",
     "golden_live",
+    "judge_agreement",
     "golden_pr",
     "redteam",
-)  # golden_pr, redteam: specs/014-eval-gate-redteam/contracts/gate.md
+)  # judge_agreement: specs/015-judge-agreement; golden_pr, redteam: specs/014-eval-gate-redteam/contracts/gate.md
 FIELDS = ("subject", "attempt", "passed", "score", "codes", "detail", "metrics", "model_id", "prompt_hash", "judge_model")
 DETAIL_CHARS = 300
 # First match wins: check messages (podcast.validate, digest.validate, the grounding and judge checks) -> stable codes
