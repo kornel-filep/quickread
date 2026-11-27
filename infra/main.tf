@@ -360,6 +360,10 @@ locals {
       env     = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
       statements = [
         { actions = ["dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
+        { # judge agreement (specs/013) reads ratings and topics, nothing else
+          actions    = ["dynamodb:Query"], resources = [aws_dynamodb_table.main.arn]
+          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK", "TOPIC"] }]
+        },
         { # the judge only: the eu. profile routes to Nova Pro in any EU region
           actions   = ["bedrock:InvokeModel"]
           resources = ["arn:aws:bedrock:*::foundation-model/${trimprefix(local.judge_model, "eu.")}", "${format(local.arn_pfx, "bedrock")}:inference-profile/${local.judge_model}"]

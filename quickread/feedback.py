@@ -88,6 +88,18 @@ def for_day(day):
     return {str(int(i["item"])): i["rating"] for i in resp["Items"]}
 
 
+def ratings():
+    """Every stored rating, oldest day first (all pages)."""
+    items, start = [], None
+    while True:
+        kw = {"ExclusiveStartKey": start} if start else {}
+        resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "FEEDBACK"}, **kw)
+        items += resp["Items"]
+        start = resp.get("LastEvaluatedKey")
+        if not start:
+            return items
+
+
 def web_url():
     """The web view's address (ends with '/'), https://quickread.<domain>/ (specs/009-custom-domain)."""
     return os.environ["WEB_URL"]
