@@ -62,6 +62,27 @@ with commit, model and prompt hash. Query it in the Athena console (workgroup `q
 `quickread_quality.checks`); the saved queries chart first-try pass rate, attempts and fallbacks, failure mix and scores
 by version. CloudWatch keeps the alarms and the dashboard.
 
+Eval gate and red team (spec: [`specs/014-eval-gate-redteam`](specs/014-eval-gate-redteam/spec.md)): every pull request
+that can change the AI runs the golden set on the real model, plus 25 prompt-injection attacks
+([`evals/golden/redteam.jsonl`](evals/golden/redteam.jsonl)) aimed at the digest, the podcast, the topic chat and the
+story memory. A score that drops below the committed [`evals/baseline.json`](evals/baseline.json) (beyond one case of
+noise) blocks the merge. Successful attacks are listed on the pull request and charted, but do not block: the model
+obeys one or two random attacks per run, so a count would block at random. Each run reports its tokens and estimated cost and is kept in
+the quality ledger (`golden_pr`, `redteam`) for the QA dashboard.
+
+Judge agreement (spec: [`specs/015-judge-agreement`](specs/015-judge-agreement/spec.md)): can you trust the judge? Every
+morning the judge model also says, for each story you rated, whether you would find it useful given your topics; the
+saved query `judge-agreement` shows how often it agrees with your 👍/👎 (Cohen's kappa with a 95% interval, confusion
+matrix, both 👍 rates) per day and judge version. Under 30 ratings the row says the sample is too small.
+
+QA dashboard (spec: [`specs/016-qa-dashboard`](specs/016-qa-dashboard/spec.md)): a separate, password-protected app at
+`https://quickread-qa.<domain>` with its own stack ([`infra/qa/`](infra/qa/)). It charts every golden eval metric over time
+per commit and model, and the daily production measures (live judge, judge agreement, owner approval, first-try pass rates),
+straight from the quality ledger with Athena. It also starts eval runs of the deployed commit in AWS CodeBuild: pick the
+evals, the model under test, the judge and the guardrail; the run's scores against the bars land on its page and, tagged
+`source=qa`, in the ledger. One run at a time. Code: [`qa/app.py`](qa/app.py), UI in [`web/qa/`](web/qa/), runner
+[`scripts/qa_run.sh`](scripts/qa_run.sh).
+
 ## Commands
 
 Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+ (web UI) and, for infrastructure checks, [OpenTofu](https://opentofu.org/).
@@ -73,7 +94,8 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), [Node](https://nodejs.org/) 22+
 | `make eval-live` | The golden set against the real agents on Bedrock, with a judge model. Needs AWS credentials. Add `ARGS="--publish --report build/eval-report.json"` to chart the scores in CloudWatch and keep a JSON report. With an `aws login` session, run `eval "$(aws configure export-credentials --format env)"` first (boto3 cannot read that login without `botocore[crt]`). |
 | `make feedback-drafts` | The owner's 👍/👎 ratings as draft golden ranking cases in `build/feedback-drafts.jsonl`, to review and add to the golden set. Needs AWS credentials. |
 | `uv run python scripts/ledger_backfill.py` | One-off: copies CloudWatch metric history, 30 days of check failures from the logs and the stored ratings into the quality ledger. Re-running overwrites. Needs AWS credentials. |
-| `make build` | Builds `build/quickread.zip` (Lambdas, with the web UI) and `build/agent.zip` (AgentCore Runtime, plus ADOT). |
-| `cd web && npm run dev` | The web UI on localhost (API calls need a deployed backend; tests mock them). |
+| `make build` | Builds `build/quickread.zip` (Lambdas, with the web UI), `build/agent.zip` (AgentCore Runtime, plus ADOT), and the QA dashboard's `build/qa.zip` and `build/qa-src.zip`. |
+| `uv run python evals/live.py --only ranking,summaries` | Live evals of only some sections (chats, ranking, summaries, podcasts, dedup, recall, guardrail). |
+| `cd web && npm run dev` | The web UI on localhost (API calls need a deployed backend; tests mock them). `npm run dev:qa` for the QA dashboard. |
 
 Deploying: see [`infra/README.md`](infra/README.md).

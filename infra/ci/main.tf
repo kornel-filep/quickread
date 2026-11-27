@@ -54,10 +54,10 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = local.state
       },
       {
-        Sid      = "StateObject" # the main stack's state and its lock file only, not ci.tfstate
+        Sid      = "StateObject" # the main and QA dashboard (specs/016-qa-dashboard) states and their lock files, not ci.tfstate
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        Resource = "${local.state}/quickread/terraform.tfstate*"
+        Resource = ["${local.state}/quickread/terraform.tfstate*", "${local.state}/quickread-qa/terraform.tfstate*"]
       },
       {
         # code bucket, audio digest bucket (specs/007-polly-audio-digest), canary results (specs/007-live-quality-evals),
@@ -65,7 +65,7 @@ resource "aws_iam_role_policy" "deploy" {
         Sid      = "Buckets"
         Effect   = "Allow"
         Action   = "s3:*"
-        Resource = flatten([for b in ["code", "audio", "canary", "quality"] : ["arn:aws:s3:::quickread-${b}-*", "arn:aws:s3:::quickread-${b}-*/*"]])
+        Resource = flatten([for b in ["code", "audio", "canary", "quality", "qa"] : ["arn:aws:s3:::quickread-${b}-*", "arn:aws:s3:::quickread-${b}-*/*"]])
       },
       {
         Sid    = "LedgerCatalog" # specs/010-quality-ledger: the Glue database and table Athena queries
@@ -112,7 +112,7 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "arn:aws:iam::${local.account}:role/quickread-*"
         Condition = {
           StringEquals = {
-            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com", "bedrock.amazonaws.com", "synthetics.amazonaws.com"]
+            "iam:PassedToService" = ["lambda.amazonaws.com", "bedrock-agentcore.amazonaws.com", "scheduler.amazonaws.com", "bedrock.amazonaws.com", "synthetics.amazonaws.com", "codebuild.amazonaws.com"]
           }
         }
       },
@@ -122,6 +122,7 @@ resource "aws_iam_role_policy" "deploy" {
         Action = [
           "dynamodb:*", "secretsmanager:*", "ses:*", "bedrock-agentcore:*", "lambda:*", "logs:*",
           "scheduler:*", "budgets:*", "resource-groups:*", "sns:*", "cloudwatch:*", "synthetics:*", "s3vectors:*",
+          "codebuild:*", # the QA dashboard's eval runner (specs/016-qa-dashboard)
         ]
         Resource = [
           format(local.arn, "dynamodb", "table/quickread"),
@@ -145,6 +146,8 @@ resource "aws_iam_role_policy" "deploy" {
           format(local.arn, "lambda", "function:cwsyn-quickread-*"),
           format(local.arn, "lambda", "layer:cwsyn-quickread-*"),
           format(local.arn, "logs", "log-group:/aws/lambda/cwsyn-quickread-*"),
+          format(local.arn, "codebuild", "project/quickread-*"),
+          format(local.arn, "logs", "log-group:/aws/codebuild/quickread-*"),
         ]
       },
       {
@@ -306,6 +309,66 @@ resource "aws_iam_role_policy" "deploy" {
         Action    = "cloudwatch:PutMetricData"
         Resource  = "*"
         Condition = { StringEquals = { "cloudwatch:namespace" = "QuickRead/Evals" } }
+      },
+    ]
+  })
+}
+
+# The pull-request eval gate (specs/014-eval-gate-redteam). A pull request can edit its own workflow, so this role,
+# not the workflow, is the boundary: it can call the models and the guardrail and write its own ledger records, and
+# nothing else (no state, secrets, deploy, or the baseline, which lives in the repository).
+resource "aws_iam_role" "evals" {
+  name = "github-evals-quickread"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          # pull requests from branches of this repo; forks get no OIDC token
+          "token.actions.githubusercontent.com:sub" = "repo:kornel-filep@28757957/quickread@1472833255:pull_request"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "evals" {
+  name = "evals-quickread"
+  role = aws_iam_role.evals.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "Models" # agents (Nova 2 Lite), judge (Nova Pro), embeddings for dedup and recall
+        Effect = "Allow"
+        Action = "bedrock:InvokeModel"
+        Resource = [
+          "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+          "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0",
+          format(local.arn, "bedrock", "inference-profile/*"),
+        ]
+      },
+      {
+        Sid      = "Guardrail" # the deployed guardrail and its EU profile in each region it routes to
+        Effect   = "Allow"
+        Action   = "bedrock:ApplyGuardrail"
+        Resource = [format(local.arn, "bedrock", "guardrail/*"), "arn:aws:bedrock:*:${local.account}:guardrail-profile/eu.guardrail.v1:0"]
+      },
+      {
+        Sid      = "FindGuardrail" # the job looks the id up by name; ListGuardrails takes no resource ARN
+        Effect   = "Allow"
+        Action   = "bedrock:ListGuardrails"
+        Resource = "*"
+      },
+      {
+        Sid      = "LedgerRecords" # specs/010-quality-ledger: only the two suites the gate writes
+        Effect   = "Allow"
+        Action   = "s3:PutObject"
+        Resource = [for s in ["golden_pr", "redteam"] : "arn:aws:s3:::quickread-quality-${local.account}/ledger/suite=${s}/*"]
       },
     ]
   })

@@ -59,7 +59,7 @@ resource "aws_glue_catalog_table" "checks" {
     "projection.enabled"    = "true"
     "projection.suite.type" = "enum"
     # keep in step with quickread/ledger.py SUITES: a suite missing here is written but never queried
-    "projection.suite.values"     = "podcast_check,digest_check,run,live_judge,feedback,golden_offline,golden_live"
+    "projection.suite.values"     = "podcast_check,digest_check,run,live_judge,feedback,golden_offline,golden_live,judge_agreement,golden_pr,redteam"
     "projection.dt.type"          = "date"
     "projection.dt.format"        = "yyyy-MM-dd"
     "projection.dt.range"         = "2025-01-01,NOW"
@@ -121,7 +121,7 @@ resource "aws_athena_workgroup" "ledger" {
   }
 }
 
-# The four trend questions of the spec (User Story 2), in the Athena console under Saved queries.
+# The four trend questions of the spec (User Story 2), plus judge agreement (specs/015-judge-agreement), in the Athena console under Saved queries.
 locals {
   ledger_queries = {
     first-try-pass-rate = {
@@ -163,6 +163,19 @@ locals {
         FROM checks
         WHERE git_sha IS NOT NULL
         GROUP BY 1, 2, 3 ORDER BY 4
+      SQL
+    }
+    judge-agreement = {
+      description = "Owner vs judge agreement per day: Cohen's kappa with its interval, confusion matrix (specs/015)"
+      query       = <<-SQL
+        SELECT day, ts, judge_model, prompt_hash, score AS kappa, metrics['kappa_low'] AS kappa_low,
+               metrics['kappa_high'] AS kappa_high, metrics['agreement'] AS agreement, metrics['n'] AS n,
+               metrics['both_up'] AS both_up, metrics['owner_up_judge_down'] AS owner_up_judge_down,
+               metrics['owner_down_judge_up'] AS owner_down_judge_up, metrics['both_down'] AS both_down,
+               metrics['owner_up_rate'] AS owner_up_rate, metrics['judge_up_rate'] AS judge_up_rate, detail AS note
+        FROM checks
+        WHERE suite = 'judge_agreement' AND subject = 'agreement'
+        ORDER BY ts
       SQL
     }
   }

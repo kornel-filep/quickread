@@ -59,3 +59,5 @@ infra/backend.hcl
 # shortcut: provider lock not committed yet; the sandbox that wrote this could only fetch linux_amd64 hashes. Commit it after the first real `tofu init`.
 .terraform.lock.hcl
 quickread/static/
+dist-qa/
+infra/qa/backend.hcl

@@ -55,9 +55,9 @@ run "plan" {
   assert {
     condition = !anytrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
-      anytrue([for r in flatten([s.Resource]) : strcontains(r, "quickread-tofu-state-123456789012/") && !strcontains(r, "/quickread/terraform.tfstate")])
+      anytrue([for r in flatten([s.Resource]) : strcontains(r, "quickread-tofu-state-123456789012/") && !strcontains(r, "/quickread/terraform.tfstate") && !strcontains(r, "/quickread-qa/terraform.tfstate")])
     ])
-    error_message = "the deploy role may only touch the main stack's state object, not ci.tfstate"
+    error_message = "the deploy role may only touch the main and QA dashboard state objects, not ci.tfstate"
   }
   assert {
     # enabling Transaction Search (aws_xray_trace_segment_destination) creates aws/spans with the caller's rights
@@ -89,5 +89,26 @@ run "plan" {
       if contains(flatten([s.Action]), "kms:Decrypt")
     ])
     error_message = "kms:Decrypt only through S3"
+  }
+  assert {
+    condition = jsondecode(aws_iam_role.evals.assume_role_policy).Statement[0].Condition.StringEquals == {
+      "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub" = "repo:kornel-filep@28757957/quickread@1472833255:pull_request"
+    }
+    error_message = "only pull requests of kornel-filep/quickread may assume the evals role"
+  }
+  assert {
+    # specs/014-eval-gate-redteam: the PR role calls models, the guardrail and writes two ledger prefixes, nothing else
+    condition = length(setsubtract(flatten([for s in jsondecode(aws_iam_role_policy.evals.policy).Statement : flatten([s.Action])]),
+    ["bedrock:InvokeModel", "bedrock:ApplyGuardrail", "bedrock:ListGuardrails", "s3:PutObject"])) == 0
+    error_message = "the evals role may only invoke models, apply and list guardrails, and put ledger objects"
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.evals.policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : strcontains(r, "/ledger/suite=golden_pr/") || strcontains(r, "/ledger/suite=redteam/")])
+      if contains(flatten([s.Action]), "s3:PutObject")
+    ])
+    error_message = "the evals role may only write the golden_pr and redteam ledger suites"
   }
 }

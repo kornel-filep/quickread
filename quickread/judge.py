@@ -9,7 +9,7 @@ import os
 import random
 import re
 
-from quickread import agents, collect, daily, digest as dg, ledger, obs
+from quickread import agents, agreement, collect, daily, digest as dg, ledger, obs
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -76,10 +76,17 @@ def source_text(item):
 
 
 def handler(event=None, context=None):
-    """Score a sample of one day's digest (default today) and print the scores as one EMF line (data-model.md)."""
+    """Score a sample of one day's digest (default today), then check the judge against the owner's ratings."""
     day = (event or {}).get("day") or daily.today()
     if not isinstance(day, str) or not _DAY.fullmatch(day):
         raise ValueError("day must be YYYY-MM-DD")
+    out = score_sample(day)
+    m = agreement.run(day, agents.client(), JUDGE_MODEL)  # specs/015-judge-agreement
+    return {**out, "agreement": {k: m[k] for k in ("n", "agreement", "kappa") if k in m}}
+
+
+def score_sample(day):
+    """Score a sample of the day's digest and print the scores as one EMF line (data-model.md)."""
     d = dg.get(day)
     reason = "no digest" if not d else "fallback digest" if d.get("fallback") else "empty digest" if not d.get("items") else None
     if reason:
