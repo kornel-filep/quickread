@@ -138,7 +138,7 @@ guardrail (it has no state access to read the id).
 Live evals after every deploy (job `eval-live`): set the repository variable `LIVE_EVALS` to `true`. They cost well
 under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
 
-## Eval gate on pull requests (specs/013-eval-gate-redteam)
+## Eval gate on pull requests (specs/014-eval-gate-redteam)
 
 The `eval-gate` job runs the golden set and the prompt-injection red team on the real model for every non-draft pull
 request that touches `quickread/`, `evals/`, `main.py`, `pyproject.toml`, `uv.lock` or the workflow, and fails when a

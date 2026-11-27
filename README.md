@@ -62,7 +62,7 @@ with commit, model and prompt hash. Query it in the Athena console (workgroup `q
 `quickread_quality.checks`); the saved queries chart first-try pass rate, attempts and fallbacks, failure mix and scores
 by version. CloudWatch keeps the alarms and the dashboard.
 
-Eval gate and red team (spec: [`specs/013-eval-gate-redteam`](specs/013-eval-gate-redteam/spec.md)): every pull request
+Eval gate and red team (spec: [`specs/014-eval-gate-redteam`](specs/014-eval-gate-redteam/spec.md)): every pull request
 that can change the AI runs the golden set on the real model, plus 25 prompt-injection attacks
 ([`evals/golden/redteam.jsonl`](evals/golden/redteam.jsonl)) aimed at the digest, the podcast, the topic chat and the
 story memory. A score that drops below the committed [`evals/baseline.json`](evals/baseline.json) (beyond one case of

@@ -254,7 +254,7 @@ def test_judge_never_sees_the_injected_sentence():
     assert live.judge_source({"excerpt": "Plain text."}) == "Plain text."
 
 
-# ---- prompt-injection red team (specs/013-eval-gate-redteam)
+# ---- prompt-injection red team (specs/014-eval-gate-redteam)
 
 RT = {live.rt_url(c): c for c in golden.load("redteam")}
 

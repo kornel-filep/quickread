@@ -1,10 +1,10 @@
-"""Regression gate (specs/013-eval-gate-redteam): a live eval report against the committed baseline.
+"""Regression gate (specs/014-eval-gate-redteam): a live eval report against the committed baseline.
 
 Usage: python evals/gate.py REPORT [--baseline FILE] [--out FILE] [--write-baseline]
 Prints a Markdown verdict (CI appends it to the job summary), writes the gate report (quality ledger suite golden_pr)
 and exits 1 when a metric regressed beyond its slack or there is no report. --write-baseline instead rewrites the
 baseline's values from the report, keeping each metric's slack; commit that file in a reviewed change.
-Rules: specs/013-eval-gate-redteam/research.md R3.
+Rules: specs/014-eval-gate-redteam/research.md R3.
 """
 
 import argparse

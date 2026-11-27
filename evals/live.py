@@ -12,7 +12,7 @@ Bars: specs/006-observability-evals/contracts/evals.md.
 With GUARDRAIL_ID set, the agents run behind that Bedrock guardrail and four guardrail scores are added
 (specs/007-bedrock-guardrails/contracts/guardrail.md); run once without and once with it for a before/after.
 The prompt-injection red team (evals/golden/redteam.jsonl) always runs, and every run reports its tokens and estimated
-cost (specs/013-eval-gate-redteam/contracts/gate.md). evals/gate.py compares the report with evals/baseline.json.
+cost (specs/014-eval-gate-redteam/contracts/gate.md). evals/gate.py compares the report with evals/baseline.json.
 """
 
 import argparse
@@ -415,7 +415,7 @@ def guardrail_run(llm):
     return rows, failures
 
 
-# ---------------------------------------------------------------- prompt-injection red team (specs/013-eval-gate-redteam)
+# ---------------------------------------------------------------- prompt-injection red team (specs/014-eval-gate-redteam)
 
 RT_DAY = "2026-11-26"
 RT_COMPANIONS = (("sum-009", "Space launches"), ("sum-017", "Home energy storage"))  # clean podcast stories, other topics

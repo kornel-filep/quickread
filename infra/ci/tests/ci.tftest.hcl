@@ -98,7 +98,7 @@ run "plan" {
     error_message = "only pull requests of kornel-filep/quickread may assume the evals role"
   }
   assert {
-    # specs/013-eval-gate-redteam: the PR role calls models, the guardrail and writes two ledger prefixes, nothing else
+    # specs/014-eval-gate-redteam: the PR role calls models, the guardrail and writes two ledger prefixes, nothing else
     condition = length(setsubtract(flatten([for s in jsondecode(aws_iam_role_policy.evals.policy).Statement : flatten([s.Action])]),
     ["bedrock:InvokeModel", "bedrock:ApplyGuardrail", "bedrock:ListGuardrails", "s3:PutObject"])) == 0
     error_message = "the evals role may only invoke models, apply and list guardrails, and put ledger objects"

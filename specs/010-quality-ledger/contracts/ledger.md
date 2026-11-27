@@ -20,7 +20,7 @@ One JSON object per line. Unknown keys are dropped by the writer; missing keys a
 | `source` | string | `live`, `ci`, `backfill`, `pr` |
 
 Suites (`suite` partition): `podcast_check`, `digest_check`, `run`, `live_judge`, `feedback`, `golden_offline`,
-`golden_live`, plus `golden_pr` and `redteam` (specs/013-eval-gate-redteam/contracts/gate.md; source `pr` or `ci`).
+`golden_live`, plus `golden_pr` and `redteam` (specs/014-eval-gate-redteam/contracts/gate.md; source `pr` or `ci`).
 
 ## Saved queries (Athena workgroup `quickread`, database `quickread_quality`, table `checks`)
 

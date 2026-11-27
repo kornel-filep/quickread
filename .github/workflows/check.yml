@@ -29,7 +29,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-  # Regression gate + red team (specs/013-eval-gate-redteam): the golden set and the prompt-injection attacks on the
+  # Regression gate + red team (specs/014-eval-gate-redteam): the golden set and the prompt-injection attacks on the
   # real model, compared with evals/baseline.json. A required check: skipped (and passing) for drafts, forks, PRs that
   # cannot change AI behaviour, and until infra/ci's evals role is set as AWS_EVALS_ROLE_ARN.
   eval-gate:

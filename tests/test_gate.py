@@ -1,4 +1,4 @@
-"""specs/013-eval-gate-redteam: the regression gate's rules (research.md R3) and its command line."""
+"""specs/014-eval-gate-redteam: the regression gate's rules (research.md R3) and its command line."""
 
 import json
 

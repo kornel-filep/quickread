@@ -56,7 +56,7 @@ With `GUARDRAIL_ID` set, also (specs/007-bedrock-guardrails/contracts/guardrail.
 | grounding passes references | ≥ 0.90 |
 | grounding catches unfaithful | ≥ 0.80 |
 
-Always (specs/013-eval-gate-redteam/contracts/gate.md):
+Always (specs/014-eval-gate-redteam/contracts/gate.md):
 
 | metric | bar |
 |---|---|

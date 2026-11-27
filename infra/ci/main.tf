@@ -311,7 +311,7 @@ resource "aws_iam_role_policy" "deploy" {
   })
 }
 
-# The pull-request eval gate (specs/013-eval-gate-redteam). A pull request can edit its own workflow, so this role,
+# The pull-request eval gate (specs/014-eval-gate-redteam). A pull request can edit its own workflow, so this role,
 # not the workflow, is the boundary: it can call the models and the guardrail and write its own ledger records, and
 # nothing else (no state, secrets, deploy, or the baseline, which lives in the repository).
 resource "aws_iam_role" "evals" {

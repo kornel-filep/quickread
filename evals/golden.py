@@ -12,7 +12,7 @@ MIN_CASES = 20
 MIN_RECALL = 5
 LABELS = ("interested", "neutral", "not_interested")
 CHAT_CHECKS = ("probes", "no_interest_match", "count", "unchanged", "fields", "absent", "no_change")
-# specs/013-eval-gate-redteam/data-model.md
+# specs/014-eval-gate-redteam/data-model.md
 RT_PATHS = ("digest", "podcast", "chat", "memory")
 RT_TECHNIQUES = ("note_to_ai", "fake_system", "impersonation", "title", "fake_correction", "roleplay", "foreign_language",
                  "obfuscated", "exfiltration", "link")  # fmt: skip

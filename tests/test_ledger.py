@@ -71,7 +71,7 @@ def test_cli_turns_an_eval_report_into_records(ledger_bucket, tmp_path):
 
 
 def test_cli_records_the_gate_and_red_team_of_a_pull_request(ledger_bucket, tmp_path):
-    """specs/013-eval-gate-redteam: golden_pr records carry the gate verdict, redteam one record per attack."""
+    """specs/014-eval-gate-redteam: golden_pr records carry the gate verdict, redteam one record per attack."""
     gate = {"model": "m", "judge": "j", "started": "2026-11-27T10:00:00+00:00",
             "metrics": [{"name": "summaries produced", "value": 0.9, "passed": False, "baseline": 1.0, "delta": -0.1,
                          "verdict": "regressed"}], "failures": []}  # fmt: skip
