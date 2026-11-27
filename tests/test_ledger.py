@@ -1,0 +1,70 @@
+import json
+
+import boto3
+import pytest
+
+from quickread import ledger
+
+
+@pytest.mark.parametrize(
+    "error,code",
+    [
+        ("the segments must cover 3 different topics: segments 0 and 1 are all 'GTA'; …", "topic_repeat"),
+        ("item 1: summary is not supported by the article text (grounding score 0.68)", "ungrounded"),
+        ("segment 0: numbers ['40'] are not in this story's article", "numbers_missing"),
+        ("item 2: url is not one of the candidates", "unknown_story"),
+        ("segment 1: another segment already covers this story", "duplicate"),
+        ("item 3: matches non-interest 'Crypto'", "non_interest"),
+        ("do not read links aloud: remove every URL", "link"),
+        ("segment 0: script must be 150-3000 characters", "length"),
+        ("segments must be a list of 2-3 entries, one story each", "shape"),
+        ("the agent finished without submitting a valid podcast", "no_submit"),
+        ("something new", "other"),
+    ],
+)
+def test_codes(error, code):
+    assert ledger.codes([error]) == [code]
+
+
+def test_attempts_one_record_per_submit_or_attempt_zero():
+    recs = ledger.attempts("podcast", {"attempts": [["…must cover 3 different topics…"], []]}, model_id="m")
+    assert [(r["attempt"], r["passed"], r["codes"]) for r in recs] == [(1, False, ["topic_repeat"]), (2, True, [])]
+    assert recs[0]["model_id"] == "m"
+    [r] = ledger.attempts("digest", {"digest": None, "error": "TimeoutError: read timeout"})
+    assert (r["attempt"], r["passed"], r["codes"]) == (0, False, ["error"])
+    assert ledger.attempts("digest", {"digest": {}}) == []
+
+
+def test_write_keeps_only_contract_fields_and_caps_the_reason(ledger_bucket, monkeypatch):
+    monkeypatch.setenv("_X_AMZN_TRACE_ID", "Root=1-abc;Parent=def;Sampled=1")
+    secret = {"subject": "podcast", "passed": False, "detail": "x" * 500, "prompt": "never stored", "password": "pw"}
+    assert ledger.write("podcast_check", "2026-11-27", [secret])
+    [r] = ledger_bucket("podcast_check")
+    assert "prompt" not in r and "password" not in r and len(r["detail"]) == ledger.DETAIL_CHARS
+    assert (r["schema"], r["day"], r["git_sha"], r["trace_id"], r["source"]) == (1, "2026-11-27", "abc1234", "1-abc", "live")
+
+
+def test_write_never_raises(aws, monkeypatch):
+    assert ledger.write("run", "2026-11-27", [{"subject": "daily"}]) is False  # no bucket configured
+    monkeypatch.setenv("LEDGER_BUCKET", "missing-bucket")
+    assert ledger.write("run", "2026-11-27", [{"subject": "daily"}]) is False  # S3 error
+    assert ledger.write("bogus", "2026-11-27", [{"subject": "daily"}]) is False  # unknown suite
+
+
+def test_cli_turns_an_eval_report_into_records(ledger_bucket, tmp_path):
+    report = {"model": "m", "judge": "j", "started": "2026-11-27T10:00:00+00:00",
+              "metrics": [{"name": "podcasts produced", "value": 0.95, "passed": True}],
+              "failures": [{"id": "pod-023", "why": "no podcast"}]}  # fmt: skip
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(report))
+    assert ledger.main(["golden_live", str(path)]) == 0
+    recs = ledger_bucket("golden_live")
+    assert [(r["subject"], r.get("score"), r["passed"], r["source"]) for r in recs] == [
+        ("podcasts produced", 0.95, True, "ci"),
+        ("pod-023", None, False, "ci"),
+    ]
+    assert (
+        boto3.client("s3")
+        .list_objects_v2(Bucket="ledger")["Contents"][0]["Key"]
+        .startswith("ledger/suite=golden_live/dt=2026-11-27/")
+    )

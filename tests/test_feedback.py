@@ -67,3 +67,13 @@ def test_for_day_is_only_that_day(day):
     fb.record(day, 0, "up", "web")
     fb.record("2026-11-27", 0, "down", "web")
     assert fb.for_day(day) == {"0": "up"} and fb.for_day("2026-11-27") == {"0": "down"}
+
+
+def test_ledger_keeps_each_rating_change(day, ledger_bucket):
+    fb.record(day, 1, "up", "email")
+    fb.record(day, 1, "up", "web")  # unchanged: nothing new
+    fb.record(day, 1, "down", "web")
+    assert [(r["subject"], r["passed"], r["detail"]) for r in ledger_bucket("feedback")] == [
+        ("https://a.example/2", True, "Rust"),
+        ("https://a.example/2", False, "Rust"),
+    ]

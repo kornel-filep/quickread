@@ -32,7 +32,8 @@ def validate(script, items, topics, sources=None):
     if not isinstance(raw, list) or not lo <= len(raw) <= hi:
         return None, [f"segments must be a list of {lo}-{hi} entries, one story each"]
     intro, outro = str(script.get("intro") or "").strip(), str(script.get("outro") or "").strip()
-    errors, segments, used_topics = [], [], set()
+    errors, segments = [], []
+    used_topics = {}  # topic -> indexes of the segments that cover it
     if not 1 <= len(intro) <= INTRO_CHARS:
         errors.append(f"intro must be 1-{INTRO_CHARS} characters")
     if len(outro) > OUTRO_CHARS:
@@ -48,7 +49,7 @@ def validate(script, items, topics, sources=None):
         if item["url"] in {s["url"] for s in segments}:
             errors.append(f"segment {i}: another segment already covers this story")
             continue
-        used_topics.add(topic_of(item))
+        used_topics.setdefault(topic_of(item), []).append(i)
         if not SEGMENT_CHARS[0] <= len(body) <= SEGMENT_CHARS[1]:
             errors.append(f"segment {i}: script must be {SEGMENT_CHARS[0]}-{SEGMENT_CHARS[1]} characters")
         if sources is not None and (missing := dg.numbers_missing(body, sources.get(item["url"], ""))):
@@ -57,8 +58,15 @@ def validate(script, items, topics, sources=None):
             )
         segments.append({"url": item["url"], "title": item["title"], "topic": item.get("topic", ""), "script": body})
     if len(used_topics) < min(len(segments), n_topics):  # a topic repeats only on a day with fewer topics
-        errors.append(f"the segments must cover {min(len(segments), n_topics)} different topics; repeat a topic only "
-                      "when today has fewer topics than segments")  # fmt: skip
+        # Name the clash and the free topics: the bare rule made Nova repeat its picks (.specify/bugs/podcast-topic-repeat)
+        clash = "; ".join(f"segments {' and '.join(map(str, ix))} are all '{t}'" for t, ix in used_topics.items() if len(ix) > 1)
+        free = {}
+        for it in items:
+            if topic_of(it) not in used_topics:
+                free.setdefault(topic_of(it), []).append(it["url"])
+        options = ", ".join(f"'{t}' ({' or '.join(urls[:2])})" for t, urls in free.items())
+        errors.append(f"the segments must cover {min(len(segments), n_topics)} different topics: {clash}; replace one "
+                      f"with a story from an unused topic: {options}")  # fmt: skip
     for name, part in (("intro", intro), ("outro", outro)):
         if sources is not None and (missing := dg.numbers_missing(part, "\n".join(sources.values()))):
             errors.append(f"{name}: numbers {list(dict.fromkeys(missing))} are not in any article; remove them")

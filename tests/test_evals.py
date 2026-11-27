@@ -109,7 +109,8 @@ class FakeBedrock:
             item = {"url": c["url"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}
             return _tool("submit_digest", {"intro": "Today.", "items": [item]})
         if kw["system"][0]["text"].startswith("You write the script") and "text" in last:
-            stories = json.loads(last["text"].split("\n", 1)[1])["stories"]
+            grouped = json.loads(last["text"].split("\n", 1)[1])["stories_by_topic"]
+            stories = [{**s, "topic": t} for t, ss in grouped.items() for s in ss]
             firsts = {}  # first story of each topic, in the order given: the AI-first case picks a low-weight topic
             for s in stories:
                 firsts.setdefault(s["topic"], s)

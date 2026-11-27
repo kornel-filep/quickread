@@ -220,7 +220,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
     if not candidates:
         return {"digest": None, "error": "the guardrail held back every candidate", "blocked": blocked, "ungrounded": 0}
     by_url = {c["url"]: c for c in candidates}
-    state = {"reads": 0, "submits": 0, "digest": None, "texts": {}, "ungrounded": 0}
+    state = {"reads": 0, "submits": 0, "digest": None, "texts": {}, "ungrounded": 0, "attempts": []}
 
     def read_article(url):
         if url not in by_url:
@@ -256,6 +256,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
                     "say only what the article says"
                     for i, s in bad.items()
                 ]
+        state["attempts"].append(errors[:20])  # the quality ledger keeps every submit (specs/009-quality-ledger)
         if errors:
             state["submits"] += 1
             if state["submits"] >= MAX_SUBMITS:
@@ -315,6 +316,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
         "digest": None if error else state["digest"],
         "blocked": list(dict.fromkeys(blocked)),
         "ungrounded": state["ungrounded"],
+        "attempts": state["attempts"],
     }
     return {**out, "error": error} if error else out
 
@@ -324,7 +326,8 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
 MAX_PODCAST_READS = 3
 
 PODCAST_SYSTEM = f"""You write the script of QuickRead's short daily deep-dive podcast for one listener.
-You receive the listener's topics and today's digest stories (title, source, topic, one-paragraph summary).
+You receive the listener's topics and today's digest stories grouped by topic (title, source, one-paragraph
+summary).
 
 - Pick 2 or 3 stories, each from a different topic. Only when today has fewer topics than that, take more than one
   story from a topic (a day with one topic still gets 2-3 stories). Prefer the listener's higher-weight topics and,
@@ -349,7 +352,7 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
     """-> {"podcast": validated script or None, "error": reason (only when None), "ungrounded": n}."""
     llm = llm or client()
     by_url = {it["url"]: it for it in items}
-    state = {"reads": 0, "submits": 0, "podcast": None, "texts": {}, "ungrounded": 0}
+    state = {"reads": 0, "submits": 0, "podcast": None, "texts": {}, "ungrounded": 0, "attempts": []}
 
     def sources():
         return {u: "\n".join(filter(None, (it["title"], it.get("summary"), state["texts"].get(u)))) for u, it in by_url.items()}
@@ -373,6 +376,7 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
                 f"segment {i}: not supported by the article (grounding score {_score(s)}); say only what it says"
                 for i, s in bad.items()
             ]
+        state["attempts"].append(errors[:20])
         if errors:
             state["submits"] += 1
             if state["submits"] >= MAX_SUBMITS:
@@ -403,17 +407,17 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
             submit_podcast,
         ),
     }
-    brief = {
-        "topics": [{k: t[k] for k in ("name", "kind", "weight")} for t in topics],
-        "stories": [{k: it.get(k) for k in ("url", "title", "source", "topic", "summary")} for it in items],
-    }
+    by_topic = {}  # grouped, so one story per topic is plain to see (.specify/bugs/podcast-topic-repeat)
+    for it in items:
+        by_topic.setdefault(podcast.topic_of(it), []).append({k: it.get(k) for k in ("url", "title", "source", "summary")})
+    brief = {"topics": [{k: t[k] for k in ("name", "kind", "weight")} for t in topics], "stories_by_topic": by_topic}
     messages = [{"role": "user", "content": [{"text": "Today's stories:\n" + json.dumps(brief, ensure_ascii=False)}]}]
     try:
         run(llm, PODCAST_SYSTEM, messages, tools, agent="podcast", session_id=session_id)
         error = None if state["podcast"] else "the agent finished without submitting a valid podcast"
     except AgentError as e:
         error = str(e)
-    out = {"podcast": None if error else state["podcast"], "ungrounded": state["ungrounded"]}
+    out = {"podcast": None if error else state["podcast"], "ungrounded": state["ungrounded"], "attempts": state["attempts"]}
     return {**out, "error": error} if error else out
 
 

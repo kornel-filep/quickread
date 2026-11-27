@@ -47,3 +47,12 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 | `/aws/bedrock/quickread/model-invocations` | 30 d | every model call's text input/output (Bedrock invocation logging) |
 | `aws/spans` | managed by Transaction Search | every span |
 | `/aws/bedrock-agentcore/runtimes/…` | created by AgentCore (shortcut: no retention set; the runtime creates it) | runtime stdout + OTEL logs |
+
+## Quality ledger (specs/009-quality-ledger)
+
+Permanent check results next to the short-lived telemetry: `quickread/ledger.py` writes one JSON Lines object per suite
+and run to `s3://quickread-quality-<account>/ledger/suite=<suite>/dt=<day>/`, queried through the Glue table
+`quickread_quality.checks` in the Athena workgroup `quickread`. Writers: daily (`digest_check`, `podcast_check`, `run`,
+the same numbers as the run's EMF line), judge (`live_judge`), web (`feedback`), CI (`golden_offline`, `golden_live`).
+A write never raises and never carries article text, prompts, cookies or secrets. Record fields:
+[`specs/009-quality-ledger/contracts/ledger.md`](../../009-quality-ledger/contracts/ledger.md).

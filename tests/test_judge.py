@@ -115,3 +115,20 @@ def test_rejects_a_bad_day_before_any_call(llm, day):
     with pytest.raises(ValueError, match="YYYY-MM-DD"):
         judge.handler({"day": day})
     assert llm.items == []
+
+
+def test_ledger_keeps_each_verdict_and_the_day(llm, ledger_bucket, monkeypatch):
+    items = [stored_item(n) for n in range(3)]
+    items[0]["summary"] = "Story 0 invented a moon base."
+    dg.store(DAY, {"intro": "Hi", "items": items, "fallback": False})
+    monkeypatch.setattr(judge.random, "sample", lambda pop, k: pop[:k])
+    judge.handler({})
+    recs = ledger_bucket("live_judge")
+    assert [(r["subject"], r.get("passed"), r.get("codes")) for r in recs] == [
+        ("https://news.example/0", False, ["unsupported"]),
+        ("https://news.example/1", True, []),
+        ("https://news.example/2", True, []),
+        ("daily", None, None),
+    ]
+    assert recs[0]["detail"] == "claim not in source" and recs[0]["judge_model"] == judge.JUDGE_MODEL
+    assert recs[-1]["score"] == round(2 / 3, 3) and recs[-1]["metrics"]["LiveJudged"] == 3

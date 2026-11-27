@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import boto3
 
-from quickread import digest as dg, obs
+from quickread import digest as dg, ledger, obs
 from quickread.topics import table
 
 RATINGS = ("up", "down")
@@ -77,6 +77,7 @@ def record(day, item, rating, channel):
             channel=channel,
             topic=story.get("topic", ""),
         )
+        ledger.write("feedback", day, [{"subject": story["url"], "passed": rating == "up", "detail": story.get("topic") or None}])
     return story
 
 

@@ -170,3 +170,18 @@ NOW = datetime(2026, 11, 26, 6, 0, tzinfo=UTC)
 @pytest.fixture
 def guardrail(monkeypatch):
     monkeypatch.setenv("GUARDRAIL_ID", "gr-test")
+
+
+@pytest.fixture
+def ledger_bucket(aws, monkeypatch):
+    """A moto bucket for the quality ledger (specs/009); returns records(suite) -> every record written for it."""
+    boto3.client("s3").create_bucket(Bucket="ledger", CreateBucketConfiguration={"LocationConstraint": "eu-central-1"})
+    monkeypatch.setenv("LEDGER_BUCKET", "ledger")
+    monkeypatch.setenv("GIT_SHA", "abc1234")
+
+    def records(suite):
+        s3 = boto3.client("s3")
+        keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket="ledger", Prefix=f"ledger/suite={suite}/").get("Contents", []))
+        return [json.loads(line) for k in keys for line in s3.get_object(Bucket="ledger", Key=k)["Body"].read().splitlines()]
+
+    return records

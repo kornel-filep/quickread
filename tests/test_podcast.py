@@ -92,3 +92,12 @@ def test_a_topic_repeats_only_when_the_day_has_fewer_topics():
     assert clean and len(clean["segments"]) == 3
     clean, _ = podcast.validate(script(seg(ITEMS[0]["url"])), ITEMS[:1], TOPICS)  # one story: one segment
     assert clean and len(clean["segments"]) == 1
+
+
+def test_topic_error_names_the_clash_and_the_unused_topics():
+    # .specify/bugs/podcast-topic-repeat: "must cover 3 different topics" alone made Nova resubmit the same picks
+    urls = ("https://a.example/rust", "https://a.example/rust2", "https://a.example/space")
+    _, errors = podcast.validate(script(*(seg(u) for u in urls)), ITEMS, TOPICS)
+    assert any(
+        "segments 0 and 1 are all 'Rust'" in e and "unused topic: 'Energy' (https://a.example/battery)" in e for e in errors
+    ), errors

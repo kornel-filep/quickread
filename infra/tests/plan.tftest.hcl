@@ -60,6 +60,15 @@ run "plan" {
     error_message = "retries could send the digest twice"
   }
   assert {
+    condition = (aws_s3_bucket_public_access_block.ledger.restrict_public_buckets && aws_s3_bucket_versioning.ledger.versioning_configuration[0].status == "Enabled"
+    && aws_athena_workgroup.ledger.configuration[0].enforce_workgroup_configuration)
+    error_message = "the quality ledger must be private and versioned, and its workgroup settings enforced (specs/009-quality-ledger)"
+  }
+  assert {
+    condition     = alltrue([for f in aws_lambda_function.fn : f.environment[0].variables.LEDGER_BUCKET == aws_s3_bucket.ledger.id && f.environment[0].variables.GIT_SHA == var.git_sha])
+    error_message = "every Lambda must know the ledger bucket and the deployed commit"
+  }
+  assert {
     condition     = aws_lambda_function.fn["daily"].environment[0].variables.FEEDS == jsonencode(["https://example.com/feed.xml"])
     error_message = "feeds must reach the daily Lambda"
   }

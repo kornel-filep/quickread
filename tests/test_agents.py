@@ -87,6 +87,7 @@ def test_digest_agent_fixes_invalid_submit():
     out = agents.run_digest_agent(CANDS, TOPICS, llm)
     assert out["digest"]["items"][0]["title"] == "Rust 2.0"
     assert "not one of the candidates" in result_text(llm.requests[1]["messages"][-1]["content"][0])
+    assert out["attempts"] == [["item 0: url is not one of the candidates"], []]  # every submit, for the quality ledger
 
 
 def test_digest_agent_gives_up_after_three_bad_submits():
@@ -353,7 +354,7 @@ def test_podcast_agent_read_cap_and_giving_up(monkeypatch):
     llm = FakeLLM([reads, *[[tool("submit_podcast", intro="x", segments=[], outro="")]] * 3])
     out = agents.run_podcast_agent(P_ITEMS, TOPICS, llm)
     assert "read limit" in result_text(llm.requests[1]["messages"][-1]["content"][-1])
-    assert out["podcast"] is None and "podcast failed validation" in out["error"]
+    assert out["podcast"] is None and "podcast failed validation" in out["error"] and len(out["attempts"]) == 3
     assert agents.run_podcast_agent(P_ITEMS, TOPICS, FakeLLM([[text("no")]]))["podcast"] is None
 
 

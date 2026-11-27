@@ -58,6 +58,7 @@ jobs:
       - name: build and apply
         env:
           TFVARS: ${{ secrets.TFVARS }}
+          TF_VAR_git_sha: ${{ github.sha }} # tags quality ledger records (specs/009-quality-ledger)
         run: |
           # An older merge whose check finished late must not apply over a newer one.
           if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
@@ -71,6 +72,12 @@ jobs:
           sed "s/<account-id>/$ACCOUNT/" backend.hcl.example > backend.hcl
           tofu init -input=false -backend-config=backend.hcl
           tofu apply -input=false -auto-approve
+      # Offline evals of the deployed commit into the quality ledger (specs/009-quality-ledger); never fails the deploy.
+      - name: quality ledger (offline evals)
+        run: |
+          export LEDGER_BUCKET="quickread-quality-$(aws sts get-caller-identity --query Account --output text)" GIT_SHA="$GITHUB_SHA"
+          uv run python evals/offline.py --report build/offline-report.json || true
+          uv run python -m quickread.ledger golden_offline build/offline-report.json || echo "::warning::offline evals not written to the quality ledger"
 
   # Golden set against Bedrock after each deploy (specs/006-observability-evals). Opt-in: set the repository
   # variable LIVE_EVALS to true once infra/ci grants the role Bedrock + PutMetricData. A failure here never
@@ -90,6 +97,12 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: eu-central-1
       - run: make eval-live ARGS="--publish --report build/eval-report.json"
+      - name: quality ledger (live evals)
+        if: always()
+        run: |
+          [ -f build/eval-report.json ] || exit 0
+          export LEDGER_BUCKET="quickread-quality-$(aws sts get-caller-identity --query Account --output text)" GIT_SHA="$GITHUB_SHA"
+          uv run python -m quickread.ledger golden_live build/eval-report.json || echo "::warning::live evals not written to the quality ledger"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

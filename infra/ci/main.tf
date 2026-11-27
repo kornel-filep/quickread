@@ -56,10 +56,32 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "${local.state}/quickread/terraform.tfstate*"
       },
       {
-        Sid      = "Buckets" # code bucket, audio digest bucket (specs/007-polly-audio-digest), canary results (specs/007-live-quality-evals)
+        # code bucket, audio digest bucket (specs/007-polly-audio-digest), canary results (specs/007-live-quality-evals),
+        # quality ledger (specs/009-quality-ledger; CI also writes eval records there)
+        Sid      = "Buckets"
         Effect   = "Allow"
         Action   = "s3:*"
-        Resource = ["arn:aws:s3:::quickread-code-*", "arn:aws:s3:::quickread-code-*/*", "arn:aws:s3:::quickread-audio-*", "arn:aws:s3:::quickread-audio-*/*", "arn:aws:s3:::quickread-canary-*", "arn:aws:s3:::quickread-canary-*/*"]
+        Resource = flatten([for b in ["code", "audio", "canary", "quality"] : ["arn:aws:s3:::quickread-${b}-*", "arn:aws:s3:::quickread-${b}-*/*"]])
+      },
+      {
+        Sid    = "LedgerCatalog" # specs/009-quality-ledger: the Glue database and table Athena queries
+        Effect = "Allow"
+        Action = [
+          "glue:CreateDatabase", "glue:GetDatabase", "glue:UpdateDatabase", "glue:DeleteDatabase",
+          "glue:CreateTable", "glue:GetTable", "glue:GetTables", "glue:UpdateTable", "glue:DeleteTable", "glue:GetPartitions",
+          "glue:GetTags", "glue:TagResource", "glue:UntagResource",
+        ]
+        Resource = [
+          format(local.arn, "glue", "catalog"),
+          format(local.arn, "glue", "database/quickread_quality"),
+          format(local.arn, "glue", "table/quickread_quality/*"),
+        ]
+      },
+      {
+        Sid      = "LedgerWorkgroup" # the Athena workgroup and its saved queries
+        Effect   = "Allow"
+        Action   = "athena:*"
+        Resource = format(local.arn, "athena", "workgroup/quickread")
       },
       {
         Sid    = "Roles"
