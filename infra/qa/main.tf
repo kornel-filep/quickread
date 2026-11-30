@@ -152,7 +152,7 @@ resource "aws_cloudwatch_log_group" "codebuild" {
 # What evals/live.py and offline.py touch: models, the guardrail, the Claude key; writes only reports and ledger records.
 # No DynamoDB, SES or production buckets: topic chats and recall run against in-memory (moto) tables.
 data "aws_iam_policy_document" "codebuild" {
-  #checkov:skip=CKV_AWS_356:only ListGuardrails and AgentCore Evaluate are on *, as AWS documents both (bug qa-guardrail-lookup-denied; specs/023 research R8)
+  #checkov:skip=CKV_AWS_356:only ListGuardrails, AgentCore Evaluate and StartRecommendation are on *, as AWS documents them (bug qa-guardrail-lookup-denied; specs/023 research R8; specs/024 research R7)
   statement {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.codebuild.arn}:*"]
@@ -185,6 +185,16 @@ data "aws_iam_policy_document" "codebuild" {
   statement {
     actions   = ["bedrock-agentcore:Evaluate"] # AgentCore Evaluations on demand (specs/023-agentcore-evaluations research R8)
     resources = ["*"]                          # as AWS's on-demand evaluation policy; built-in evaluators have no account ARN
+  }
+  statement {
+    # AgentCore Optimization (specs/024-agentcore-optimization research R7): StartRecommendation takes no resource ARN;
+    # a run reads back only recommendations of this account and region
+    actions   = ["bedrock-agentcore:StartRecommendation"]
+    resources = ["*"]
+  }
+  statement {
+    actions   = ["bedrock-agentcore:GetRecommendation"]
+    resources = ["${format(local.arn_pfx, "bedrock-agentcore")}:recommendation/*"]
   }
   statement {
     # Claude through the Anthropic API (specs/013-claude-provider): the key, never in the run's settings

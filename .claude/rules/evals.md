@@ -41,3 +41,7 @@ paths:
   (specs/023-agentcore-evaluations), with the golden cases as ground truth: informational `agentcore ... (info)` rows and
   the report's `agentcore` block, never a bar; `--stack` refuses it. A new homemade check that judges the same thing
   as an AgentCore evaluator records its per-case verdict with `agentcore.note` and joins `agentcore.PLAN` as a pair.
+- `evals/live.py --recommend <agent>[:<signal>]` asks AgentCore Optimization for a better system prompt for that agent
+  from the run's recorded conversations (specs/024-agentcore-optimization): the report's `recommendation` block, never a
+  metric; `--stack` refuses it. The signal table lives in `evals/optimize.py` and is copied in `qa/app.py` (kept equal by
+  `tests/test_optimize.py`); console output names the change's size, never prompt text.

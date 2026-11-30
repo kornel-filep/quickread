@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 
-import { agentName, promptsSummary, StatusBadge, switchText, when } from "./Run"
+import { agentName, PromptDiff, promptsSummary, recommendText, StatusBadge, switchText, when } from "./Run"
 import type { Metric, Run, RunDetail } from "./types"
 
 // specs/018-compare-runs: data-model.md is the source of every rule below.
@@ -75,45 +75,6 @@ export function changes(runs: Compared[], rows: Row[]) {
   })
 }
 
-export type DiffLine = { op: " " | "-" | "+"; text: string }
-
-/** Line diff of b against a (longest common subsequence); removals come before additions at a change. */
-export function lineDiff(a: string, b: string): DiffLine[] {
-  const x = a.split("\n")
-  const y = b.split("\n")
-  const lcs = Array.from({ length: x.length + 1 }, () => Array.from({ length: y.length + 1 }, () => 0))
-  for (let i = x.length - 1; i >= 0; i--)
-    for (let j = y.length - 1; j >= 0; j--) lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1])
-  const out: DiffLine[] = []
-  let i = 0
-  let j = 0
-  while (i < x.length || j < y.length) {
-    if (i < x.length && j < y.length && x[i] === y[j]) {
-      out.push({ op: " ", text: x[i++] })
-      j++
-    } else if (i < x.length && (j >= y.length || lcs[i + 1][j] >= lcs[i][j + 1])) out.push({ op: "-", text: x[i++] })
-    else out.push({ op: "+", text: y[j++] })
-  }
-  return out
-}
-
-/** Changed lines with `context` unchanged lines around them; longer unchanged stretches become one "⋯ N" line. */
-export function fold(diff: DiffLine[], context = 1): (DiffLine | { op: "⋯"; text: string })[] {
-  const near = (k: number) => diff.slice(Math.max(0, k - context), k + context + 1).some((d) => d.op !== " ")
-  const out: (DiffLine | { op: "⋯"; text: string })[] = []
-  let skipped = 0
-  const gap = () => skipped && out.push({ op: "⋯", text: `${skipped} unchanged line${skipped > 1 ? "s" : ""}` })
-  diff.forEach((d, k) => {
-    if (near(k)) {
-      gap()
-      skipped = 0
-      out.push(d)
-    } else skipped++
-  })
-  gap()
-  return out
-}
-
 const promptsOf = (c: Compared) => c.detail?.reports.live?.prompts
 
 const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(3))
@@ -148,6 +109,7 @@ const SETUP: { label: string; key?: (r: Run, c: Compared) => string; show: (r: R
   { label: "Guardrail", key: (r) => String(r.guardrail), show: (r) => (r.guardrail ? "on" : "off") },
   { label: "Prompt caching", key: (r) => switchText(r.prompt_cache), show: (r) => switchText(r.prompt_cache) },
   { label: "AgentCore Evaluations", key: (r) => switchText(r.agentcore), show: (r) => switchText(r.agentcore) },
+  { label: "Prompt recommendation", key: (r) => JSON.stringify(r.recommend ?? null), show: (r, c) => recommendText(r, c.detail?.reports.live) },
   { label: "Prompts", key: (_, c) => JSON.stringify(promptsOf(c) ?? null), show: (_, c) => promptsSummary(c.detail?.reports.live) },
   { label: "Commit", key: (r) => r.git_sha ?? "", show: (r) => <span className="font-mono">{r.git_sha?.slice(0, 7) ?? "unknown"}</span> },
   { label: "When", show: (r) => when(r) },
@@ -265,21 +227,7 @@ function PromptChanges({ runs }: { runs: Compared[] }) {
                     <Swatch run={c} />
                     {c.letter} vs A
                   </p>
-                  <pre className="overflow-x-auto rounded-lg border font-mono text-xs leading-relaxed">
-                    {fold(lineDiff(base[a] ?? "", promptsOf(c)![a] ?? "")).map((d, k) => (
-                      <div
-                        key={k}
-                        className={`px-3 whitespace-pre-wrap ${d.op === "-" ? "bg-destructive/10" : d.op === "⋯" ? "text-muted-foreground italic" : ""}`}
-                        style={d.op === "+" ? { background: "color-mix(in oklab, var(--series-3) 16%, transparent)" } : undefined}
-                      >
-                        <span aria-hidden="true" className="mr-2 inline-block w-3 font-semibold">
-                          {d.op === "-" ? "−" : d.op === "+" ? "+" : ""}
-                        </span>
-                        <span className="sr-only">{d.op === "-" ? "removed: " : d.op === "+" ? "added: " : ""}</span>
-                        {d.text}
-                      </div>
-                    ))}
-                  </pre>
+                  <PromptDiff before={base[a] ?? ""} after={promptsOf(c)![a] ?? ""} />
                 </div>
               ))}
           </section>

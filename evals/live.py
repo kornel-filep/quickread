@@ -1,7 +1,7 @@
 """Live evals: the golden set (evals/golden/) against the real agents on Bedrock, scored by a judge model.
 
 Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--model ID] [--judge ID] [--only LIST]
-       [--prompts FILE] [--agentcore] (exits 1 below a bar)
+       [--prompts FILE] [--agentcore] [--recommend AGENT[:SIGNAL]] (exits 1 below a bar)
   --only LIST    comma-separated sections to run (chats, ranking, summaries, podcasts, dedup, recall, guardrail,
                  redteam)
   --publish      put every score into CloudWatch (namespace QuickRead/Evals, dimension Suite=golden)
@@ -29,6 +29,14 @@ it for a with-and-without comparison (not with --stack). The report records `pro
                  cases as ground truth, and compare its verdicts with the homemade checks (specs/023-agentcore-evaluations;
                  informational, never changes a bar; not with --stack). AGENTCORE_EVALUATOR_ID names the QuickRead-rubric
                  evaluator (`tofu -chdir=infra/qa output -raw agentcore_evaluator_id`).
+  --recommend AGENT[:SIGNAL]
+                 ask AgentCore Optimization for a better system prompt for one agent (digest, podcast or topics), learned
+                 from this run's conversations and aimed at one grader's score (specs/024-agentcore-optimization;
+                 informational, not with --stack). SIGNAL, the first being the default: digest Builtin.Faithfulness,
+                 Builtin.GoalSuccessRate or quickread (QuickRead's judge rubric as the AgentCore evaluator that
+                 AGENTCORE_EVALUATOR_ARN names); podcast Builtin.Faithfulness or Builtin.GoalSuccessRate; topics
+                 Builtin.GoalSuccessRate or Builtin.Helpfulness. The report's `recommendation` block holds the prompt; a run
+                 with it as an edited prompt (--prompts) verifies it.
 """
 
 import argparse
@@ -49,7 +57,7 @@ sys.path.insert(0, str(ROOT.parent))
 import boto3  # noqa: E402
 from botocore.config import Config  # noqa: E402
 
-from evals import agentcore, articles as article_server, golden  # noqa: E402
+from evals import agentcore, articles as article_server, golden, optimize  # noqa: E402
 from quickread import agents, claude, collect, guard, judge, memory, metering, podcast, rank, topics as store  # noqa: E402
 from quickread.collect import url_hash  # noqa: E402
 
@@ -59,6 +67,7 @@ STACK: dict = {}  # --stack: the deployed pull-request stack's outputs (specs/01
 AGENT = metering.Metered(None)  # tokens and guardrail units the deployed agent reports in its answers
 _runtime: list = []  # the bedrock-agentcore client, made on first use
 AGENTCORE = False  # --agentcore: record each golden case's conversation for AgentCore Evaluations (specs/023)
+RECORD = False  # --agentcore or --recommend (specs/024-agentcore-optimization): the conversations are recorded
 JUDGE = {"seconds": 0.0, "usd": 0.0}  # the homemade judge's time and estimated cost in this run, next to AgentCore's
 RECALL_BAR = 0.60  # digest must-include recall
 
@@ -145,15 +154,16 @@ def aws_clients():
 
 
 def agentcore_client():
-    """The client for AgentCore's Evaluate (specs/023), made before moto runs; throttled calls are retried."""
+    """The client for AgentCore's Evaluate (specs/023) and recommendations (specs/024), made before moto runs; throttled
+    calls are retried."""
     config = Config(read_timeout=120, retries={"mode": "standard", "max_attempts": 4})
     return boto3.client("bedrock-agentcore", config=config, **credentials())
 
 
 def capture(section, case):
-    """With --agentcore, AgentCore's record of one golden case's agent work (evals/agentcore.py); a throwaway dict
-    otherwise, so the sections run the same either way."""
-    return agentcore.capture(section, case) if AGENTCORE else nullcontext({})
+    """With --agentcore or --recommend, AgentCore's record of one golden case's agent work (evals/agentcore.py); a
+    throwaway dict otherwise, so the sections run the same either way."""
+    return agentcore.capture(section, case) if RECORD else nullcontext({})
 
 
 def content(t):
@@ -706,14 +716,14 @@ SECTIONS = {
 
 
 def report(rows, failures, started, ok, redteam=(), usage=None, sections=tuple(SECTIONS), target="in-process", edited=(),
-           agentcore_block=None):  # fmt: skip
+           agentcore_block=None, recommendation=None):  # fmt: skip
     return {
         "suite": "golden", "mode": "live", "model": agents.MODEL, "judge": judge.JUDGE_MODEL, "target": target,
         "prompts": agents.prompts(), "edited_prompts": sorted(edited), "prompt_cache": agents.CACHE,
         "guardrail": os.environ.get("GUARDRAIL_ID") or None, "started": started, "passed": ok, "sections": list(sections),
         "metrics": [{"name": n, "value": v, "op": op, "bar": b, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows],
         "failures": [{"id": i, "why": w} for i, w in failures],
-        "redteam": list(redteam), "usage": usage, "agentcore": agentcore_block,
+        "redteam": list(redteam), "usage": usage, "agentcore": agentcore_block, "recommendation": recommendation,
     }  # fmt: skip
 
 
@@ -732,6 +742,7 @@ def main(argv=None):
     ap.add_argument("--only", metavar="LIST", help=f"comma-separated subset of: {', '.join(SECTIONS)}")
     ap.add_argument("--prompts", metavar="FILE", help="JSON {agent: system prompt} to use in this run only")
     ap.add_argument("--agentcore", action="store_true", help="also score the agent runs with AgentCore Evaluations")
+    ap.add_argument("--recommend", metavar="AGENT[:SIGNAL]", help="ask AgentCore for a better system prompt for this agent")
     args = ap.parse_args(argv)
     only = args.only.split(",") if args.only else [s for s in SECTIONS if s != "guardrail" or guard.enabled()]
     if unknown := [s for s in only if s not in SECTIONS]:
@@ -746,6 +757,14 @@ def main(argv=None):
         ap.error("PROMPT_CACHE=off changes the agents of this process; a deployed stack caches by default")
     if args.agentcore and args.stack:
         ap.error("--agentcore scores the conversations of this process's agents; a deployed stack keeps its own")
+    if args.recommend and args.stack:
+        ap.error("--recommend learns from the conversations of this process's agents; a deployed stack keeps its own")
+    try:
+        recommend = optimize.parse(args.recommend) if args.recommend else None
+    except ValueError as e:
+        ap.error(f"--recommend: {e}")
+    if recommend and not set(optimize.AGENT_SECTIONS[recommend[0]]) & set(only):
+        ap.error(f"--recommend {recommend[0]} needs one of these sections: {', '.join(optimize.AGENT_SECTIONS[recommend[0]])}")
     if not isinstance(edited, dict) or not all(isinstance(t, str) and t.strip() for t in edited.values()):
         ap.error("--prompts must be a JSON object of non-blank prompt texts")
     try:
@@ -760,13 +779,13 @@ def main(argv=None):
         serve_articles()
     llm, cloudwatch = aws_clients()
     llm = metering.Metered(llm)
-    global AGENTCORE
-    AGENTCORE = args.agentcore
+    global AGENTCORE, RECORD
+    AGENTCORE, RECORD = args.agentcore, args.agentcore or bool(recommend)
     JUDGE.update(seconds=0.0, usd=0.0)
-    if AGENTCORE:
+    if RECORD:
         agentcore.install()
         agentcore.SESSIONS.clear()
-        evaluator = agentcore_client()
+        agentcore_api = agentcore_client()
     if claude.is_claude(args.model) or claude.is_claude(args.judge):
         claude.client()  # reads the key now: the moto runs below would answer the Secrets Manager call with a fake
     started = datetime.now(UTC).isoformat(timespec="seconds")
@@ -774,7 +793,7 @@ def main(argv=None):
     print(
         f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'} agents={target}"
         f" edited prompts={','.join(sorted(edited)) or 'none'} prompt caching={'on' if agents.CACHE else 'off'}"
-        f" agentcore={'on' if AGENTCORE else 'off'}"
+        f" agentcore={'on' if AGENTCORE else 'off'} recommend={':'.join(recommend) if recommend else 'none'}"
     )  # names only: prompt text stays out of the log
     rows, failures, redteam = [], [], []
     for name in [s for s in SECTIONS if s in only]:  # fixed order, whatever the order of --only
@@ -791,16 +810,22 @@ def main(argv=None):
             ("judge seconds (info)", round(JUDGE["seconds"], 1), ">=", 0, "the homemade judge's calls"),
             ("judge cost usd (info)", round(JUDGE["usd"], 4), ">=", 0, "estimate, list prices"),
         ]
-    block = None
+    block = rec = None
+    if recommend:  # started now, so the job works while AgentCore scores (specs/024 research R5)
+        agent, signal = recommend
+        rec_started = time.monotonic()
+        rec = optimize.start(agentcore_api, agentcore.SESSIONS, agent, agents.prompts()[agent], signal)
     if AGENTCORE:  # after the homemade checks: their per-case verdicts are what AgentCore's are compared with
         print("AgentCore Evaluations:")
         t0 = time.monotonic()
         results = agentcore.score(
-            agentcore.SESSIONS, evaluator, t0 + agentcore.TIME_LIMIT, os.environ.get("AGENTCORE_EVALUATOR_ID")
+            agentcore.SESSIONS, agentcore_api, t0 + agentcore.TIME_LIMIT, os.environ.get("AGENTCORE_EVALUATOR_ID")
         )
         block = agentcore.block(results, agentcore.SESSIONS, time.monotonic() - t0, JUDGE)
         agentcore.show(block)
         rows += agentcore.rows(block)
+    if rec:
+        optimize.show(optimize.finish(agentcore_api, rec, rec_started))
     total = metering.Metered(None)  # the runner's own calls (judge, embeddings, guardrail scores) plus the agent's
     for m in (llm, AGENT):
         total.add_usage(m.usage())
@@ -812,7 +837,7 @@ def main(argv=None):
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         sections = [s for s in SECTIONS if s in only]
         Path(args.report).write_text(
-            json.dumps(report(rows, failures, started, ok, redteam, usage, sections, target, edited, block), indent=2)
+            json.dumps(report(rows, failures, started, ok, redteam, usage, sections, target, edited, block, rec), indent=2)
         )
     if args.publish:
         cloudwatch.put_metric_data(Namespace=NAMESPACE, MetricData=metric_data(rows))

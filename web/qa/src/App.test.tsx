@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { at, mockApi } from "@/test-utils"
 
 import App from "./App"
-import { fold, lineDiff } from "./Compare"
+import { fold, lineDiff } from "./Run"
 import Trend, { domain, togglePick } from "./Trend"
 
 const ID = "0e9a3b1c-1111-2222-3333-444455556666"
@@ -18,10 +18,20 @@ const config = {
   models: ["eu.amazon.nova-2-lite-v1:0", "eu.amazon.nova-micro-v1:0"],
   judges: ["eu.amazon.nova-pro-v1:0", "eu.amazon.nova-2-lite-v1:0"],
   prompts: { digest: "You write QuickRead.\n- Pick 8-12 items.\n- Read at most 10.", podcast: "You write the podcast.", topics: "You manage topics." },
+  signals: { // specs/024-agentcore-optimization
+    digest: [
+      { id: "Builtin.Faithfulness", label: "AgentCore faithfulness", owner: "agentcore" },
+      { id: "Builtin.GoalSuccessRate", label: "AgentCore goal success", owner: "agentcore" },
+      { id: "quickread", label: "QuickRead judge rubric", owner: "quickread" },
+    ],
+    podcast: [{ id: "Builtin.Faithfulness", label: "AgentCore faithfulness", owner: "agentcore" }],
+    topics: [{ id: "Builtin.GoalSuccessRate", label: "AgentCore goal success", owner: "agentcore" }],
+  },
+  agent_sections: { digest: ["ranking", "summaries"], podcast: ["podcasts"], topics: ["chats"] },
 }
 const run = (extra = {}) => ({
   id: ID, status: "passed", suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false, prompt_cache: true,
-  agentcore: false, git_sha: "abc1234def", label: null, edited_prompts: [], started: "2026-11-27T10:00:00+00:00", ended: "2026-11-27T10:09:00+00:00", log_url: "https://logs.example/x", ...extra,
+  agentcore: false, recommend: false, git_sha: "abc1234def", label: null, edited_prompts: [], started: "2026-11-27T10:00:00+00:00", ended: "2026-11-27T10:09:00+00:00", log_url: "https://logs.example/x", ...extra,
 })
 // History requests are computed from the clock: tests pin it to 30 Nov 2026 12:00 UTC (13:00 in Budapest, vite.config.ts)
 const NOW = Date.parse("2026-11-30T12:00:00Z")
@@ -285,6 +295,29 @@ describe("QA dashboard", () => {
     expect((await screen.findByText("AgentCore Evaluations", { selector: "dt" })).nextElementSibling).toHaveTextContent("on")
   })
 
+  it("starts a run that asks AgentCore for a prompt, and the list says which runs asked", async () => {  // specs/024
+    at("/runs")
+    const asked = { agent: "digest", signal: "quickread" }
+    const runs = [run({ id: ID, recommend: asked, label: "tuned" }), run({ id: ID.replace("0e9a", "1e9a"), recommend: null, label: "old" })]
+    const calls = mockApi({
+      "GET config": { body: config },
+      "GET runs?n=0": { body: { runs } },
+      "POST runs": { status: 201, body: { run: run({ status: "queued", ended: null, recommend: asked }) } },
+      [`GET runs/${ID}`]: { body: { run: run({ status: "queued", ended: null, recommend: asked }), reports: {} } },
+    })
+    render(<App />)
+    expect((await screen.findByText("tuned")).closest("a")).toHaveTextContent("recommends digest prompt")
+    expect(screen.getByText("old").closest("a")).not.toHaveTextContent("recommends") // started before specs/024: not recorded
+    expect(screen.queryByLabelText("Signal")).not.toBeInTheDocument() // none by default
+    await userEvent.selectOptions(screen.getByLabelText("Recommend a prompt"), "digest")
+    expect(screen.getByLabelText("Signal")).toHaveValue("Builtin.Faithfulness") // the agent's first signal
+    expect(screen.getByText(/it needs Ranking or summaries in the evals/)).toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText("Signal"), "quickread")
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }))
+    await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toMatchObject({ recommend: asked }))
+    expect((await screen.findByText("Prompt recommendation", { selector: "dt" })).nextElementSibling).toHaveTextContent("Digest agent, quickread")
+  })
+
   it("lets a model judge itself, and the guardrail suite forces the guardrail on", async () => {
     at("/runs")
     mockApi({ "GET config": { body: config }, "GET runs?n=0": { body: { runs: [] } } })
@@ -343,6 +376,68 @@ describe("QA dashboard", () => {
     expect(card).toHaveTextContent("AgentCore: 512,340 tokens in, 61,210 out, about $1.96, 241.6 s. QuickRead's judge: about $0.41, 38.2 s.")
     expect(card).toHaveTextContent("runs on eu.amazon.nova-pro-v1:0")
     expect(within(card).getByText("2 of 3 AgentCore results not scored").closest("details")).toHaveTextContent("2 held back by the guardrail")
+  })
+
+  it("shows AgentCore's recommended prompt against the run's and verifies it in one click", async () => {  // specs/024
+    at(`/runs/${ID}`)
+    const NEXT = "1e9a3b1c-1111-2222-3333-444455556666"
+    const better = config.prompts.digest.replace("Read at most 10.", "Read at most 6.")
+    const recommendation = {
+      agent: "digest", signal: "Builtin.Faithfulness", label: "AgentCore faithfulness", owner: "agentcore", sessions: 31, status: "COMPLETED",
+      prompt: config.prompts.digest, recommended: better, explanation: "Fewer reads keep summaries grounded.", seconds: 412.3, error: null,
+    }
+    const live = { passed: true, metrics: [], failures: [], prompts: { ...config.prompts, topics: "Be terse." }, edited_prompts: ["topics"], recommendation }
+    const source = run({ suites: ["ranking", "offline"], edited_prompts: ["topics"], recommend: { agent: "digest", signal: "Builtin.Faithfulness" } })
+    let posts = 0
+    const calls = mockApi({
+      [`GET runs/${ID}`]: { body: { run: source, reports: { live } } },
+      "POST runs": () => (++posts === 1
+        ? { status: 409, body: { error: "A run is already queued or running." } }
+        : { status: 201, body: { run: run({ id: NEXT, status: "queued", ended: null }) } }),
+      [`GET runs/${NEXT}`]: { body: { run: run({ id: NEXT, status: "queued", ended: null, label: "verifying" }), reports: {} } },
+    })
+    render(<App />)
+    const card = (await screen.findByText("AgentCore recommendation")).closest("div[data-slot=card]") as HTMLElement
+    expect(card).toHaveTextContent("aimed at AgentCore faithfulness (AWS's evaluator), learned from 31 conversations of this run in 412.3 s")
+    expect(card).toHaveTextContent("Fewer reads keep summaries grounded.")
+    expect(card).toHaveTextContent("removed: - Read at most 10.")
+    expect(card).toHaveTextContent("added: - Read at most 6.")
+    const full = within(card).getByText("Recommended prompt").closest("details") as HTMLElement // the whole prompt, folded away
+    expect(full.querySelector("pre")?.textContent).toBe(better)
+    expect(card).toHaveTextContent("Recommendations are free; AWS bills the evaluations they run")
+    expect(screen.getByText("Prompt recommendation", { selector: "dt" }).nextElementSibling).toHaveTextContent("Digest agent, AgentCore faithfulness")
+    const button = within(card).getByRole("button", { name: "Run the evals with this prompt" })
+    await userEvent.click(button)
+    expect(await within(card).findByText("A run is already queued or running.")).toBeInTheDocument() // shown in place
+    await userEvent.click(button)
+    expect(await screen.findByText("verifying")).toBeInTheDocument() // the new run opens
+    expect(location.pathname).toBe(`/runs/${NEXT}`)
+    expect(calls.filter((c) => c.route === "POST runs").at(-1)?.body).toEqual({
+      suites: ["ranking", "offline"], model: config.models[0], judge: config.judges[0], guardrail: false, prompt_cache: true, agentcore: true,
+      prompts: { topics: "Be terse.", digest: better }, label: "Digest prompt from AgentCore (AgentCore faithfulness), run 0e9a3b1c",
+    })
+  })
+
+  it("says why there is no recommendation, or that AgentCore changed nothing, and offers no run then", async () => {  // specs/024
+    at(`/runs/${ID}`)
+    const none = {
+      agent: "digest", signal: "quickread", label: "QuickRead judge rubric", owner: "quickread", sessions: 0, status: "NOT_STARTED",
+      prompt: config.prompts.digest, recommended: null, explanation: "", seconds: 0, error: "not available (AGENTCORE_EVALUATOR_ARN unset)",
+    }
+    const live = (recommendation: object) => ({ passed: true, metrics: [], failures: [], prompts: config.prompts, edited_prompts: [], recommendation })
+    mockApi({ [`GET runs/${ID}`]: { body: { run: run({ recommend: { agent: "digest", signal: "quickread" } }), reports: { live: live(none) } } } })
+    const { unmount } = render(<App />)
+    const card = (await screen.findByText("AgentCore recommendation")).closest("div[data-slot=card]") as HTMLElement
+    expect(card).toHaveTextContent("(QuickRead's judge rubric in AgentCore)")
+    expect(card).toHaveTextContent("No recommendation: not available (AGENTCORE_EVALUATOR_ARN unset)")
+    expect(within(card).queryByRole("button")).not.toBeInTheDocument()
+    unmount()
+    const same = { ...none, owner: "agentcore", label: "AgentCore faithfulness", status: "COMPLETED", recommended: config.prompts.digest, error: null }
+    mockApi({ [`GET runs/${ID}`]: { body: { run: run(), reports: { live: live(same) } } } })
+    render(<App />)
+    const again = (await screen.findByText("AgentCore recommendation")).closest("div[data-slot=card]") as HTMLElement
+    expect(again).toHaveTextContent("AgentCore proposed no change.")
+    expect(within(again).queryByRole("button")).not.toBeInTheDocument()
   })
 
   it("shows the prompts a run used, edited ones marked", async () => {
@@ -466,10 +561,11 @@ describe("QA dashboard", () => {
       expect(screen.getByText(/Run C recorded no prompts/)).toBeInTheDocument()
     })
 
-    it("marks prompt caching and AgentCore Evaluations as differing between runs", async () => {  // specs/022, specs/023
+    it("marks prompt caching, AgentCore Evaluations and prompt recommendations as differing between runs", async () => {  // specs/022-024
       at(`/compare/${A},${B}`)
+      const asked = { prompt_cache: true, agentcore: true, recommend: { agent: "digest", signal: "Builtin.Faithfulness" } }
       mockApi({
-        [`GET runs/${A}`]: { body: detail(A, "2026-11-27T10:00:00+00:00", [m("digest pick precision", 0.9)], { prompt_cache: true, agentcore: true }) },
+        [`GET runs/${A}`]: { body: detail(A, "2026-11-27T10:00:00+00:00", [m("digest pick precision", 0.9)], asked) },
         [`GET runs/${B}`]: { body: detail(B, "2026-11-28T10:00:00+00:00", [m("digest pick precision", 0.9)], { prompt_cache: false, agentcore: null }) },
       })
       render(<App />)
@@ -481,6 +577,10 @@ describe("QA dashboard", () => {
       expect(within(agentcore).getByText("differs")).toBeInTheDocument()
       expect(within(agentcore.closest("tr")!).getByText("on")).toBeInTheDocument()
       expect(within(agentcore.closest("tr")!).getByText("not recorded")).toBeInTheDocument() // a run from before specs/023
+      const recommendation = screen.getByRole("rowheader", { name: /^Prompt recommendation/ })
+      expect(within(recommendation).getByText("differs")).toBeInTheDocument()
+      expect(within(recommendation.closest("tr")!).getByText("Digest agent, Builtin.Faithfulness")).toBeInTheDocument()
+      expect(within(recommendation.closest("tr")!).getByText("off")).toBeInTheDocument()
     })
 
     it("still compares when a run cannot be read, and refuses a bad address", async () => {

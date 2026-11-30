@@ -112,8 +112,10 @@ run "plan" {
   assert {
     condition = (
       one([for st in data.aws_iam_policy_document.codebuild.statement : st.resources if contains(st.actions, "bedrock-agentcore:Evaluate")]) == toset(["*"])
-      && length([for st in data.aws_iam_policy_document.codebuild.statement : st if anytrue([for a in st.actions : startswith(a, "bedrock-agentcore:") && a != "bedrock-agentcore:Evaluate"])]) == 0
+      && one([for st in data.aws_iam_policy_document.codebuild.statement : st.resources if contains(st.actions, "bedrock-agentcore:StartRecommendation")]) == toset(["*"])
+      && one([for st in data.aws_iam_policy_document.codebuild.statement : st.resources if contains(st.actions, "bedrock-agentcore:GetRecommendation")]) == toset(["arn:aws:bedrock-agentcore:eu-central-1:123456789012:recommendation/*"])
+      && length([for st in data.aws_iam_policy_document.codebuild.statement : st if anytrue([for a in st.actions : startswith(a, "bedrock-agentcore:") && !contains(["bedrock-agentcore:Evaluate", "bedrock-agentcore:StartRecommendation", "bedrock-agentcore:GetRecommendation"], a)])]) == 0
     )
-    error_message = "a run may call AgentCore's Evaluate and nothing else of AgentCore"
+    error_message = "a run may call AgentCore's Evaluate, start recommendations and read its own, and nothing else of AgentCore (specs/023, specs/024)"
   }
 }

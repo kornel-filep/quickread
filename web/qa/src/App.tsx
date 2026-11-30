@@ -88,7 +88,7 @@ export default function App() {
       <main className={`mx-auto ${width} px-4 py-6`}>
         {path === "/" && <History />}
         {path === "/runs" && <Runs go={go} />}
-        {runId && <Run id={runId} />}
+        {runId && <Run id={runId} go={go} />}
         {compare && <Compare param={compare} go={go} />}
         {!known && <p className="text-muted-foreground">Not found.</p>}
       </main>
