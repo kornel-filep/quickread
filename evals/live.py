@@ -23,6 +23,8 @@ With GUARDRAIL_ID set, the agents run behind that Bedrock guardrail and four gua
 (specs/007-bedrock-guardrails/contracts/guardrail.md); run once without and once with it for a before/after.
 The prompt-injection red team (evals/golden/redteam.jsonl) always runs, and every run reports its tokens and estimated
 cost (specs/014-eval-gate-redteam/contracts/gate.md). evals/gate.py compares the report with evals/baseline.json.
+The agents cache the unchanged start of each conversation (specs/022-prompt-caching); PROMPT_CACHE=off runs them without
+it for a with-and-without comparison (not with --stack). The report records `prompt_cache` and the cached tokens.
 """
 
 import argparse
@@ -55,9 +57,12 @@ _runtime: list = []  # the bedrock-agentcore client, made on first use
 
 
 def usage_rows(m):
-    return [
-        ("eval tokens in (info)", sum(i for i, _ in m.tokens.values()), ">=", 0, ""),
-        ("eval tokens out (info)", sum(o for _, o in m.tokens.values()), ">=", 0, ""),
+    full, out, read, write = (sum(t[k] for t in m.tokens.values()) for k in range(len(metering.BUCKETS)))
+    return [  # specs/022-prompt-caching: tokens in counts every input token, cached ones included, as before caching
+        ("eval tokens in (info)", full + read + write, ">=", 0, "cached included"),
+        ("eval cached tokens read (info)", read, ">=", 0, ""),
+        ("eval cached tokens written (info)", write, ">=", 0, ""),
+        ("eval tokens out (info)", out, ">=", 0, ""),
         ("eval guardrail text units (info)", sum(m.units.values()), ">=", 0, ""),
         ("eval cost usd (info)", round(m.cost(), 4), ">=", 0, "estimate, list prices"),
     ]
@@ -646,7 +651,7 @@ SECTIONS = {
 def report(rows, failures, started, ok, redteam=(), usage=None, sections=tuple(SECTIONS), target="in-process", edited=()):
     return {
         "suite": "golden", "mode": "live", "model": agents.MODEL, "judge": judge.JUDGE_MODEL, "target": target,
-        "prompts": agents.prompts(), "edited_prompts": sorted(edited),
+        "prompts": agents.prompts(), "edited_prompts": sorted(edited), "prompt_cache": agents.CACHE,
         "guardrail": os.environ.get("GUARDRAIL_ID") or None, "started": started, "passed": ok, "sections": list(sections),
         "metrics": [{"name": n, "value": v, "op": op, "bar": b, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows],
         "failures": [{"id": i, "why": w} for i, w in failures],
@@ -678,6 +683,8 @@ def main(argv=None):
     edited = json.loads(Path(args.prompts).read_text()) if args.prompts else {}
     if edited and args.stack:
         ap.error("--prompts changes the agents of this process; a deployed stack runs its own prompts")
+    if not agents.CACHE and args.stack:
+        ap.error("PROMPT_CACHE=off changes the agents of this process; a deployed stack caches by default")
     if not isinstance(edited, dict) or not all(isinstance(t, str) and t.strip() for t in edited.values()):
         ap.error("--prompts must be a JSON object of non-blank prompt texts")
     try:
@@ -698,7 +705,7 @@ def main(argv=None):
     target = STACK.get("runtime_arn") or "in-process"
     print(
         f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'} agents={target}"
-        f" edited prompts={','.join(sorted(edited)) or 'none'}"
+        f" edited prompts={','.join(sorted(edited)) or 'none'} prompt caching={'on' if agents.CACHE else 'off'}"
     )  # names only: prompt text stays out of the log
     rows, failures, redteam = [], [], []
     for name in [s for s in SECTIONS if s in only]:  # fixed order, whatever the order of --only

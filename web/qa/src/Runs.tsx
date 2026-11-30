@@ -22,6 +22,7 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
   const [model, setModel] = useState(config.models[0] ?? "")
   const [judge, setJudge] = useState(config.judges[0] ?? "")
   const [guardrail, setGuardrail] = useState(false)
+  const [promptCache, setPromptCache] = useState(true) // specs/022-prompt-caching: on unless this run turns it off
   const [prompts, setPrompts] = useState<Prompts>(config.prompts)
   const [label, setLabel] = useState("")
   const [busy, setBusy] = useState(false)
@@ -40,6 +41,7 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
         model,
         judge,
         guardrail: guarded,
+        prompt_cache: promptCache,
         ...(label.trim() ? { label: label.trim() } : {}),
         ...(edited.length ? { prompts: Object.fromEntries(edited.map((a) => [a, prompts[a]])) } : {}),
       })
@@ -102,6 +104,16 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
               onChange={(e) => setGuardrail(e.target.checked)}
             />
             Run the agents behind the Bedrock guardrail
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={promptCache}
+              onChange={(e) => setPromptCache(e.target.checked)}
+            />
+            Prompt caching
+            <span className="text-muted-foreground">(the agents reuse the unchanged start of each conversation)</span>
           </label>
           <fieldset className="grid gap-2">
             <legend className="mb-1 text-sm font-medium">Agent prompts</legend>
@@ -221,6 +233,7 @@ export default function Runs({ go }: { go: (path: string) => void }) {
                 <span className="text-muted-foreground">
                   {r.model} · judge {r.judge}
                   {r.guardrail ? " · guardrail" : ""}
+                  {typeof r.prompt_cache === "boolean" ? ` · caching ${r.prompt_cache ? "on" : "off"}` : ""}
                   {r.git_sha ? ` · ${r.git_sha.slice(0, 7)}` : ""}
                 </span>
                 <span className="ml-auto text-muted-foreground">{when(r)}</span>

@@ -6,6 +6,18 @@ from test_collect import fake_fetch
 
 from quickread import collect, daily, digest as dg, topics as store
 
+# What the runtime says each agent spent (main.py `usage`; cache counts since specs/022-prompt-caching).
+DIGEST_USAGE = {"tokens": {"eu.amazon.nova-2-lite-v1:0": {"in": 1000, "out": 200, "cache_read": 3000, "cache_write": 500},
+                           "eu.amazon.nova-pro-v1:0": {"in": 10, "out": 5}},  # an older runtime's shape: no cache counts
+                "guardrail_units": {"contentPolicyUnits": 4}, "cost_usd": 0.01234}  # fmt: skip
+PODCAST_USAGE = {"tokens": {"eu.amazon.nova-2-lite-v1:0": {"in": 7, "out": 3, "cache_read": 0, "cache_write": 0}},
+                 "guardrail_units": {}, "cost_usd": 0.0001}  # fmt: skip
+USAGE_KEYS = ("InputTokens", "CacheReadTokens", "CacheWriteTokens", "OutputTokens", "CostUsd")
+
+
+def usage_of(metrics, agent):
+    return [metrics[agent + k] for k in USAGE_KEYS]
+
 
 @pytest.fixture
 def setup(aws, monkeypatch):
@@ -22,7 +34,7 @@ def setup(aws, monkeypatch):
     def agent(payload, session_id, timeout=900):
         calls.append((payload, session_id))
         if payload["agent"] == "podcast":
-            return {"podcast": episode(payload["items"])}
+            return {"podcast": episode(payload["items"]), "usage": PODCAST_USAGE}
         c = payload["candidates"]
         return {
             "digest": {
@@ -30,7 +42,8 @@ def setup(aws, monkeypatch):
                 "items": [
                     {"url": u["url"], "summary": "Summary.", "reason": "Matches your topics.", "topic": u["topics"][0]} for u in c
                 ],
-            }
+            },
+            "usage": DIGEST_USAGE,
         }
 
     monkeypatch.setattr(daily.agents, "invoke_runtime", agent)
@@ -127,7 +140,9 @@ def test_run_emits_one_metrics_line(setup, capsys):
     assert names == {"Collected": "Count", "AlreadySent": "Count", "Repeats": "Count", "Candidates": "Count",
                      "DigestItems": "Count", "FeedErrors": "Count", "DigestFallback": "Count", "MemoryErrors": "Count",
                      "AgentSeconds": "Seconds", "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count",
-                     "AudioFailed": "Count", "PodcastFallback": "Count", "ImagesStored": "Count"}  # fmt: skip
+                     "AudioFailed": "Count", "PodcastFallback": "Count", "ImagesStored": "Count",
+                     **{a + k: "Count" for a in ("Digest", "Podcast") for k in USAGE_KEYS[:4]},
+                     "DigestCostUsd": "None", "PodcastCostUsd": "None"}  # fmt: skip
     assert (m["DigestItems"], m["DigestFallback"], m["Repeats"], m["MemoryErrors"], m["day"]) == (3, 0, 0, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
 
@@ -307,12 +322,14 @@ def test_podcast_crash_falls_back(setup, monkeypatch):
     assert setup.spoken[0].startswith("This is QuickRead")
 
 
-def test_no_podcast_when_late_or_fallback(setup, monkeypatch):
+def test_no_podcast_when_late_or_fallback(setup, monkeypatch, capsys):
     monkeypatch.setattr(daily, "PODCAST_START_SECONDS", -1)
     daily.handler()
     assert [p["agent"] for p, _ in setup] == ["digest"] and setup.spoken[0].startswith("This is QuickRead")
-    text, titles, fell_back = daily.episode("2026-11-27", {"fallback": True, "intro": "i", "items": []}, [], 0)
-    assert (titles, fell_back) == ([], True)
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert usage_of(m, "Podcast") == [0, 0, 0, 0, 0] and usage_of(m, "Digest")[0] == 4510  # specs/022-prompt-caching
+    text, titles, fell_back, answer = daily.episode("2026-11-27", {"fallback": True, "intro": "i", "items": []}, [], 0)
+    assert (titles, fell_back, answer) == ([], True, {})
 
 
 # ---- quality ledger (specs/010-quality-ledger)
@@ -356,3 +373,44 @@ def test_ledger_records_a_crashed_podcast_and_a_failed_run(setup, ledger_bucket,
         daily.handler()
     failed = [r for r in ledger_bucket("run") if r["day"] == "2026-11-27"]
     assert [(r["passed"], r["codes"]) for r in failed] == [(False, ["error"])]
+
+
+# ---- agent tokens and cost (specs/022-prompt-caching)
+
+
+def test_agent_tokens_and_cost_reach_the_metrics_and_the_ledger(setup, ledger_bucket, monkeypatch, capsys):
+    monkeypatch.setattr(daily.feedback, "web_url", lambda: "https://web.example/")
+    daily.handler()
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    # input = billed + cached read + cached written, summed over the answer's models; the cost is the runtime's estimate
+    assert usage_of(m, "Digest") == [1000 + 3000 + 500 + 10, 3000, 500, 205, 0.0123]
+    assert usage_of(m, "Podcast") == [7, 0, 0, 3, 0.0001]
+    [run] = ledger_bucket("run")
+    assert usage_of(run["metrics"], "Digest") == usage_of(m, "Digest")
+    assert usage_of(run["metrics"], "Podcast") == usage_of(m, "Podcast")
+
+
+def test_a_failed_agent_call_records_zero_usage_and_the_email_still_goes_out(setup, monkeypatch, capsys):
+    def boom(p, s):
+        raise TimeoutError("read timeout")
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", boom)
+    assert daily.handler()["status"] == "sent" and len(sent_emails()) == 1
+    [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
+    assert usage_of(m, "Digest") == usage_of(m, "Podcast") == [0, 0, 0, 0, 0]  # the fallback digest has no podcast
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        None,
+        {},
+        {"usage": None},
+        {"usage": "lots"},
+        {"usage": {"tokens": [1, 2]}},
+        {"usage": {"tokens": {"m": {"in": "many"}}}},
+        {"usage": {"tokens": {}, "cost_usd": "free"}},
+    ],
+)
+def test_an_odd_usage_block_counts_as_none(answer):
+    assert daily.agent_usage("Digest", answer) == dict.fromkeys(("Digest" + k for k in USAGE_KEYS), 0)

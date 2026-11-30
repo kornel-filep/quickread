@@ -1,6 +1,7 @@
 """Telemetry (specs/006-observability-evals/contracts/telemetry.md): agent and tool spans."""
 
 import pytest
+from botocore.exceptions import ClientError
 from conftest import FakeLLM, text, tool
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
@@ -96,3 +97,26 @@ def test_claude_agent_span_names_the_anthropic_provider(spans, monkeypatch):
         agent.attributes["gen_ai.provider.name"] == "anthropic" and agent.attributes["gen_ai.request.model"] == "claude-haiku-5-5"
     )
     assert (agent.attributes["gen_ai.usage.input_tokens"], agent.attributes["gen_ai.usage.output_tokens"]) == (7, 3)
+
+
+def test_agent_span_counts_cached_tokens_and_refused_marks(spans, monkeypatch):  # specs/022-prompt-caching
+    class Cached(FakeLLM):
+        refuse = True
+
+        def converse(self, **kw):
+            if self.refuse and "cachePoint" in str(kw):  # the first marked call is refused, then the run goes unmarked
+                self.refuse = False
+                raise ClientError({"Error": {"Code": "ValidationException", "Message": "no"}}, "Converse")
+            usage = {"inputTokens": 100, "outputTokens": 20, "cacheReadInputTokens": 900, "cacheWriteInputTokens": 50}
+            return {**super().converse(**kw), "usage": usage}
+
+    monkeypatch.setattr(agents, "CACHE", True)
+    agents.run(Cached([[tool("t")], [text("ok")]]), "s", [{"role": "user", "content": [text("q")]}],
+               {"t": ("", {}, lambda: "x")}, agent="topics")  # fmt: skip
+
+    agent = spans()["invoke_agent topics"]
+    assert agent.attributes["gen_ai.usage.input_tokens"] == 2 * (100 + 900 + 50)  # all input, cached included
+    assert agent.attributes["gen_ai.usage.cache_read.input_tokens"] == 1800
+    assert agent.attributes["gen_ai.usage.cache_creation.input_tokens"] == 100
+    refused = [e for e in agent.events if e.name == "prompt_cache_refused"]
+    assert len(refused) == 1 and refused[0].attributes["error.type"] == "ClientError"

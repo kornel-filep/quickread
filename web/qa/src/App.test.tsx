@@ -20,7 +20,7 @@ const config = {
   prompts: { digest: "You write QuickRead.\n- Pick 8-12 items.\n- Read at most 10.", podcast: "You write the podcast.", topics: "You manage topics." },
 }
 const run = (extra = {}) => ({
-  id: ID, status: "passed", suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false,
+  id: ID, status: "passed", suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false, prompt_cache: true,
   git_sha: "abc1234def", label: null, edited_prompts: [], started: "2026-11-27T10:00:00+00:00", ended: "2026-11-27T10:09:00+00:00", log_url: "https://logs.example/x", ...extra,
 })
 // History requests are computed from the clock: tests pin it to 30 Nov 2026 12:00 UTC (13:00 in Budapest, vite.config.ts)
@@ -206,7 +206,7 @@ describe("QA dashboard", () => {
     await userEvent.selectOptions(screen.getByLabelText("Model under test"), config.models[1])
     await userEvent.click(screen.getByRole("button", { name: "Start run" }))
     await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toEqual({
-      suites: ["ranking", "offline"], model: config.models[1], judge: config.judges[0], guardrail: false,
+      suites: ["ranking", "offline"], model: config.models[1], judge: config.judges[0], guardrail: false, prompt_cache: true,
     }))
     expect(await screen.findByText("This page refreshes on its own until the run finishes.")).toBeInTheDocument()
   })
@@ -232,9 +232,29 @@ describe("QA dashboard", () => {
     await userEvent.type(screen.getByLabelText("Label (optional)"), " one story ")
     await userEvent.click(screen.getByRole("button", { name: "Start run" }))
     await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toEqual({
-      suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false,
+      suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false, prompt_cache: true,
       label: "one story", prompts: { digest: "Pick one story." },
     }))
+  })
+
+  it("starts a run without prompt caching, and the list says which runs cached", async () => {
+    at("/runs")
+    const runs = [run({ id: ID, prompt_cache: false, label: "uncached" }), run({ id: ID.replace("0e9a", "1e9a"), prompt_cache: null, label: "old" })]
+    const calls = mockApi({
+      "GET config": { body: config },
+      "GET runs?n=0": { body: { runs } },
+      "POST runs": { status: 201, body: { run: run({ status: "queued", ended: null, prompt_cache: false }) } },
+      [`GET runs/${ID}`]: { body: { run: run({ status: "queued", ended: null, prompt_cache: false }), reports: {} } },
+    })
+    render(<App />)
+    expect((await screen.findByText("uncached")).closest("a")).toHaveTextContent("caching off")
+    expect(screen.getByText("old").closest("a")).not.toHaveTextContent("caching") // started before specs/022: not recorded
+    const toggle = screen.getByLabelText(/^Prompt caching/)
+    expect(toggle).toBeChecked() // on by default
+    await userEvent.click(toggle)
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }))
+    await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toMatchObject({ prompt_cache: false }))
+    expect((await screen.findByText("Prompt caching", { selector: "dt" })).nextElementSibling).toHaveTextContent("off") // run page
   })
 
   it("lets a model judge itself, and the guardrail suite forces the guardrail on", async () => {
@@ -386,6 +406,19 @@ describe("QA dashboard", () => {
       expect(digest).toHaveTextContent("added: - Pick 1 item.")
       expect(screen.queryByRole("region", { name: "Podcast agent prompt changes" })).not.toBeInTheDocument()
       expect(screen.getByText(/Run C recorded no prompts/)).toBeInTheDocument()
+    })
+
+    it("marks prompt caching as differing between a cached and an uncached run", async () => {  // specs/022-prompt-caching
+      at(`/compare/${A},${B}`)
+      mockApi({
+        [`GET runs/${A}`]: { body: detail(A, "2026-11-27T10:00:00+00:00", [m("digest pick precision", 0.9)], { prompt_cache: true }) },
+        [`GET runs/${B}`]: { body: detail(B, "2026-11-28T10:00:00+00:00", [m("digest pick precision", 0.9)], { prompt_cache: false }) },
+      })
+      render(<App />)
+      const row = await screen.findByRole("rowheader", { name: /^Prompt caching/ })
+      expect(within(row).getByText("differs")).toBeInTheDocument()
+      expect(within(row.closest("tr")!).getByText("on")).toBeInTheDocument()
+      expect(within(row.closest("tr")!).getByText("off")).toBeInTheDocument()
     })
 
     it("still compares when a run cannot be read, and refuses a bad address", async () => {

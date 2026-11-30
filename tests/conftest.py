@@ -13,6 +13,14 @@ EMAIL = "owner@example.com"
 SENDER = "quickread@quickread.example"
 
 
+@pytest.fixture(autouse=True)
+def no_prompt_cache(monkeypatch):
+    """Model requests in tests carry no cache points unless a test turns them on (specs/022-prompt-caching tests)."""
+    from quickread import agents
+
+    monkeypatch.setattr(agents, "CACHE", False)
+
+
 # ---- fake semantic memory (moto has no S3 Vectors): bag-of-words embeddings and an in-memory index
 
 

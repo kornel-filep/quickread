@@ -5,6 +5,8 @@ and the judge already use, so a model id is the only switch. Nova on Bedrock sta
 Converse response (output.message, stopReason, usage). Each assistant message also keeps Claude's own content blocks
 under "anthropic_content", and they go back unchanged on the next turn: thinking blocks must not be edited or dropped.
 The SDK writes its own OpenTelemetry span per request (metadata only, no prompts) through ADOT's tracer provider.
+A Converse `cachePoint` block (agents.cached, specs/022-prompt-caching) becomes Claude's `cache_control` marker on the
+block before it, and Claude's cache counts come back under the Converse usage names.
 """
 
 import json
@@ -16,6 +18,7 @@ PREFIX = "claude-"  # Anthropic API model ids; Bedrock ids ("eu.anthropic.claude
 # Server-side refusal fallback (on these models a declined request is retried on another model in the same call).
 FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2")
 MIN_MAX_TOKENS = 16000  # thinking counts against max_tokens; 16k still fits a non-streaming request
+CACHE_CONTROL = {"type": "ephemeral"}  # the 5-minute cache, Claude's default
 _client = None
 
 
@@ -55,8 +58,18 @@ def _block(b):
     raise ValueError(f"unsupported content block {sorted(b)}")
 
 
+def _blocks(content):
+    out = []
+    for b in content:
+        if "cachePoint" not in b:
+            out.append(_block(b))
+        elif out:  # marks the block before it
+            out[-1] = {**out[-1], "cache_control": CACHE_CONTROL}
+    return out
+
+
 def _message(m):
-    return {"role": m["role"], "content": m.get("anthropic_content") or [_block(b) for b in m["content"]]}
+    return {"role": m["role"], "content": m.get("anthropic_content") or _blocks(m["content"])}
 
 
 def request(modelId, messages, system=(), inferenceConfig=None, toolConfig=None):
@@ -68,7 +81,9 @@ def request(modelId, messages, system=(), inferenceConfig=None, toolConfig=None)
         "messages": [_message(m) for m in messages],
     }
     if system:
-        args["system"] = "\n\n".join(s["text"] for s in system)
+        text = "\n\n".join(s["text"] for s in system if "text" in s)
+        marked = any("cachePoint" in s for s in system)
+        args["system"] = [{"type": "text", "text": text, "cache_control": CACHE_CONTROL}] if marked else text
     if toolConfig:
         args["tools"] = [
             {
@@ -95,7 +110,12 @@ def response(raw):
     return {
         "output": {"message": {"role": "assistant", "content": content, "anthropic_content": raw["content"]}},
         "stopReason": raw["stop_reason"],  # end_turn / tool_use pass through; max_tokens, refusal, ... end the run
-        "usage": {"inputTokens": usage.get("input_tokens", 0), "outputTokens": usage.get("output_tokens", 0)},
+        "usage": {  # input_tokens leaves the cached tokens out, as Bedrock's inputTokens does
+            "inputTokens": usage.get("input_tokens") or 0,
+            "outputTokens": usage.get("output_tokens") or 0,
+            "cacheReadInputTokens": usage.get("cache_read_input_tokens") or 0,
+            "cacheWriteInputTokens": usage.get("cache_creation_input_tokens") or 0,
+        },
     }
 
 

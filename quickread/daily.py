@@ -45,11 +45,28 @@ def rating_links(day):
 PODCAST_START_SECONDS, PODCAST_TIMEOUT = 240, 240  # with Polly's 360 s wait, the run stays under the 900 s timeout
 
 
+USAGE = {"InputTokens": ("in", "cache_read", "cache_write"), "CacheReadTokens": ("cache_read",),
+         "CacheWriteTokens": ("cache_write",), "OutputTokens": ("out",)}  # fmt: skip
+
+
+def agent_usage(agent, answer):
+    """`{agent}InputTokens` ... `{agent}CostUsd` from a runtime answer's `usage` (specs/022-prompt-caching data-model.md):
+    zeros when the agent was not called, the call failed or the usage block is odd. Never raises."""
+    try:
+        u = answer.get("usage") or {}
+        models = list((u.get("tokens") or {}).values())
+        counts = {agent + k: sum(int(m.get(b) or 0) for m in models for b in bs) for k, bs in USAGE.items()}
+        return {**counts, agent + "CostUsd": round(float(u.get("cost_usd") or 0), 4)}
+    except Exception:  # noqa: BLE001 - telemetry never fails a run
+        return {agent + k: 0 for k in [*USAGE, "CostUsd"]}
+
+
 def episode(day, digest, topics, run_started):
-    """-> (text for Polly, titles it covers, fell back). The podcast agent's deep dive (specs/008-podcast-deep-dive),
-    or the digest read aloud when the digest is a fallback, the run is already slow, or the podcast fails."""
+    """-> (text for Polly, titles it covers, fell back, the podcast agent's answer or {} when it was not called). The
+    podcast agent's deep dive (specs/008-podcast-deep-dive), or the digest read aloud when the digest is a fallback, the
+    run is already slow, or the podcast fails."""
     if digest["fallback"] or time.monotonic() - run_started > PODCAST_START_SECONDS:
-        return audio.script(digest, day), [], True
+        return audio.script(digest, day), [], True, {}
     answer = {}
     try:
         answer = agents.invoke_runtime(
@@ -62,11 +79,11 @@ def episode(day, digest, topics, run_started):
     except Exception as e:  # noqa: BLE001 - the digest read aloud is still worth sending
         log.exception("podcast failed; reading the digest instead")
         answer = answer or {"error": f"{type(e).__name__}: {e}"}  # the runtime call itself failed
-        return audio.script(digest, day), [], True
+        return audio.script(digest, day), [], True, answer
     finally:
         tags = {"model_id": agents.MODEL, "prompt_hash": ledger.prompt_hash(agents.PODCAST_SYSTEM)}
         ledger.write("podcast_check", day, ledger.attempts("podcast", answer, **tags))
-    return podcast.text(script, day), [s["title"] for s in script["segments"]], False
+    return podcast.text(script, day), [s["title"] for s in script["segments"]], False, answer
 
 
 def handler(event=None, context=None):
@@ -136,10 +153,10 @@ def run(day):
         digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
     if errors:
         digest["intro"] += f" ({len(errors)} feed(s) could not be read today.)"
-    listen, audio_failed, podcast_fallback = None, False, False
+    listen, audio_failed, podcast_fallback, podcast_answer = None, False, False, {}
     if digest["items"]:
         try:
-            text, titles, podcast_fallback = episode(day, digest, topics, run_started)
+            text, titles, podcast_fallback, podcast_answer = episode(day, digest, topics, run_started)
             digest["audio"] = audio.synthesize(text, day)
             if titles:
                 digest["audio_stories"] = titles
@@ -160,8 +177,9 @@ def run(day):
          "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
          "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
          "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0),
-         "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback), "ImagesStored": pictures}  # fmt: skip
-    obs.emf(metrics, units={"AgentSeconds": "Seconds"}, day=day)
+         "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback), "ImagesStored": pictures,
+         **agent_usage("Digest", answer), **agent_usage("Podcast", podcast_answer)}  # fmt: skip
+    obs.emf(metrics, units={"AgentSeconds": "Seconds", "DigestCostUsd": "None", "PodcastCostUsd": "None"}, day=day)
     ledger.write(
         "run", day, [{"subject": "daily", "passed": not digest["fallback"], "metrics": metrics, "model_id": agents.MODEL}]
     )

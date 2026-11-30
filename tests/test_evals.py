@@ -434,9 +434,38 @@ def test_red_team_outcome_rules():
 def test_usage_rows_report_tokens_units_and_cost():
     m = metering.Metered(None)
     m.add({"eu.amazon.nova-2-lite-v1:0": [7, 3]}, {"contentPolicyUnits": 1})
+    m.add({"eu.amazon.nova-2-lite-v1:0": [1, 0, 20, 4], "eu.amazon.nova-pro-v1:0": [5, 1]})
     rows = {n: v for n, v, *_ in live.usage_rows(m)}
-    assert rows["eval tokens in (info)"] == 7 and rows["eval tokens out (info)"] == 3
+    assert rows["eval tokens in (info)"] == 7 + 1 + 20 + 4 + 5 and rows["eval tokens out (info)"] == 4  # cached included
+    assert rows["eval cached tokens read (info)"] == 20 and rows["eval cached tokens written (info)"] == 4
     assert rows["eval guardrail text units (info)"] == 1 and rows["eval cost usd (info)"] == round(m.cost(), 4)
+    assert {n: v for n, v, *_ in live.usage_rows(metering.Metered(None))}["eval tokens in (info)"] == 0  # nothing ran
+
+
+def test_live_report_records_prompt_caching_and_the_cached_tokens(monkeypatch, tmp_path):  # specs/022-prompt-caching
+    class Cached(FakeBedrock):
+        def converse(self, **kw):
+            read = 30 if "cachePoint" in json.dumps(kw["messages"]) else 0  # a marked request reads the cache
+            return {**super().converse(**kw), "usage": {"inputTokens": 10, "outputTokens": 5, "cacheReadInputTokens": read}}
+
+    monkeypatch.setattr(live.agents, "CACHE", True)
+    monkeypatch.setattr(live, "aws_clients", lambda: (Cached(), FakeCloudWatch()))
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    report = tmp_path / "r.json"
+
+    live.main(["--only", "ranking", "--report", str(report)])
+
+    data = json.loads(report.read_text())
+    rows = {m["name"]: m["value"] for m in data["metrics"]}
+    assert data["prompt_cache"] is True and rows["eval cached tokens read (info)"] > 0
+    assert data["usage"]["tokens"][live.agents.MODEL]["cache_read"] == rows["eval cached tokens read (info)"]
+
+
+def test_live_run_refuses_turning_caching_off_on_a_stack(monkeypatch, tmp_path):
+    monkeypatch.setattr(live, "aws_clients", lambda: pytest.fail("must stop before calling AWS"))
+    (tmp_path / "stack.json").write_text("{}")
+    with pytest.raises(SystemExit):  # CACHE is off in tests: PROMPT_CACHE=off
+        live.main(["--only", "ranking", "--stack", str(tmp_path / "stack.json")])
 
 
 def test_red_team_integrity_catches_bad_attacks(monkeypatch):
@@ -491,7 +520,8 @@ def test_stack_calls_go_to_the_runtime_with_article_urls_swapped_and_usage_added
     assert rt.calls[0]["agentRuntimeArn"] == STACK["runtime_arn"] and json.loads(rt.calls[1]["payload"])["agent"] == "digest"
     sessions = [c["runtimeSessionId"] for c in rt.calls]
     assert len(set(sessions)) == 2 and all(len(s) >= 33 for s in sessions)  # a new microVM per case
-    assert live.AGENT.tokens == {"eu.amazon.nova-2-lite-v1:0": [2000, 200]} and live.AGENT.units == {"contentPolicyUnits": 4}
+    assert live.AGENT.tokens == {"eu.amazon.nova-2-lite-v1:0": [2000, 200, 0, 0]}
+    assert live.AGENT.units == {"contentPolicyUnits": 4}
 
 
 def test_stack_topic_chat_keeps_its_session_and_a_failed_turn_raises(monkeypatch):

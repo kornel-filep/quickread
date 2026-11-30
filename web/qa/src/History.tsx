@@ -259,7 +259,7 @@ export default function History() {
                   y: r.value,
                   series: measure,
                   source: "live",
-                  note: `${r.day}: ${r.value.toFixed(2)} (${r.n} records) · ${sourceLabel("live")}`,
+                  note: `${r.day}: ${Number(r.value.toPrecision(3))} (${r.n} records) · ${sourceLabel("live")}`, // 0.0123 USD stays 0.0123
                 }))}
               />
             ))}
