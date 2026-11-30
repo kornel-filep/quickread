@@ -29,7 +29,21 @@ SUITES = (
     "golden_pr",
     "redteam",
 )  # judge_agreement: specs/015-judge-agreement; golden_pr, redteam: specs/014-eval-gate-redteam/contracts/gate.md
-FIELDS = ("subject", "attempt", "passed", "score", "codes", "detail", "metrics", "model_id", "prompt_hash", "judge_model")
+# op, bar: an eval metric's comparison and bar (specs/021-history-chart-clarity)
+FIELDS = (
+    "subject",
+    "attempt",
+    "passed",
+    "score",
+    "codes",
+    "detail",
+    "metrics",
+    "model_id",
+    "prompt_hash",
+    "judge_model",
+    "op",
+    "bar",
+)
 DETAIL_CHARS = 300
 # First match wins: check messages (podcast.validate, digest.validate, the grounding and judge checks) -> stable codes
 CODES = (
@@ -108,12 +122,13 @@ def write(suite, day, records, source="live", key=None):
 
 def from_report(report):
     """An eval report (evals/live.py report(), evals/offline.py --report) -> records: one per metric, one per failure.
-    A live report's agent prompts become one fingerprint on every record (specs/019-prompt-experiments)."""
+    A live report's agent prompts become one fingerprint on every record (specs/019-prompt-experiments); each metric keeps
+    its comparison and bar (specs/021-history-chart-clarity)."""
     tags = {"model_id": report.get("model"), "judge_model": report.get("judge")}
     if report.get("prompts"):
         tags["prompt_hash"] = prompt_hash(json.dumps(report["prompts"], sort_keys=True))
     rows = [
-        {"subject": m["name"], "score": m["value"], "passed": m["passed"], **tags}
+        {"subject": m["name"], "score": m["value"], "passed": m["passed"], "op": m.get("op"), "bar": m.get("bar"), **tags}
         | ({"detail": f"baseline {m['baseline']} delta {m['delta']} {m['verdict']}"} if "verdict" in m else {})  # gate
         for m in report["metrics"]
     ]

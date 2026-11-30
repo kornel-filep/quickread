@@ -89,6 +89,13 @@ def test_records_fingerprint_the_runs_prompts():  # specs/019-prompt-experiments
     assert "prompt_hash" not in ledger.from_report(base)[0]  # offline and older reports carry no prompts
 
 
+def test_records_keep_each_metrics_bar():  # specs/021-history-chart-clarity
+    rows = ledger.from_report({"metrics": [{"name": "x", "value": 0.9, "op": ">=", "bar": 0.95, "passed": False}],
+                               "failures": [{"id": "c", "why": "w"}]})  # fmt: skip
+    assert (rows[0]["op"], rows[0]["bar"]) == (">=", 0.95)
+    assert "bar" not in rows[1]  # a failure has no bar
+
+
 def test_cli_records_the_gate_and_red_team_of_a_pull_request(ledger_bucket, tmp_path):
     """specs/014-eval-gate-redteam: golden_pr records carry the gate verdict, redteam one record per attack."""
     gate = {"model": "m", "judge": "j", "started": "2026-11-27T10:00:00+00:00",

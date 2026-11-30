@@ -40,8 +40,11 @@ MEASURES = {
     "digest_check": "Digest first-try pass",
     "podcast_check": "Podcast first-try pass",
 }
+# the live-quality alarm in infra/observability.tf; other measures have no bar (specs/021-history-chart-clarity)
+BARS = {"live_judge": {"op": ">=", "bar": 0.8}}
+NO_BAR = {"op": None, "bar": None}
 EVALS_SQL = """
-SELECT suite, subject AS metric, ts AS at, score AS value, passed, git_sha, model_id AS model, judge_model AS judge, source
+SELECT suite, subject AS metric, ts AS at, score AS value, passed, git_sha, model_id AS model, judge_model AS judge, source, op, bar
 FROM checks
 WHERE suite IN ('golden_live', 'golden_offline') AND score IS NOT NULL AND dt BETWEEN ? AND ?
       AND from_iso8601_timestamp(ts) BETWEEN from_iso8601_timestamp(?) AND from_iso8601_timestamp(?)
@@ -145,7 +148,10 @@ def history(start, end):
     days = [f"'{d.date().isoformat()}'" for d in (start, end)]
     times = [f"'{d.isoformat(timespec='seconds')}'" for d in (start, end)]
     evals, production = athena([(EVALS_SQL, days + times), (PRODUCTION_SQL, days)])
-    production = [{"day": r["day"], "measure": MEASURES[r["suite"]], "value": r["value"], "n": r["n"]} for r in production]
+    production = [
+        {"day": r["day"], "measure": MEASURES[r["suite"]], "value": r["value"], "n": r["n"], **BARS.get(r["suite"], NO_BAR)}
+        for r in production
+    ]
     return {
         "from": start.isoformat(timespec="seconds"),
         "to": end.isoformat(timespec="seconds"),

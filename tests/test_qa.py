@@ -87,7 +87,8 @@ class FakeAthena:
 
         if QueryExecutionId == "evals":
             cols = [("suite", "varchar"), ("metric", "varchar"), ("at", "varchar"), ("value", "double"), ("passed", "boolean"),
-                    ("git_sha", "varchar"), ("model", "varchar"), ("judge", "varchar"), ("source", "varchar")]  # fmt: skip
+                    ("git_sha", "varchar"), ("model", "varchar"), ("judge", "varchar"), ("source", "varchar"),
+                    ("op", "varchar"), ("bar", "double")]  # fmt: skip
             yield page(
                 cols,
                 [
@@ -101,11 +102,13 @@ class FakeAthena:
                         MODELS[0],
                         JUDGES[0],
                         "ci",
+                        ">=",
+                        "0.8",
                     ]
                 ],
             )
             yield {"ResultSet": {"Rows": [{"Data": [{"VarCharValue": "golden_offline"}, {"VarCharValue": "golden integrity"},
-                   {"VarCharValue": "2026-11-27T10:01:00+00:00"}, {"VarCharValue": "1.0"}, {"VarCharValue": "true"}, {}, {}, {}, {"VarCharValue": "ci"}]}]}}  # fmt: skip
+                   {"VarCharValue": "2026-11-27T10:01:00+00:00"}, {"VarCharValue": "1.0"}, {"VarCharValue": "true"}, {}, {}, {}, {"VarCharValue": "ci"}, {}, {}]}]}}  # fmt: skip
         else:
             cols = [("day", "varchar"), ("suite", "varchar"), ("value", "double"), ("n", "bigint")]
             yield page(
@@ -313,11 +316,12 @@ def test_history_shapes_ledger_rows(cookie, qa_env):
     assert evals_sql.count("?") == 4 and prod_sql.count("?") == 2
     assert (data["from"], data["to"]) == ("2026-11-27T08:00:00+00:00", "2026-11-28T00:30:00+00:00")
     assert data["evals"][0] == {"suite": "golden_live", "metric": "digest pick precision", "at": "2026-11-27T10:00:00+00:00",
-                                "value": 0.9, "passed": True, "git_sha": "abc", "model": MODELS[0], "judge": JUDGES[0], "source": "ci"}  # fmt: skip
+                                "value": 0.9, "passed": True, "git_sha": "abc", "model": MODELS[0], "judge": JUDGES[0], "source": "ci", "op": ">=", "bar": 0.8}  # fmt: skip
     assert data["evals"][1]["metric"] == "golden integrity" and data["evals"][1]["model"] is None  # second page, no header
+    assert data["evals"][1]["bar"] is None  # written before specs/021-history-chart-clarity
     assert data["production"] == [
-        {"day": "2026-11-27", "measure": "Live judge faithfulness", "value": 0.8, "n": 6},
-        {"day": "2026-11-27", "measure": "Owner approval", "value": 0.75, "n": 4},
+        {"day": "2026-11-27", "measure": "Live judge faithfulness", "value": 0.8, "n": 6, "op": ">=", "bar": 0.8},
+        {"day": "2026-11-27", "measure": "Owner approval", "value": 0.75, "n": 4, "op": None, "bar": None},
     ]  # kappa undefined (null) leaves no point
 
 

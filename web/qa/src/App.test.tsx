@@ -6,6 +6,7 @@ import { at, mockApi } from "@/test-utils"
 
 import App from "./App"
 import { fold, lineDiff } from "./Compare"
+import { domain, togglePick } from "./Trend"
 
 const ID = "0e9a3b1c-1111-2222-3333-444455556666"
 const config = {
@@ -31,11 +32,11 @@ const history = {
   from: "2026-10-31T12:00:00+00:00",
   to: "2026-11-30T12:00:00+00:00",
   evals: [
-    { suite: "golden_live", metric: "digest pick precision", at: "2026-11-20T10:00:00+00:00", value: 0.7, passed: false, git_sha: "aaa", model: config.models[0], judge: config.judges[0], source: "ci" },
-    { suite: "golden_live", metric: "digest pick precision", at: "2026-11-27T10:00:00+00:00", value: 0.9, passed: true, git_sha: "bbb", model: config.models[1], judge: config.judges[0], source: "qa" },
-    { suite: "golden_offline", metric: "golden integrity", at: "2026-11-27T10:00:00+00:00", value: 1, passed: true, git_sha: "bbb", model: null, judge: null, source: "ci" },
+    { suite: "golden_live", metric: "digest pick precision", at: "2026-11-20T10:00:00+00:00", value: 0.7, passed: false, git_sha: "aaa", model: config.models[0], judge: config.judges[0], source: "ci", op: null, bar: null },
+    { suite: "golden_live", metric: "digest pick precision", at: "2026-11-27T10:00:00+00:00", value: 0.9, passed: true, git_sha: "bbb", model: config.models[1], judge: config.judges[0], source: "qa", op: ">=", bar: 0.8 },
+    { suite: "golden_offline", metric: "golden integrity", at: "2026-11-27T10:00:00+00:00", value: 1, passed: true, git_sha: "bbb", model: null, judge: null, source: "ci", op: "==", bar: 1 },
   ],
-  production: [{ day: "2026-11-27", measure: "Live judge faithfulness", value: 0.8, n: 6 }],
+  production: [{ day: "2026-11-27", measure: "Live judge faithfulness", value: 0.8, n: 6, op: ">=", bar: 0.8 }],
 }
 
 describe("QA dashboard", () => {
@@ -60,12 +61,70 @@ describe("QA dashboard", () => {
     expect(await screen.findByRole("img", { name: "digest pick precision: 2 points" })).toBeInTheDocument()
     expect(screen.getByRole("img", { name: "Live judge faithfulness: 1 points" })).toBeInTheDocument()
     expect(screen.getByRole("img", { name: "golden integrity: 1 points" })).toBeInTheDocument()
-    expect(within(screen.getAllByRole("list", { name: "Models" })[0]).getByText(config.models[1])).toBeInTheDocument()
+    expect(within(screen.getByRole("group", { name: "Models" })).getByRole("button", { name: config.models[1] })).toHaveAttribute("aria-pressed", "true")
     const missed = screen.getByLabelText(/digest pick precision: 0.7 missed the bar/)
     await userEvent.hover(missed)
     expect(screen.getByRole("tooltip")).toHaveTextContent("aaa")
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Main (evals after each deploy)")
     expect(screen.getByRole("tooltip")).toHaveTextContent("20 Nov 2026, 11:00") // 10:00 UTC in Budapest
     expect(screen.getAllByRole("cell", { name: "20 Nov 2026, 11:00" })).toHaveLength(1)
+  })
+
+  it("fits the y-axis to the points and the bar, says when it is zoomed, and spaces runs evenly", async () => {
+    at("/")
+    pinClock()
+    mockApi({ "GET config": { body: config }, [LAST30]: { body: history } })
+    render(<App />)
+    const chart = (await screen.findByRole("img", { name: "digest pick precision: 2 points" })).closest("figure")!
+    expect(chart).toHaveTextContent("zoomed 0.7–0.9") // values 0.7, 0.9 and the latest bar 0.8, not 0..1
+    expect(chart).toHaveTextContent("bar ≥ 0.8") // the older record has no bar: the latest one is used
+    expect(chart).toHaveTextContent("2 runs")
+    const golden = screen.getByRole("img", { name: "golden integrity: 1 points" }).closest("figure")!
+    expect(golden).not.toHaveTextContent("zoomed") // every value 1: the axis starts at zero
+    expect(screen.getAllByRole("cell", { name: "≥ 0.8" })).toHaveLength(1)
+  })
+
+  it("domain: rounded steps, 0..1 clamp, equal values from zero, counts unclamped", () => {
+    expect(domain([0.68, 1, 0.95])).toMatchObject({ lo: 0.6, hi: 1, ticks: [0.6, 0.8, 1], zoomed: true })
+    expect(domain([0.84, 0.96, 0.8])).toMatchObject({ lo: 0.8, hi: 1, zoomed: true })
+    expect(domain([1, 1])).toMatchObject({ lo: 0, hi: 1, zoomed: false })
+    expect(domain([0, 0])).toMatchObject({ lo: 0, hi: 1, zoomed: false })
+    expect(domain([0, 0.3])).toMatchObject({ lo: 0, zoomed: false })
+    expect(domain([5, 10])).toMatchObject({ lo: 4, hi: 10, ticks: [4, 6, 8, 10], zoomed: true })
+    expect(domain([0.99, 1.5]).hi).toBeGreaterThan(1) // not all in 0..1: no clamp
+  })
+
+  it("togglePick: three colours at most, a fourth replaces the earliest, survivors keep their slot", () => {
+    let picks = ["a", "b", "c"].map((model, slot) => ({ model, slot }))
+    picks = togglePick(picks, "b") // off: frees slot 1
+    expect(picks).toEqual([{ model: "a", slot: 0 }, { model: "c", slot: 2 }])
+    picks = togglePick(picks, "d") // takes the free slot
+    expect(picks).toEqual([{ model: "a", slot: 0 }, { model: "c", slot: 2 }, { model: "d", slot: 1 }])
+    picks = togglePick(picks, "e") // full: replaces "a", the earliest, in its slot
+    expect(picks).toEqual([{ model: "c", slot: 2 }, { model: "d", slot: 1 }, { model: "e", slot: 0 }])
+  })
+
+  it("names each point's source and filters by it", async () => {
+    at("/")
+    pinClock()
+    const odd = { ...history.evals[2], metric: "backfilled", source: "backfill" }
+    mockApi({ "GET config": { body: config }, [LAST30]: { body: { ...history, evals: [...history.evals, odd] } } })
+    render(<App />)
+    const sources = await screen.findByRole("group", { name: "Sources" })
+    expect(within(sources).getByRole("button", { name: /Other source/ })).toHaveAttribute("aria-pressed", "true") // unknown: still shown
+    await userEvent.hover(screen.getByLabelText(/digest pick precision: 0.9 passed/))
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Manual (QA run tool)")
+    await userEvent.click(within(sources).getByRole("button", { name: /Manual/ }))
+    expect(within(sources).getByRole("button", { name: /Manual/ })).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByRole("img", { name: "digest pick precision: 1 points" })).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "digest pick precision: 1 points" }).closest("figure")).toHaveTextContent("bar ≥ 0.8") // kept
+    await userEvent.click(within(sources).getByRole("button", { name: /Main/ }))
+    expect(screen.queryByRole("img", { name: /digest pick precision/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("img", { name: /golden integrity/ })).not.toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Live judge faithfulness: 1 points" }).closest("figure")).toHaveTextContent("bar ≥ 0.8")
+    await userEvent.click(within(sources).getByRole("button", { name: /Production/ }))
+    await userEvent.click(within(sources).getByRole("button", { name: /Other source/ }))
+    expect(screen.getByText(/Every source with records is turned off/)).toBeInTheDocument()
   })
 
   it("defaults to the last 30 days and switches presets in one click", async () => {
