@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from botocore.exceptions import ClientError
 from conftest import FakeLLM, result_text, text, tool
 
 from quickread import agents, ledger, topics as store
@@ -63,6 +64,131 @@ def test_malformed_turn_is_retried_with_a_note_then_gives_up():
 
 def result_text_or_text(msg):
     return " ".join(b.get("text", "") for b in msg["content"])
+
+
+# ---- prompt caching (specs/022-prompt-caching)
+
+CP = agents.CACHE_POINT
+
+
+def unmarked(request):
+    """A recorded request without its cache points."""
+    drop = lambda blocks: [b for b in blocks if b != CP]  # noqa: E731
+    return {**request, "system": drop(request["system"]),
+            "messages": [{**m, "content": drop(m["content"])} for m in request["messages"]]}  # fmt: skip
+
+
+def marked(request):
+    return [i for i, m in enumerate(request["messages"]) if m["content"][-1] == CP]
+
+
+def test_cache_points_mark_the_system_prompt_and_the_last_two_user_messages(monkeypatch):
+    monkeypatch.setattr(agents, "CACHE", True)
+    llm = FakeLLM([[tool("t")], [tool("t", _id="t2")], [text("done")]])
+    msgs = [{"role": "user", "content": [text("brief")]}]
+
+    assert agents.run(llm, "sys", msgs, {"t": ("", {}, lambda: "ok")}) == "done"
+
+    first, last = llm.requests[0], llm.requests[2]
+    assert first["system"] == [{"text": "sys"}, CP] and first["messages"] == [{"role": "user", "content": [text("brief"), CP]}]
+    assert marked(last) == [2, 4]  # where the previous call ended, and the latest tool results; the brief is not marked
+    assert all(json.dumps(r).count("cachePoint") <= 3 for r in llm.requests)  # the providers allow 4
+    assert "cachePoint" not in json.dumps(msgs)  # the conversation itself never holds a mark
+
+
+def test_marks_are_the_only_change_caching_makes_to_a_request(monkeypatch):  # spec US1 scenario 2
+    monkeypatch.setattr(agents, "read_text", lambda llm, url: "Rust 2.0 shipped today.")
+
+    def requests(cache):
+        monkeypatch.setattr(agents, "CACHE", cache)
+        llm = FakeLLM([[tool("read_article", url=CANDS[0]["url"])], [tool("submit_digest", _id="t2", **GOOD)], [text("ok")]])
+        assert agents.run_digest_agent(CANDS, TOPICS, llm)["digest"]
+        return llm.requests
+
+    cached, plain = requests(True), requests(False)
+    assert "cachePoint" in json.dumps(cached) and [unmarked(r) for r in cached] == plain
+
+
+def test_no_marks_when_caching_is_off_or_the_model_takes_none(monkeypatch):
+    for cache, model in ((False, agents.MODEL), (True, "mistral.mistral-large-2402-v1:0"), (True, "eu.anthropic.claude-x")):
+        monkeypatch.setattr(agents, "CACHE", cache)
+        monkeypatch.setattr(agents, "MODEL", model)
+        llm = FakeLLM([[text("done")]])
+        agents.run(llm, "sys", [{"role": "user", "content": [text("hi")]}], {})
+        assert "cachePoint" not in json.dumps(llm.requests), model
+    assert agents.caches("eu.amazon.nova-micro-v1:0") and agents.caches("claude-opus-5-5")
+
+
+def test_a_retried_malformed_turn_keeps_the_earlier_mark(monkeypatch):
+    monkeypatch.setattr(agents, "CACHE", True)
+    msgs = [{"role": "user", "content": [text("a")]}, {"role": "assistant", "content": [text("b")]},
+            {"role": "user", "content": [text("c")]}]  # fmt: skip
+    llm = FlakyLLM([[text("done")]], bad=1)
+
+    assert agents.run(llm, "s", msgs, {}) == "done"
+
+    retry = llm.requests[1]["messages"]
+    assert retry[0]["content"] == [text("a"), CP]  # where the earlier call wrote the cache
+    assert retry[2]["content"] == [text("c"), text(agents.RETRY_NOTE), CP]  # the changed message: the model sees the note
+    assert "cachePoint" not in json.dumps(msgs)
+
+
+def test_topic_chat_sessions_never_store_marks(aws, monkeypatch):  # spec US1 scenario 3
+    monkeypatch.setattr(agents, "CACHE", True)
+    monkeypatch.setattr(agents, "SESSIONS", {})
+    llm = FakeLLM([[text("All AI, or only AI funding news?")], [text("Done.")]])
+
+    agents.run_topics_agent("less AI", "s-cache", llm)
+    agents.run_topics_agent("all of it", "s-cache", llm)
+
+    assert "cachePoint" not in json.dumps(agents.SESSIONS["s-cache"])
+    assert marked(llm.requests[1]) == [0, 2]  # the first request's end and the new message: never more than two
+
+
+class RefusesMarks(FakeLLM):
+    """Turns down every request with a cache point, as a provider that cannot take one would."""
+
+    def __init__(self, turns, code="ValidationException"):
+        super().__init__(turns)
+        self.code, self.refused = code, 0
+
+    def converse(self, **kw):
+        if "cachePoint" in json.dumps(kw):
+            self.refused += 1
+            raise ClientError({"Error": {"Code": self.code, "Message": "cache points are not supported"}}, "Converse")
+        return super().converse(**kw)
+
+
+def test_a_refused_marked_call_goes_again_unmarked_and_the_run_stays_unmarked(monkeypatch):  # research R6
+    monkeypatch.setattr(agents, "CACHE", True)
+    llm = RefusesMarks([[tool("t")], [text("done")]])
+
+    assert agents.run(llm, "s", [{"role": "user", "content": [text("hi")]}], {"t": ("", {}, lambda: "ok")}) == "done"
+
+    assert llm.refused == 1 and len(llm.requests) == 2  # one refusal, then every call of the run unmarked
+
+
+def test_only_a_refused_marked_call_is_sent_again(monkeypatch):
+    monkeypatch.setattr(agents, "CACHE", True)
+    with pytest.raises(ClientError, match="ThrottlingException"):  # not a refusal: raises as before
+        agents.run(
+            RefusesMarks([[text("done")]], code="ThrottlingException"), "s", [{"role": "user", "content": [text("hi")]}], {}
+        )
+
+    class Invalid(FakeLLM):
+        def converse(self, **kw):
+            self.requests.append(kw)
+            raise ClientError({"Error": {"Code": "ValidationException", "Message": "input is too long"}}, "Converse")
+
+    llm = Invalid([])
+    with pytest.raises(ClientError, match="too long"):  # refused unmarked too: the real error surfaces
+        agents.run(llm, "s", [{"role": "user", "content": [text("hi")]}], {})
+    assert len(llm.requests) == 2
+
+    class BadRequest(Exception):  # the Anthropic SDK's 400
+        status_code = 400
+
+    assert agents.refused(BadRequest()) and not agents.refused(RuntimeError("x"))
 
 
 def test_requests_are_greedy_and_schemas_have_no_additional_properties():

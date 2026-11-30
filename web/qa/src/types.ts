@@ -25,6 +25,8 @@ export type Run = {
   model: string | null
   judge: string | null
   guardrail: boolean
+  prompt_cache: boolean | null // null: started before specs/022-prompt-caching
+  agentcore: boolean | null // null: started before specs/023-agentcore-evaluations
   git_sha: string | null
   label: string | null
   edited_prompts: string[]
@@ -33,6 +35,25 @@ export type Run = {
   log_url: string | null
 }
 export type Metric = { name: string; value: number; op?: string; bar?: number; passed: boolean }
+// specs/023-agentcore-evaluations/contracts/report.md (the fields the run page reads)
+export type AgentCorePair = {
+  name: string
+  homemade: string
+  label: string
+  both_pass: number
+  both_fail: number
+  only_agentcore_fails: number
+  only_quickread_fails: number
+  agreement: number | null
+  disagreements: { id: string; quickread: boolean; agentcore: boolean; explanation: string }[]
+}
+export type AgentCore = {
+  pass_rule: string
+  judge_model: string
+  pairs: AgentCorePair[]
+  results: { value: number | null; error: string | null }[]
+  usage: { tokens_in: number; tokens_out: number; cost_usd: number; seconds: number; judge_seconds: number; judge_cost_usd: number }
+}
 export type Report = {
   passed: boolean
   metrics: Metric[]
@@ -41,5 +62,6 @@ export type Report = {
   judge?: string
   prompts?: Prompts // live reports since specs/019
   edited_prompts?: string[]
+  agentcore?: AgentCore | null // null: not scored by AgentCore; absent before specs/023
 }
 export type RunDetail = { run: Run; reports: { live?: Report; offline?: Report } }

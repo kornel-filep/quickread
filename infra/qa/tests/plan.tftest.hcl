@@ -91,4 +91,11 @@ run "plan" {
     condition     = one([for st in data.aws_iam_policy_document.codebuild.statement : st.resources if contains(st.actions, "bedrock:ListGuardrails")]) == toset(["*"])
     error_message = "a run can look the guardrail up by name: ListGuardrails is only authorized on *"
   }
+  assert {
+    condition = (
+      one([for st in data.aws_iam_policy_document.codebuild.statement : st.resources if contains(st.actions, "bedrock-agentcore:Evaluate")]) == toset(["*"])
+      && length([for st in data.aws_iam_policy_document.codebuild.statement : st if anytrue([for a in st.actions : startswith(a, "bedrock-agentcore:") && a != "bedrock-agentcore:Evaluate"])]) == 0
+    )
+    error_message = "a run may call AgentCore's Evaluate and nothing else of AgentCore"
+  }
 }

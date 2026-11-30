@@ -17,6 +17,8 @@ MIN_PICKS = 5  # a shorter submit is sent back while retries remain (.specify/bu
 MALFORMED_RETRIES = 2  # Nova 2 Lite now and then ends a turn with malformed tool-call JSON
 MALFORMED = ("malformed_model_output", "malformed_tool_use")
 ARTICLE_CHARS = 8000
+CACHE = os.environ.get("PROMPT_CACHE") != "off"  # specs/022-prompt-caching: on unless a run turns it off
+CACHE_POINT = {"cachePoint": {"type": "default"}}  # the 5-minute cache; Nova refuses a ttl field
 log = logging.getLogger("quickread")
 
 
@@ -47,8 +49,31 @@ def converse(llm, **kw):
         return llm.converse(**kw)
     resp = claude.converse(**kw)
     if isinstance(llm, metering.Metered):
-        llm.add({kw["modelId"]: [resp["usage"]["inputTokens"], resp["usage"]["outputTokens"]]})
+        llm.add({kw["modelId"]: metering.counts(resp)})
     return resp
+
+
+def caches(model):
+    """Models that take cache points: Nova on Bedrock, and Claude on the Anthropic API, where claude.py turns them into
+    Claude's own markers (specs/022-prompt-caching research R2). Every other model is called without them."""
+    return "amazon.nova-" in model or claude.is_claude(model)
+
+
+def cached(system, messages):
+    """(system, messages) for one marked model call: a cache point after the system prompt and at the end of the last two
+    user messages. The earlier one sits where the previous call wrote the cache, the last one writes it for the next
+    call (research R1); three points, under the providers' limit of four. Copies: `messages` itself never holds one."""
+    marked = [i for i, m in enumerate(messages) if m["role"] == "user"][-2:]
+    return [{"text": system}, CACHE_POINT], [
+        {**m, "content": [*m["content"], CACHE_POINT]} if i in marked else m for i, m in enumerate(messages)
+    ]
+
+
+def refused(e):
+    """True for a request the provider turned down as invalid: Bedrock's ValidationException, the Anthropic API's 400."""
+    error = getattr(e, "response", None)
+    code = error.get("Error", {}).get("Code") if isinstance(error, dict) else None
+    return code == "ValidationException" or getattr(e, "status_code", None) == 400
 
 
 def invoke_runtime(payload, session_id, timeout=900):
@@ -67,8 +92,9 @@ def invoke_runtime(payload, session_id, timeout=900):
 def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=None):
     """Converse tool-use loop. `tools` maps name -> (description, input_schema, fn).
 
-    Appends every turn to `messages` (Converse shapes) and returns the final text. Traced with the OpenTelemetry
-    GenAI conventions (specs/006-observability-evals/contracts/telemetry.md): one invoke_agent span, one
+    Appends every turn to `messages` (Converse shapes) and returns the final text. Each call carries cache points (on a
+    copy, see cached()) when caching is on and the model takes them (specs/022-prompt-caching). Traced with the
+    OpenTelemetry GenAI conventions (specs/006-observability-evals/contracts/telemetry.md): one invoke_agent span, one
     execute_tool span per tool call; the Bedrock chat spans come from ADOT's botocore instrumentation.
     """
     # Imported here: the Lambdas import this module but never run an agent, and their zip has no OpenTelemetry
@@ -98,25 +124,40 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
     }
     if session_id:
         attrs["session.id"] = session_id
+    cache = CACHE and caches(MODEL)
+
+    def call(marked):
+        system_blocks, sent = cached(system, messages) if marked else ([{"text": system}], messages)
+        return converse(
+            llm,
+            modelId=MODEL,
+            system=system_blocks,
+            messages=sent,
+            inferenceConfig={"maxTokens": 10000, "temperature": 0},  # greedy: AWS's advice for Nova tool use (Claude drops it)
+            **tool_config,
+        )
+
     with tracer.start_as_current_span(f"invoke_agent {agent}", attributes=attrs) as span:
-        tokens_in = tokens_out = turns = retries = 0
+        tokens_in = tokens_out = cache_read = cache_write = turns = retries = 0
         try:
             for _ in range(max_turns):
                 turns += 1
-                resp = converse(
-                    llm,
-                    modelId=MODEL,
-                    system=[{"text": system}],
-                    messages=messages,
-                    inferenceConfig={
-                        "maxTokens": 10000,
-                        "temperature": 0,
-                    },  # greedy: AWS's advice for Nova tool use (Claude drops it)
-                    **tool_config,
-                )
+                try:
+                    resp = call(cache)
+                except Exception as e:
+                    if not (cache and refused(e)):
+                        raise
+                    # research R6: a refused request is not billed; the run goes on without cache points
+                    log.warning("the model refused the cache points (%s: %s); no prompt caching for the rest of this run",
+                                type(e).__name__, str(e)[:200])  # fmt: skip
+                    span.add_event("prompt_cache_refused", {"error.type": type(e).__name__})
+                    cache = False
+                    resp = call(False)
                 usage = resp.get("usage") or {}
-                tokens_in += usage.get("inputTokens", 0)
-                tokens_out += usage.get("outputTokens", 0)
+                tokens_in += usage.get("inputTokens") or 0  # Bedrock leaves cached tokens out of inputTokens
+                tokens_out += usage.get("outputTokens") or 0
+                cache_read += usage.get("cacheReadInputTokens") or 0
+                cache_write += usage.get("cacheWriteInputTokens") or 0
                 msg = resp["output"]["message"]
                 stop = resp["stopReason"]
                 if stop in MALFORMED and retries < MALFORMED_RETRIES:
@@ -165,7 +206,13 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
             raise AgentError(f"no answer after {max_turns} turns")
         finally:
             span.set_attributes(
-                {"gen_ai.usage.input_tokens": tokens_in, "gen_ai.usage.output_tokens": tokens_out, "quickread.agent.turns": turns}
+                {
+                    "gen_ai.usage.input_tokens": tokens_in + cache_read + cache_write,  # GenAI conventions: cached included
+                    "gen_ai.usage.output_tokens": tokens_out,
+                    "gen_ai.usage.cache_read.input_tokens": cache_read,
+                    "gen_ai.usage.cache_creation.input_tokens": cache_write,
+                    "quickread.agent.turns": turns,
+                }
             )
 
 

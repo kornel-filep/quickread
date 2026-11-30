@@ -7,6 +7,7 @@
 | `make eval-live ARGS="--publish --report build/eval-report.json"` | + `cloudwatch:PutMetricData` on `QuickRead/Evals` | also publishes scores and writes the report (data-model.md) |
 | `uv run python evals/live.py --stack build/pr-stack.json --report FILE` | + the PR role (`scripts/pr_stack.sh up <N>` wrote the file) | the same run with every agent call sent to that deployed pull-request stack (specs/017-pr-agent-stacks); the report adds `target` (the runtime ARN) and `usage.agent` / `usage.runner` |
 | `make eval-live ARGS="--model ID --judge ID"` | + an Anthropic API key (`ANTHROPIC_API_KEY` or secret `quickread/anthropic`) for a `claude-` id | the same run with another model under test or judge (specs/013-claude-provider); the two must differ; both go into the report |
+| `make eval-live ARGS="--agentcore --report FILE"` | + `bedrock-agentcore:Evaluate`, and `AGENTCORE_EVALUATOR_ID` for the QuickRead-rubric evaluator | the same run with the summaries, podcasts, topic chats and ranking also scored by AgentCore Evaluations, informational rows and the report's `agentcore` block (specs/023-agentcore-evaluations/contracts/report.md); not with `--stack` |
 
 ## Offline metrics and bars
 

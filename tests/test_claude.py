@@ -35,6 +35,7 @@ class FakeAnthropic:
 
     def __init__(self, turns):
         self.turns, self.requests = list(turns), []
+        self.usage = {"input_tokens": 10, "output_tokens": 5}
         self.beta = self
         self.messages = self
 
@@ -42,7 +43,7 @@ class FakeAnthropic:
         self.requests.append(copy.deepcopy(kw))
         content = self.turns.pop(0)
         stop = "tool_use" if any(b["type"] == "tool_use" for b in content) else "end_turn"
-        return Raw({"content": content, "stop_reason": stop, "usage": {"input_tokens": 10, "output_tokens": 5}})
+        return Raw({"content": content, "stop_reason": stop, "usage": self.usage})
 
 
 def use(name, _id="tu1", **inp):
@@ -151,4 +152,41 @@ def test_metered_client_counts_claude_tokens(fake):  # specs/019-prompt-experime
     fake([[{"type": "text", "text": "hi"}]])
     llm = metering.Metered(FakeLLM([]))
     agents.converse(llm, modelId="claude-haiku-5-5", messages=[{"role": "user", "content": [text("hi")]}])
-    assert llm.tokens == {"claude-haiku-5-5": [10, 5]}
+    assert llm.tokens == {"claude-haiku-5-5": [10, 5, 0, 0]}
+
+
+def test_cache_points_become_cache_control_on_the_block_before():  # specs/022-prompt-caching
+    cp, mark = agents.CACHE_POINT, {"type": "ephemeral"}
+    args = claude.request(
+        modelId="claude-haiku-5-5",
+        system=[{"text": "be brief"}, cp],
+        messages=[
+            {"role": "user", "content": [text("hi"), cp]},
+            {"role": "assistant", "content": [tool("read_article", url="u")]},
+            {"role": "user", "content": [{"toolResult": {"toolUseId": "t1", "content": [text("page")]}}, cp]},
+        ],
+    )
+    assert args["system"] == [{"type": "text", "text": "be brief", "cache_control": mark}]
+    assert args["messages"][0]["content"] == [{"type": "text", "text": "hi", "cache_control": mark}]
+    assert args["messages"][2]["content"] == [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "page", "is_error": False, "cache_control": mark}
+    ]
+    assert "cachePoint" not in json.dumps(args)
+
+
+def test_cached_claude_run_marks_its_requests_and_counts_the_cache(fake, monkeypatch):
+    monkeypatch.setattr(agents, "CACHE", True)
+    f = fake([[THINKING, use("echo", word="x")], [THINKING, {"type": "text", "text": "done"}]])
+    f.usage = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 700, "cache_creation_input_tokens": 60}
+    tools = {"echo": ("Echo a word.", agents._obj({"word": {"type": "string"}}, ["word"]), lambda word: word * 2)}
+    llm = metering.Metered(FakeLLM([]))
+
+    assert agents.run(llm, "sys", [{"role": "user", "content": [text("go")]}], tools) == "done"
+
+    mark = {"type": "ephemeral"}
+    second = f.requests[1]
+    assert second["system"] == [{"type": "text", "text": "sys", "cache_control": mark}]
+    assert second["messages"][0]["content"][-1]["cache_control"] == mark  # where the first call wrote the cache
+    assert second["messages"][2]["content"][-1]["cache_control"] == mark  # the tool result, written for the next call
+    assert second["messages"][1]["content"][0] == THINKING and "cache_control" not in json.dumps(second["messages"][1])
+    assert llm.tokens == {"claude-haiku-5-5": [20, 10, 1400, 120]}

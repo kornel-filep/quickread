@@ -29,6 +29,8 @@ def test_every_answer_reports_what_the_request_used(monkeypatch):
 
     monkeypatch.setattr(main.agents, "run_digest_agent", digest)
     out = main.handle({"agent": "digest", "candidates": [], "topics": []}, "s1", metering.Metered(Answers()))
-    assert out["error"] == "x" and out["usage"]["tokens"] == {"eu.amazon.nova-2-lite-v1:0": {"in": 1000, "out": 100}}
-    assert out["usage"]["cost_usd"] == round((1000 * 0.33 + 100 * 2.75) / 1e6, 4)
+    assert out["error"] == "x" and out["usage"]["tokens"] == {
+        "eu.amazon.nova-2-lite-v1:0": {"in": 1000, "out": 100, "cache_read": 0, "cache_write": 0}
+    }
+    assert out["usage"]["cost_usd"] == round((1000 * 0.429 + 100 * 3.597) / 1e6, 4)
     assert "usage" in main.handle({"agent": "nope"}, "s1", metering.Metered(Answers()))
