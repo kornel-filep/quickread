@@ -108,7 +108,7 @@ run "plan" {
     # the state bucket's key list, or a model; never production's table, memory, secrets, roles, runtime or state
     condition = alltrue([
       for r in flatten([for s in jsondecode(aws_iam_role_policy.evals.policy).Statement : flatten([s.Resource])]) :
-      r == "*" || r == "arn:aws:s3:::quickread-tofu-state-123456789012" || can(regex("quickread-pr-|quickread_pr_|/quickread/pr/|/ledger/suite=(golden_pr|redteam)/|foundation-model/amazon\\.|inference-profile/|guardrail/\\*$|guardrail-profile/|workload-identity-directory/default$|log-group:\\*$|(runtime|workload-identity)/\\?$", r))
+      r == "*" || r == "arn:aws:s3:::quickread-tofu-state-123456789012" || can(regex("quickread-pr-|quickread_pr_|/quickread/pr/|/ledger/suite=(golden_pr|redteam)/|foundation-model/amazon\\.|inference-profile/|guardrail/\\*$|guardrail-profile/|workload-identity-directory/default$|log-group:\\*$|(runtime|workload-identity|runtime-endpoint)/\\?$", r))
     ])
     error_message = "the PR role may only name pull-request resources, pull-request state, its ledger suites and models"
   }
@@ -134,6 +134,14 @@ run "plan" {
       a == "*" || a == "iam:*" || strcontains(a, "PermissionsBoundary") && a != "iam:PutRolePermissionsBoundary" || can(regex("^iam:.*Policy(Version)?$", a)) && !contains(["iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy"], a)
     ])
     error_message = "the PR role cannot remove a boundary or touch managed policies (the boundary itself)"
+  }
+  assert {
+    condition = alltrue([
+      for s in jsondecode(aws_iam_role_policy.evals.policy).Statement :
+      alltrue([for r in flatten([s.Resource]) : can(regex("/\\?$", r))])
+      if contains(flatten([s.Action]), "bedrock-agentcore:*")
+    ])
+    error_message = "bedrock-agentcore:* only on the one-character placeholder ARNs CreateAgentRuntime checks before ids exist"
   }
   assert {
     condition = alltrue([

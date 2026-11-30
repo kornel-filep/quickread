@@ -442,14 +442,16 @@ resource "aws_iam_role_policy" "evals" {
         Condition = { StringEquals = { "aws:RequestTag/Project" = "quickread-pr" } }
       },
       {
-        # CreateAgentRuntime also authorizes its DEFAULT endpoint and workload identity before their ids exist, as the
-        # literal resources runtime/* and workload-identity/* (seen in the first PR run). "?" matches exactly that one "*"
-        # character and no real (longer) id, so production's runtime and identity stay out of reach.
+        # CreateAgentRuntime also authorizes its parts before their ids exist (DEFAULT endpoint, workload identity, their
+        # tags), as the literal resources runtime/*, workload-identity/* (seen in the first PR runs: CreateAgentRuntimeEndpoint,
+        # then TagResource). "?" matches exactly that one "*" character and no real (longer) id, so production's runtime
+        # and identity stay out of reach whatever the action.
         Sid    = "CreateRuntimeParts"
         Effect = "Allow"
-        Action = ["bedrock-agentcore:CreateAgentRuntimeEndpoint", "bedrock-agentcore:CreateWorkloadIdentity"]
+        Action = "bedrock-agentcore:*"
         Resource = [
           format(local.arn, "bedrock-agentcore", "runtime/?"),
+          format(local.arn, "bedrock-agentcore", "runtime/?/runtime-endpoint/?"),
           format(local.arn, "bedrock-agentcore", "workload-identity-directory/default/workload-identity/?"),
         ]
       },
