@@ -29,9 +29,9 @@ export function parseIds(param: string) {
 
 /** Letters A..D oldest first (no start time last); colour follows the letter. */
 export function letter(loaded: Omit<Compared, "letter" | "color">[]): Compared[] {
-  const start = (c: (typeof loaded)[number]) => c.detail?.run.started ?? "~" // "~" sorts after any ISO time
+  const start = (c: (typeof loaded)[number]) => c.detail?.run.started ?? "~" // "~" sorts after any ISO time in code-point order
   return [...loaded]
-    .sort((a, b) => start(a).localeCompare(start(b)))
+    .sort((a, b) => (start(a) < start(b) ? -1 : start(a) > start(b) ? 1 : 0)) // not localeCompare: it puts "~" before digits
     .map((c, i) => ({ ...c, letter: LETTERS[i], color: `var(--series-${i + 1})` }))
 }
 
@@ -60,17 +60,18 @@ export function buildRows(runs: Compared[]): Row[] {
   })
 }
 
-/** Per run after A: shared metrics with a bar that newly missed or newly met it. */
+/** Per run after A that loaded: shared metrics with a bar that newly missed or newly met it. */
 export function changes(runs: Compared[], rows: Row[]) {
-  return runs.slice(1).map((run, j) => {
+  return runs.slice(1).flatMap((run, j) => {
     const i = j + 1
+    if (run.error) return []
     const both = rows.filter((r) => !r.info && r.cells[0] && r.cells[i])
-    return {
+    return [{
       run,
       compared: both.length,
       missed: both.filter((r) => r.cells[0]!.passed && !r.cells[i]!.passed).map((r) => r.name),
       met: both.filter((r) => !r.cells[0]!.passed && r.cells[i]!.passed).map((r) => r.name),
-    }
+    }]
   })
 }
 

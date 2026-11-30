@@ -209,6 +209,7 @@ describe("QA dashboard", () => {
       const { unmount } = render(<App />)
       expect(await screen.findByText("Run cccccccc: No such run.")).toBeInTheDocument()
       expect(screen.getByText("digest pick precision")).toBeInTheDocument()
+      expect(screen.queryByRole("list", { name: "Changes against A" })).not.toBeInTheDocument() // no "vs A" for an unread run
       unmount()
       at(`/compare/${A}`)
       render(<App />)
