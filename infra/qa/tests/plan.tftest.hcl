@@ -73,9 +73,13 @@ run "plan" {
   }
   assert {
     condition = alltrue(flatten([for st in data.aws_iam_policy_document.app.statement : [
-      for a in st.actions : !startswith(a, "bedrock:") && !startswith(a, "dynamodb:") && a != "s3:PutObject" || alltrue([for r in st.resources : endswith(r, "/athena-results/*")])
+      for a in st.actions : !startswith(a, "bedrock:") && !startswith(a, "dynamodb:") && a != "s3:PutObject" || alltrue([for r in st.resources : endswith(r, "/athena-results/*") || r == "arn:aws:s3:::quickread-qa-123456789012/prompts/*"])
     ]]))
-    error_message = "the app cannot call models or touch QuickRead's data; it writes only Athena results"
+    error_message = "the app cannot call models or touch QuickRead's data; it writes only Athena results and runs' edited prompts"
+  }
+  assert {
+    condition     = contains(one([for st in data.aws_iam_policy_document.codebuild.statement : st.resources if contains(st.actions, "s3:GetObject")]), "arn:aws:s3:::quickread-qa-123456789012/prompts/*")
+    error_message = "a run can read its edited prompts (specs/019-prompt-experiments)"
   }
   assert {
     condition = alltrue(flatten([for st in data.aws_iam_policy_document.codebuild.statement : [

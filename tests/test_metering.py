@@ -31,3 +31,8 @@ def test_adds_usage_reported_by_a_deployed_agent():
     assert m.usage()["tokens"] == {"nova-2-lite": {"in": 11, "out": 6}} and m.usage()["guardrail_units"] == {
         "contentPolicyUnits": 3
     }
+
+
+def test_prices_claude_models_on_the_anthropic_api():  # specs/019-prompt-experiments
+    tokens = {"claude-sonnet-5-5": [1_000_000, 100_000], "claude-haiku-5-5": [1_000_000, 0], "eu.amazon.nova-micro-v1:0": [9, 9]}
+    assert round(metering.cost(tokens, {}), 4) == round(2.00 + 1.00 + 0.10, 4)  # unknown models stay at zero

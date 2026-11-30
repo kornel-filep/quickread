@@ -4,6 +4,7 @@ History from the quality ledger (Athena), on-demand eval runs (CodeBuild builds 
 sessions, JSON responses and static files are the web view's own (quickread/web.py), with this app's secret.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -13,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 import boto3
 from botocore.exceptions import ClientError
 
-from quickread import web
+from quickread import agents, web
 
 SUITES = {  # evals/live.py --only sections, plus the offline evals (data-model.md Suites)
     "chats": "Topic chats",
@@ -27,6 +28,7 @@ SUITES = {  # evals/live.py --only sections, plus the offline evals (data-model.
     "offline": "Offline evals",
 }
 RUN_ID = re.compile(r"[0-9a-f-]{36}")
+MAX_PROMPT, MAX_LABEL = 20_000, 80  # specs/019-prompt-experiments data-model.md Validation
 RECENT = 20
 QUERY_SECONDS = 25
 # research.md R4: one value per day and production measure
@@ -142,6 +144,8 @@ def run_view(build):
         "judge": env.get("JUDGE_MODEL_ID"),
         "guardrail": env.get("GUARDRAIL") == "on",
         "git_sha": env.get("GIT_SHA") or None,
+        "label": env.get("LABEL") or None,
+        "edited_prompts": [a for a in env.get("PROMPT_AGENTS", "").split(",") if a],
         "started": when["startTime"],
         "ended": when["endTime"],
         "log_url": build.get("logs", {}).get("deepLink"),
@@ -166,7 +170,22 @@ def check_run(data):
         return "That judge is not on the allowed list."
     if not isinstance(guardrail, bool):
         return "guardrail must be true or false."
+    prompts, label = data.get("prompts", {}), data.get("label", "")
+    if not isinstance(prompts, dict) or not all(
+        a in agents.PROMPT_AGENTS and isinstance(t, str) and t.strip() and len(t) <= MAX_PROMPT for a, t in prompts.items()
+    ):
+        return f"prompts must map {', '.join(agents.PROMPT_AGENTS)} to a prompt of 1 to {MAX_PROMPT:,} characters."
+    if edited(prompts) and set(suites) == {"offline"}:
+        return "Edited prompts need a live eval: the offline evals call no agent."
+    if not isinstance(label, str) or len(label) > MAX_LABEL or not label.isprintable():
+        return f"label must be text of at most {MAX_LABEL} characters."
     return None
+
+
+def edited(prompts):
+    """The overrides that differ from the production prompts of the deployed commit."""
+    production = agents.prompts()
+    return {a: t for a, t in prompts.items() if t != production[a]}
 
 
 def start_run(data):
@@ -181,6 +200,15 @@ def start_run(data):
         "JUDGE_MODEL_ID": data["judge"],
         "GUARDRAIL": "on" if data["guardrail"] or "guardrail" in data["suites"] else "off",
     }
+    if label := data.get("label", "").strip():
+        overrides["LABEL"] = label
+    if prompts := edited(data.get("prompts", {})):  # the build reads them from the bucket (specs/019 research R1)
+        text = json.dumps(prompts, sort_keys=True)
+        key = f"prompts/{hashlib.sha256(text.encode()).hexdigest()}.json"
+        boto3.client("s3").put_object(
+            Bucket=os.environ["RUNS_BUCKET"], Key=key, Body=text.encode(), ContentType="application/json"
+        )
+        overrides |= {"PROMPTS_KEY": key, "PROMPT_AGENTS": ",".join(a for a in agents.PROMPT_AGENTS if a in prompts)}
     build = boto3.client("codebuild").start_build(
         projectName=os.environ["PROJECT"],
         environmentVariablesOverride=[{"name": k, "value": v, "type": "PLAINTEXT"} for k, v in overrides.items()],
@@ -216,7 +244,9 @@ def api(method, path, data, query):
         return web.respond(204, cookies=[f"session=; Max-Age=0; {web.COOKIE}"])
     if path == "/api/config" and method == "GET":
         suites = [{"id": k, "label": v, "live": k != "offline"} for k, v in SUITES.items()]
-        return web.respond(200, {"suites": suites, "models": allowed("QA_MODELS"), "judges": allowed("QA_JUDGES")})
+        return web.respond(
+            200, {"suites": suites, "models": allowed("QA_MODELS"), "judges": allowed("QA_JUDGES"), "prompts": agents.prompts()}
+        )
     if path == "/api/history" and method == "GET":
         days = query.get("days", "90")
         if not days.isdigit() or not 1 <= int(days) <= 730:

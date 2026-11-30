@@ -11,6 +11,7 @@ import boto3
 import pytest
 
 from qa import app
+from quickread import agents
 
 PASSWORD = "correct horse battery staple"
 MODELS = ["eu.amazon.nova-2-lite-v1:0", "eu.amazon.nova-micro-v1:0", "claude-haiku-5-5"]
@@ -175,6 +176,7 @@ def test_config_lists_suites_and_allowed_models(cookie):
     assert [s["id"] for s in data["suites"]] == list(app.SUITES)
     assert {s["id"] for s in data["suites"] if not s["live"]} == {"offline"}
     assert data["models"] == MODELS and data["judges"] == JUDGES
+    assert data["prompts"] == agents.prompts()  # the production prompts the form starts from (specs/019)
 
 
 def test_start_run_passes_the_choice_to_codebuild(cookie, qa_env):
@@ -204,6 +206,54 @@ def test_bad_run_requests_start_nothing(cookie, qa_env, change):
     assert qa_env["codebuild"].started == []
 
 
+def test_edited_prompts_and_label_reach_the_run(cookie, qa_env):  # specs/019-prompt-experiments
+    production = agents.prompts()
+    prompts = {"topics": "Be terse.", "digest": "Pick one story.", "podcast": production["podcast"]}  # podcast: unchanged
+    resp = req("POST", "/api/runs", {**GOOD, "prompts": prompts, "label": " weak digest "}, cookie=cookie)
+    assert resp["statusCode"] == 201
+    env = qa_env["codebuild"].started[0]
+    assert env["LABEL"] == "weak digest" and env["PROMPT_AGENTS"] == "digest,topics"
+    assert env["PROMPTS_KEY"].startswith("prompts/") and env["PROMPTS_KEY"].endswith(".json")
+    stored = boto3.client("s3").get_object(Bucket="qa-runs", Key=env["PROMPTS_KEY"])["Body"].read()
+    assert json.loads(stored) == {"digest": "Pick one story.", "topics": "Be terse."}
+    run = body(resp)["run"]
+    assert run["label"] == "weak digest" and run["edited_prompts"] == ["digest", "topics"]
+    assert agents.prompts() == production  # the app process itself never runs with them
+
+
+def test_production_prompts_and_blank_label_add_nothing(cookie, qa_env):
+    resp = req("POST", "/api/runs", {**GOOD, "prompts": agents.prompts(), "label": "  "}, cookie=cookie)
+    assert resp["statusCode"] == 201
+    assert set(qa_env["codebuild"].started[0]) == {"SUITES", "MODEL_ID", "JUDGE_MODEL_ID", "GUARDRAIL"}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"prompts": {"judge": "x"}},
+        {"prompts": {"digest": "   "}},
+        {"prompts": {"digest": "x" * (app.MAX_PROMPT + 1)}},
+        {"prompts": {"digest": 3}},
+        {"prompts": ["digest"]},
+        {"prompts": {"digest": "Pick one."}, "suites": ["offline"]},  # no agent runs: the edit would do nothing
+        {"label": "x" * (app.MAX_LABEL + 1)},
+        {"label": "line\nbreak"},
+        {"label": 7},
+    ],
+)
+def test_bad_prompt_or_label_starts_nothing(cookie, qa_env, change):
+    resp = req("POST", "/api/runs", {**GOOD, **change}, cookie=cookie)
+    assert resp["statusCode"] == 400 and body(resp)["error"]
+    assert qa_env["codebuild"].started == []
+    assert "Contents" not in boto3.client("s3").list_objects_v2(Bucket="qa-runs")
+
+
+def test_run_view_shows_label_and_edited_prompts(cookie, qa_env):
+    qa_env["codebuild"].builds = [build("e" * 36, LABEL="weak digest", PROMPT_AGENTS="digest", PROMPTS_KEY="prompts/x.json")]
+    run = body(req("GET", "/api/runs", cookie=cookie))["runs"][0]
+    assert run["label"] == "weak digest" and run["edited_prompts"] == ["digest"]
+
+
 def test_a_model_may_judge_itself(cookie, qa_env):
     resp = req("POST", "/api/runs", {**GOOD, "model": MODELS[0], "judge": MODELS[0]}, cookie=cookie)
     assert resp["statusCode"] == 201
@@ -228,7 +278,7 @@ def test_run_list_maps_builds(cookie, qa_env):
     assert [r["status"] for r in runs] == ["queued", "running", "failed", "errored", "passed"]
     assert runs[1]["guardrail"] is True and runs[4] == {
         "id": "e" * 36, "status": "passed", "suites": ["ranking", "offline"], "model": MODELS[0], "judge": JUDGES[0],
-        "guardrail": False, "git_sha": "abc1234", "started": "2026-11-27T10:00:00+00:00", "ended": "2026-11-27T10:09:00+00:00",
+        "guardrail": False, "git_sha": "abc1234", "label": None, "edited_prompts": [], "started": "2026-11-27T10:00:00+00:00", "ended": "2026-11-27T10:09:00+00:00",
         "log_url": "https://console.aws.amazon.com/cloudwatch/home#logsV2:x",
     }  # fmt: skip
 
@@ -290,6 +340,7 @@ STUB = """#!/bin/sh
 echo "$(basename "$0") $*" >> "$LOG"
 case "$*" in
   *"bedrock list-guardrails"*) echo gr-123 ;;
+  *"s3 cp --quiet s3://"*) [ -z "${S3_FAIL:-}" ] || exit 1 ;;
   *"evals/live.py"*) echo "GUARDRAIL_ID=${GUARDRAIL_ID:-}" >> "$LOG"; echo '{}' > build/live.json; exit "${LIVE_EXIT:-0}" ;;
   *"evals/offline.py"*) [ -n "${NO_OFFLINE_REPORT:-}" ] || echo '{}' > build/offline.json ;;
 esac
@@ -310,6 +361,14 @@ def qa_run(tmp_path, suites, guardrail="off", **env):
                "MODEL_ID": "m", "JUDGE_MODEL_ID": "j", "RUNS_BUCKET": "runs", "CODEBUILD_BUILD_ID": "quickread-qa-evals:abc", **env}  # fmt: skip
     code = subprocess.run(["sh", str(root / "scripts/qa_run.sh")], env=run_env, capture_output=True, check=False).returncode  # noqa: S603, S607
     return code, log.read_text().splitlines()
+
+
+def test_run_script_hands_edited_prompts_to_the_live_evals(tmp_path):  # specs/019-prompt-experiments
+    code, log = qa_run(tmp_path, "ranking,offline", PROMPTS_KEY="prompts/abc.json")
+    assert code == 0
+    assert "aws s3 cp --quiet s3://runs/prompts/abc.json build/prompts.json" in log
+    assert "uv run python evals/live.py --only ranking --report build/live.json --prompts build/prompts.json" in log
+    assert qa_run(tmp_path / "a", "ranking", PROMPTS_KEY="prompts/abc.json", S3_FAIL="1")[0] == 1  # never silently production
 
 
 def test_run_script_runs_live_and_offline_and_keeps_both(tmp_path):

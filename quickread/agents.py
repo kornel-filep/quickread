@@ -8,7 +8,7 @@ import re
 import boto3
 from botocore.config import Config
 
-from quickread import claude, collect, digest as dg, guard, memory, podcast, topics as store
+from quickread import claude, collect, digest as dg, guard, memory, metering, podcast, topics as store
 
 MODEL = os.environ.get("MODEL_ID", "eu.amazon.nova-2-lite-v1:0")
 MAX_READS = 10
@@ -41,8 +41,14 @@ def client():
 
 
 def converse(llm, **kw):
-    """Bedrock Converse call, or the same call on the Anthropic API for a `claude-` model id (specs/013)."""
-    return claude.converse(**kw) if claude.is_claude(kw["modelId"]) else llm.converse(**kw)
+    """Bedrock Converse call, or the same call on the Anthropic API for a `claude-` model id (specs/013). A metered
+    client counts the Claude tokens too (specs/019-prompt-experiments)."""
+    if not claude.is_claude(kw["modelId"]):
+        return llm.converse(**kw)
+    resp = claude.converse(**kw)
+    if isinstance(llm, metering.Metered):
+        llm.add({kw["modelId"]: [resp["usage"]["inputTokens"], resp["usage"]["outputTokens"]]})
+    return resp
 
 
 def invoke_runtime(payload, session_id, timeout=900):
@@ -613,3 +619,21 @@ def run_topics_agent(message, session_id, llm=None):
         SESSIONS.pop(session_id, None)  # a half-finished turn would make the next request invalid
         ASKED_REMOVAL.pop(session_id, None)
         raise
+
+
+# ---------------------------------------------------------------- prompt experiments (specs/019-prompt-experiments)
+
+PROMPT_AGENTS = ("digest", "podcast", "topics")  # each runs with the module global <AGENT>_SYSTEM above
+
+
+def prompts():
+    """The agents' system prompts as this process runs them: {agent: text}."""
+    return {a: globals()[f"{a.upper()}_SYSTEM"] for a in PROMPT_AGENTS}
+
+
+def use_prompts(overrides):
+    """Run the agents of this process (an eval run) with these system prompts. Never called by the runtime or Lambdas."""
+    if unknown := sorted(set(overrides) - set(PROMPT_AGENTS)):
+        raise ValueError(f"unknown agent(s) {unknown}; choose from {', '.join(PROMPT_AGENTS)}")
+    for agent, text in overrides.items():
+        globals()[f"{agent.upper()}_SYSTEM"] = text

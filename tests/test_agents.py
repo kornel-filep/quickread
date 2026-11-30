@@ -452,3 +452,19 @@ def test_flagged_article_is_withheld_from_the_podcast(guardrail, monkeypatch):
     assert "withheld" in result_text(llm.requests[1]["messages"][-1]["content"][0])
     assert "sponsor" not in str(llm.requests[1]["messages"])
     assert out["blocked"] == ["https://a.example/1"] and out["read"] == []  # the red team reads these (specs/017)
+
+
+def test_prompt_overrides_change_only_this_process_prompts(monkeypatch):  # specs/019-prompt-experiments
+    for a in agents.PROMPT_AGENTS:  # restored after the test, as every other module global
+        monkeypatch.setattr(agents, f"{a.upper()}_SYSTEM", getattr(agents, f"{a.upper()}_SYSTEM"))
+    production = agents.prompts()
+    assert set(production) == {"digest", "podcast", "topics"} and all(production.values())
+
+    agents.use_prompts({"digest": "Pick one story."})
+    llm = FakeLLM([[tool("submit_digest", **GOOD)], [text("ok")]])
+    agents.run_digest_agent(CANDS, TOPICS, llm)
+    assert llm.requests[0]["system"] == [{"text": "Pick one story."}]
+    assert agents.prompts() == {**production, "digest": "Pick one story."}
+
+    with pytest.raises(ValueError, match="unknown agent"):
+        agents.use_prompts({"judge": "x"})

@@ -174,6 +174,7 @@ def test_live_run_scores_reports_and_publishes(monkeypatch, tmp_path, capsys):
     assert "same-story distances max=" in capsys.readouterr().out  # the tuning hint is printed
     # the fake changes no topics, so the cases that expect a change fail and the run fails overall
     assert code == 1 and not data["passed"] and data["failures"]
+    assert data["prompts"] == live.agents.prompts() and data["edited_prompts"] == []  # specs/019-prompt-experiments
     assert cw.puts[0]["Namespace"] == "QuickRead/Evals"
     assert {d["MetricName"] for d in cw.puts[0]["MetricData"]} == set(names)
     assert all(d["Dimensions"] == [{"Name": "Suite", "Value": "golden"}] for d in cw.puts[0]["MetricData"])
@@ -285,6 +286,33 @@ def test_live_run_only_runs_the_chosen_sections(monkeypatch, tmp_path):
     names = {m["name"] for m in data["metrics"]}
     assert "digest produced" in names and "summaries produced" in names
     assert not any(n.startswith(("topic", "dedup", "recall", "podcast", "guardrail")) for n in names)
+
+
+def test_live_run_uses_and_records_edited_prompts(monkeypatch, tmp_path):  # specs/019-prompt-experiments
+    for a in live.agents.PROMPT_AGENTS:  # restored after the test: main() rebinds the prompts of this process
+        monkeypatch.setattr(live.agents, f"{a.upper()}_SYSTEM", getattr(live.agents, f"{a.upper()}_SYSTEM"))
+    monkeypatch.setattr(live, "aws_clients", lambda: (FakeBedrock(), FakeCloudWatch()))
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    production = live.agents.prompts()
+    edits, report = tmp_path / "prompts.json", tmp_path / "r.json"
+    edits.write_text(json.dumps({"digest": "Answer in one word."}))
+
+    live.main(["--only", "ranking", "--prompts", str(edits), "--report", str(report)])
+
+    data = json.loads(report.read_text())
+    assert data["prompts"] == {**production, "digest": "Answer in one word."} and data["edited_prompts"] == ["digest"]
+    # the fake model only writes a digest for the production digest prompt: the edited one reached the agent
+    assert {m["name"]: m["value"] for m in data["metrics"]}["digest produced"] == 0.0
+
+
+@pytest.mark.parametrize("prompts,extra", [({"judge": "x"}, []), ({"digest": " "}, []), (["digest"], []),
+                                           ({"digest": "x"}, ["--stack", "stack.json"])])  # fmt: skip
+def test_live_run_refuses_bad_prompts(monkeypatch, tmp_path, prompts, extra):
+    monkeypatch.setattr(live, "aws_clients", lambda: pytest.fail("must stop before calling AWS"))
+    edits = tmp_path / "prompts.json"
+    edits.write_text(json.dumps(prompts))
+    with pytest.raises(SystemExit):
+        live.main(["--only", "ranking", "--prompts", str(edits), *extra])
 
 
 @pytest.mark.parametrize("only", ["ranking,bogus", "guardrail"])  # unknown section; guardrail without GUARDRAIL_ID
