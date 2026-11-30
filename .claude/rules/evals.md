@@ -37,3 +37,7 @@ paths:
   prompt joins `agents.PROMPT_AGENTS` (named `<AGENT>_SYSTEM`) so runs record and can override it.
 - `PROMPT_CACHE=off` runs the in-process agents without cache points (specs/022-prompt-caching); every live report
   records `prompt_cache`, and `--stack` refuses it. Tests run uncached unless a test turns `agents.CACHE` on.
+- `evals/live.py --agentcore` also scores the summaries, podcasts, topic chats and ranking with AgentCore Evaluations
+  (specs/023-agentcore-evaluations), with the golden cases as ground truth: informational `agentcore ... (info)` rows and
+  the report's `agentcore` block, never a bar; `--stack` refuses it. A new homemade check that judges the same thing
+  as an AgentCore evaluator records its per-case verdict with `agentcore.note` and joins `agentcore.PLAN` as a pair.

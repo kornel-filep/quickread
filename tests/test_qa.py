@@ -187,17 +187,27 @@ def test_start_run_passes_the_choice_to_codebuild(cookie, qa_env):
     resp = req("POST", "/api/runs", {**GOOD, "suites": ["offline", "ranking", "ranking"], "guardrail": True}, cookie=cookie)
     assert resp["statusCode"] == 201
     assert qa_env["codebuild"].started == [
-        {"SUITES": "ranking,offline", "MODEL_ID": MODELS[1], "JUDGE_MODEL_ID": JUDGES[0], "GUARDRAIL": "on", "PROMPT_CACHE": "on"}
-    ]
+        {"SUITES": "ranking,offline", "MODEL_ID": MODELS[1], "JUDGE_MODEL_ID": JUDGES[0], "GUARDRAIL": "on", "PROMPT_CACHE": "on",
+         "AGENTCORE": "off"}
+    ]  # fmt: skip
     run = body(resp)["run"]
     assert run["status"] == "queued" and run["suites"] == ["ranking", "offline"] and run["guardrail"] is True
     assert run["prompt_cache"] is True  # on unless the request turns it off (specs/022-prompt-caching)
+    assert run["agentcore"] is False  # off unless the request turns it on (specs/023-agentcore-evaluations)
 
 
 def test_a_run_without_prompt_caching(cookie, qa_env):
     resp = req("POST", "/api/runs", {**GOOD, "prompt_cache": False}, cookie=cookie)
     assert resp["statusCode"] == 201 and qa_env["codebuild"].started[0]["PROMPT_CACHE"] == "off"
     assert body(resp)["run"]["prompt_cache"] is False
+
+
+def test_a_run_with_agentcore_evaluations(cookie, qa_env):  # specs/023-agentcore-evaluations
+    resp = req("POST", "/api/runs", {**GOOD, "agentcore": True}, cookie=cookie)
+    assert resp["statusCode"] == 201 and qa_env["codebuild"].started[0]["AGENTCORE"] == "on"
+    assert body(resp)["run"]["agentcore"] is True
+    resp = req("POST", "/api/runs", {**GOOD, "agentcore": True, "suites": ["offline", "guardrail"]}, cookie=cookie)
+    assert resp["statusCode"] == 400 and "pick one of them" in body(resp)["error"]  # nothing for AgentCore to score
 
 
 @pytest.mark.parametrize(
@@ -211,6 +221,9 @@ def test_a_run_without_prompt_caching(cookie, qa_env):
         {"guardrail": "yes"},
         {"prompt_cache": "off"},
         {"prompt_cache": None},
+        {"agentcore": "on"},
+        {"agentcore": None},
+        {"agentcore": True, "suites": ["offline"]},
     ],
 )
 def test_bad_run_requests_start_nothing(cookie, qa_env, change):
@@ -237,7 +250,14 @@ def test_edited_prompts_and_label_reach_the_run(cookie, qa_env):  # specs/019-pr
 def test_production_prompts_and_blank_label_add_nothing(cookie, qa_env):
     resp = req("POST", "/api/runs", {**GOOD, "prompts": agents.prompts(), "label": "  "}, cookie=cookie)
     assert resp["statusCode"] == 201
-    assert set(qa_env["codebuild"].started[0]) == {"SUITES", "MODEL_ID", "JUDGE_MODEL_ID", "GUARDRAIL", "PROMPT_CACHE"}
+    assert set(qa_env["codebuild"].started[0]) == {
+        "SUITES",
+        "MODEL_ID",
+        "JUDGE_MODEL_ID",
+        "GUARDRAIL",
+        "PROMPT_CACHE",
+        "AGENTCORE",
+    }
 
 
 @pytest.mark.parametrize(
@@ -282,16 +302,17 @@ def test_one_run_at_a_time(cookie, qa_env):
 def test_run_list_maps_builds(cookie, qa_env):
     qa_env["codebuild"].builds = [
         build("a" * 36, status="IN_PROGRESS", phase="PROVISIONING"),
-        build("b" * 36, status="IN_PROGRESS", phase="BUILD", GUARDRAIL="on", PROMPT_CACHE="off"),
+        build("b" * 36, status="IN_PROGRESS", phase="BUILD", GUARDRAIL="on", PROMPT_CACHE="off", AGENTCORE="on"),
         build("c" * 36, status="FAILED"),
         build("d" * 36, status="TIMED_OUT"),
         build("e" * 36),
     ]
     runs = body(req("GET", "/api/runs", cookie=cookie))["runs"]
     assert [r["status"] for r in runs] == ["queued", "running", "failed", "errored", "passed"]
-    assert runs[1]["guardrail"] is True and runs[1]["prompt_cache"] is False and runs[4] == {
+    assert runs[1]["guardrail"] is True and runs[1]["prompt_cache"] is False and runs[1]["agentcore"] is True and runs[4] == {
         "id": "e" * 36, "status": "passed", "suites": ["ranking", "offline"], "model": MODELS[0], "judge": JUDGES[0],
-        "guardrail": False, "prompt_cache": None, "git_sha": "abc1234", "label": None, "edited_prompts": [],  # None: before specs/022
+        "guardrail": False, "prompt_cache": None, "agentcore": None,  # None: started before specs/022, specs/023
+        "git_sha": "abc1234", "label": None, "edited_prompts": [],
         "started": "2026-11-27T10:00:00+00:00", "ended": "2026-11-27T10:09:00+00:00",
         "log_url": "https://console.aws.amazon.com/cloudwatch/home#logsV2:x",
     }  # fmt: skip
@@ -427,6 +448,14 @@ def test_run_script_runs_live_and_offline_and_keeps_both(tmp_path):
 def test_run_script_leaves_prompt_caching_to_the_environment(tmp_path):  # specs/022-prompt-caching
     code, log = qa_run(tmp_path, "summaries", PROMPT_CACHE="off")
     assert code == 0 and "GUARDRAIL_ID= PROMPT_CACHE=off" in log  # the live evals see the run's choice
+
+
+def test_run_script_turns_agentcore_on_for_the_live_evals(tmp_path):  # specs/023-agentcore-evaluations
+    code, log = qa_run(tmp_path, "summaries,offline", AGENTCORE="on", PROMPTS_KEY="prompts/abc.json")
+    assert code == 0
+    assert "uv run python evals/live.py --only summaries --report build/live.json --prompts build/prompts.json --agentcore" in log
+    code, log = qa_run(tmp_path / "a", "summaries", AGENTCORE="off")
+    assert code == 0 and "uv run python evals/live.py --only summaries --report build/live.json" in log
 
 
 def test_run_script_keeps_red_team_attacks(tmp_path):

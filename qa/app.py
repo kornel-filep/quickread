@@ -183,6 +183,7 @@ def run_view(build):
         "judge": env.get("JUDGE_MODEL_ID"),
         "guardrail": env.get("GUARDRAIL") == "on",
         "prompt_cache": {"on": True, "off": False}.get(env.get("PROMPT_CACHE")),  # None: started before specs/022
+        "agentcore": {"on": True, "off": False}.get(env.get("AGENTCORE")),  # None: started before specs/023
         "git_sha": env.get("GIT_SHA") or None,
         "label": env.get("LABEL") or None,
         "edited_prompts": [a for a in env.get("PROMPT_AGENTS", "").split(",") if a],
@@ -212,6 +213,8 @@ def check_run(data):
         return "guardrail must be true or false."
     if not isinstance(data.get("prompt_cache", True), bool):
         return "prompt_cache must be true or false."
+    if not isinstance(data.get("agentcore", False), bool):
+        return "agentcore must be true or false."
     prompts, label = data.get("prompts", {}), data.get("label", "")
     if not isinstance(prompts, dict) or not all(
         a in agents.PROMPT_AGENTS and isinstance(t, str) and t.strip() and len(t) <= MAX_PROMPT for a, t in prompts.items()
@@ -219,6 +222,8 @@ def check_run(data):
         return f"prompts must map {', '.join(agents.PROMPT_AGENTS)} to a prompt of 1 to {MAX_PROMPT:,} characters."
     if edited(prompts) and set(suites) == {"offline"}:
         return "Edited prompts need a live eval: the offline evals call no agent."
+    if data.get("agentcore") and not set(suites) & {"summaries", "podcasts", "chats", "ranking"}:
+        return "AgentCore Evaluations score the summaries, podcasts, topic chats or ranking: pick one of them."
     if not isinstance(label, str) or len(label) > MAX_LABEL or not label.isprintable():
         return f"label must be text of at most {MAX_LABEL} characters."
     return None
@@ -242,6 +247,7 @@ def start_run(data):
         "JUDGE_MODEL_ID": data["judge"],
         "GUARDRAIL": "on" if data["guardrail"] or "guardrail" in data["suites"] else "off",
         "PROMPT_CACHE": "on" if data.get("prompt_cache", True) else "off",  # evals/live.py inherits it (specs/022)
+        "AGENTCORE": "on" if data.get("agentcore", False) else "off",  # qa_run.sh: --agentcore (specs/023)
     }
     if label := data.get("label", "").strip():
         overrides["LABEL"] = label

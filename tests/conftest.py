@@ -3,10 +3,13 @@ import io
 import json
 import math
 import re
+import threading
+import time
 from datetime import UTC, datetime
 
 import boto3
 import pytest
+from botocore.validate import validate_parameters
 from moto import mock_aws
 
 EMAIL = "owner@example.com"
@@ -196,3 +199,38 @@ def ledger_bucket(aws, monkeypatch):
         return [json.loads(line) for k in keys for line in s3.get_object(Bucket="ledger", Key=k)["Body"].read().splitlines()]
 
     return records
+
+
+# ---- fake AgentCore Evaluate (specs/023-agentcore-evaluations)
+
+EVALUATE = boto3.client("bedrock-agentcore", region_name="eu-central-1").meta.service_model.operation_model("Evaluate")
+
+
+class FakeAgentCore:
+    """Evaluate as the service model shapes it: each request is validated, each answer too (one result per target)."""
+
+    def __init__(self, value=1.0, fail=None, delay=0.0, omit=(), **extra):
+        self.value, self.fail, self.delay, self.omit, self.extra = value, fail, delay, omit, extra
+        self.requests, self.lock = [], threading.Lock()
+
+    def evaluate(self, **req):
+        validate_parameters(req, EVALUATE.input_shape)
+        with self.lock:
+            self.requests.append(req)
+        time.sleep(self.delay)
+        if self.fail:
+            raise self.fail
+        target = req.get("evaluationTarget", {})
+        ids = [("traceId", t) for t in target.get("traceIds", [])] + [("spanId", s) for s in target.get("spanIds", [])] or [
+            (None, None)
+        ]
+        session = req["evaluationInput"]["sessionSpans"][0]["attributes"]["session.id"]
+        value = self.value(req) if callable(self.value) else self.value
+        results = [{"evaluatorArn": f"arn:aws:bedrock-agentcore:::evaluator/{req['evaluatorId']}", "evaluatorId": req["evaluatorId"],
+                    "evaluatorName": req["evaluatorId"][:48], "context": {"spanContext": {"sessionId": session, **({k: v} if k else {})}},
+                    "value": value, "label": "Yes" if value >= 1 else "No", "explanation": f"because {k or 'session'}",
+                    "tokenUsage": {"inputTokens": 100, "outputTokens": 10, "totalTokens": 110}, **self.extra}
+                   for k, v in ids]  # fmt: skip
+        answer = {"evaluationResults": [{k: v for k, v in r.items() if k not in self.omit} for r in results]}
+        validate_parameters(answer, EVALUATE.output_shape)
+        return answer

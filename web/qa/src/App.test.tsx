@@ -21,7 +21,7 @@ const config = {
 }
 const run = (extra = {}) => ({
   id: ID, status: "passed", suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false, prompt_cache: true,
-  git_sha: "abc1234def", label: null, edited_prompts: [], started: "2026-11-27T10:00:00+00:00", ended: "2026-11-27T10:09:00+00:00", log_url: "https://logs.example/x", ...extra,
+  agentcore: false, git_sha: "abc1234def", label: null, edited_prompts: [], started: "2026-11-27T10:00:00+00:00", ended: "2026-11-27T10:09:00+00:00", log_url: "https://logs.example/x", ...extra,
 })
 // History requests are computed from the clock: tests pin it to 30 Nov 2026 12:00 UTC (13:00 in Budapest, vite.config.ts)
 const NOW = Date.parse("2026-11-30T12:00:00Z")
@@ -214,6 +214,7 @@ describe("QA dashboard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Start run" }))
     await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toEqual({
       suites: ["ranking", "offline"], model: config.models[1], judge: config.judges[0], guardrail: false, prompt_cache: true,
+      agentcore: false,
     }))
     expect(await screen.findByText("This page refreshes on its own until the run finishes.")).toBeInTheDocument()
   })
@@ -240,7 +241,7 @@ describe("QA dashboard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Start run" }))
     await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toEqual({
       suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false, prompt_cache: true,
-      label: "one story", prompts: { digest: "Pick one story." },
+      agentcore: false, label: "one story", prompts: { digest: "Pick one story." },
     }))
   })
 
@@ -262,6 +263,26 @@ describe("QA dashboard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Start run" }))
     await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toMatchObject({ prompt_cache: false }))
     expect((await screen.findByText("Prompt caching", { selector: "dt" })).nextElementSibling).toHaveTextContent("off") // run page
+  })
+
+  it("starts a run with AgentCore Evaluations, and the list says which runs had it", async () => {  // specs/023
+    at("/runs")
+    const runs = [run({ id: ID, agentcore: true, label: "graded twice" }), run({ id: ID.replace("0e9a", "1e9a"), agentcore: null, label: "old" })]
+    const calls = mockApi({
+      "GET config": { body: config },
+      "GET runs?n=0": { body: { runs } },
+      "POST runs": { status: 201, body: { run: run({ status: "queued", ended: null, agentcore: true }) } },
+      [`GET runs/${ID}`]: { body: { run: run({ status: "queued", ended: null, agentcore: true }), reports: {} } },
+    })
+    render(<App />)
+    expect((await screen.findByText("graded twice")).closest("a")).toHaveTextContent("AgentCore on")
+    expect(screen.getByText("old").closest("a")).not.toHaveTextContent("AgentCore") // started before specs/023: not recorded
+    const toggle = screen.getByLabelText(/^AgentCore Evaluations/)
+    expect(toggle).not.toBeChecked() // off by default
+    await userEvent.click(toggle)
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }))
+    await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toMatchObject({ agentcore: true }))
+    expect((await screen.findByText("AgentCore Evaluations", { selector: "dt" })).nextElementSibling).toHaveTextContent("on")
   })
 
   it("lets a model judge itself, and the guardrail suite forces the guardrail on", async () => {
@@ -292,6 +313,36 @@ describe("QA dashboard", () => {
     expect(screen.getByLabelText("missed")).toBeInTheDocument()
     expect(screen.getByText("rank-007")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: /Log/ })).toHaveAttribute("href", "https://logs.example/x")
+    expect(screen.queryByText("AgentCore vs QuickRead")).not.toBeInTheDocument() // no agentcore block
+  })
+
+  it("shows where AgentCore and QuickRead agree, the disagreeing cases, both graders' cost and what was not scored", async () => {
+    at(`/runs/${ID}`)
+    const pair = { name: "summary faithfulness", homemade: "summary faithfulness (judge)", label: "faithfulness", both_pass: 26, both_fail: 1,
+      only_agentcore_fails: 2, only_quickread_fails: 1, agreement: 0.9,
+      disagreements: [{ id: "sum-014", quickread: false, agentcore: true, explanation: "Every claim is in the source." }] }
+    const empty = { ...pair, name: "topic chat outcome", homemade: "topic chats exact", label: "goal success", both_pass: 0, both_fail: 0,
+      only_agentcore_fails: 0, only_quickread_fails: 0, agreement: null, disagreements: [] }
+    const agentcore = {
+      pass_rule: "value >= 1.0", judge_model: "eu.amazon.nova-pro-v1:0", pairs: [pair, empty],
+      results: [{ value: 1, error: null }, { value: null, error: "held back by the guardrail" }, { value: null, error: "held back by the guardrail" }],
+      usage: { tokens_in: 512340, tokens_out: 61210, cost_usd: 1.9637, seconds: 241.6, judge_seconds: 38.2, judge_cost_usd: 0.4102 },
+    }
+    const live = { passed: true, metrics: [], failures: [], agentcore }
+    mockApi({ [`GET runs/${ID}`]: { body: { run: run({ agentcore: true }), reports: { live } } } })
+    render(<App />)
+    const card = (await screen.findByText("AgentCore vs QuickRead")).closest("div[data-slot=card]") as HTMLElement
+    expect(within(card).getByText(/passes a case at value >= 1.0/)).toBeInTheDocument()
+    const row = within(card).getByRole("cell", { name: "summary faithfulness (judge)" }).closest("tr")!
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["summary faithfulness (judge)", "faithfulness", "26", "1", "2", "1", "90%"])
+    expect(within(card).getByRole("cell", { name: "topic chats exact" }).closest("tr")).toHaveTextContent("n/a") // nothing to compare
+    expect(within(card).getByText("summary faithfulness: 1 disagreeing cases").closest("details")).toHaveTextContent(
+      "sum-014 QuickRead fail, AgentCore pass: Every claim is in the source.",
+    )
+    expect(within(card).queryByText(/topic chat outcome: /)).not.toBeInTheDocument()
+    expect(card).toHaveTextContent("AgentCore: 512,340 tokens in, 61,210 out, about $1.96, 241.6 s. QuickRead's judge: about $0.41, 38.2 s.")
+    expect(card).toHaveTextContent("runs on eu.amazon.nova-pro-v1:0")
+    expect(within(card).getByText("2 of 3 AgentCore results not scored").closest("details")).toHaveTextContent("2 held back by the guardrail")
   })
 
   it("shows the prompts a run used, edited ones marked", async () => {
@@ -415,17 +466,21 @@ describe("QA dashboard", () => {
       expect(screen.getByText(/Run C recorded no prompts/)).toBeInTheDocument()
     })
 
-    it("marks prompt caching as differing between a cached and an uncached run", async () => {  // specs/022-prompt-caching
+    it("marks prompt caching and AgentCore Evaluations as differing between runs", async () => {  // specs/022, specs/023
       at(`/compare/${A},${B}`)
       mockApi({
-        [`GET runs/${A}`]: { body: detail(A, "2026-11-27T10:00:00+00:00", [m("digest pick precision", 0.9)], { prompt_cache: true }) },
-        [`GET runs/${B}`]: { body: detail(B, "2026-11-28T10:00:00+00:00", [m("digest pick precision", 0.9)], { prompt_cache: false }) },
+        [`GET runs/${A}`]: { body: detail(A, "2026-11-27T10:00:00+00:00", [m("digest pick precision", 0.9)], { prompt_cache: true, agentcore: true }) },
+        [`GET runs/${B}`]: { body: detail(B, "2026-11-28T10:00:00+00:00", [m("digest pick precision", 0.9)], { prompt_cache: false, agentcore: null }) },
       })
       render(<App />)
       const row = await screen.findByRole("rowheader", { name: /^Prompt caching/ })
       expect(within(row).getByText("differs")).toBeInTheDocument()
       expect(within(row.closest("tr")!).getByText("on")).toBeInTheDocument()
       expect(within(row.closest("tr")!).getByText("off")).toBeInTheDocument()
+      const agentcore = screen.getByRole("rowheader", { name: /^AgentCore Evaluations/ })
+      expect(within(agentcore).getByText("differs")).toBeInTheDocument()
+      expect(within(agentcore.closest("tr")!).getByText("on")).toBeInTheDocument()
+      expect(within(agentcore.closest("tr")!).getByText("not recorded")).toBeInTheDocument() // a run from before specs/023
     })
 
     it("still compares when a run cannot be read, and refuses a bad address", async () => {

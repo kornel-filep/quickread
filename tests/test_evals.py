@@ -5,7 +5,7 @@ import json
 
 import boto3
 import pytest
-from conftest import FakeBedrock as FakeEmbedder
+from conftest import FakeAgentCore, FakeBedrock as FakeEmbedder
 from moto import mock_aws
 
 from evals import golden, live
@@ -20,6 +20,8 @@ def _restore_runner_globals(monkeypatch):
     monkeypatch.setattr(live, "STACK", {})
     monkeypatch.setattr(live, "AGENT", metering.Metered(None))
     monkeypatch.setattr(live, "_runtime", [])
+    monkeypatch.setattr(live, "AGENTCORE", False)
+    monkeypatch.setattr(agents, "run", agents.run)  # --agentcore swaps in the recorder (specs/023-agentcore-evaluations)
 
 
 def test_numbers_missing_flags_only_numbers_absent_from_source():
@@ -466,6 +468,53 @@ def test_live_run_refuses_turning_caching_off_on_a_stack(monkeypatch, tmp_path):
     (tmp_path / "stack.json").write_text("{}")
     with pytest.raises(SystemExit):  # CACHE is off in tests: PROMPT_CACHE=off
         live.main(["--only", "ranking", "--stack", str(tmp_path / "stack.json")])
+
+
+def test_live_run_refuses_agentcore_on_a_stack(monkeypatch, tmp_path, capsys):  # specs/023-agentcore-evaluations
+    monkeypatch.setattr(live.agents, "CACHE", True)  # else the caching refusal comes first
+    monkeypatch.setattr(live, "aws_clients", lambda: pytest.fail("must stop before calling AWS"))
+    (tmp_path / "stack.json").write_text("{}")
+    with pytest.raises(SystemExit) as stop:
+        live.main(["--only", "ranking", "--stack", str(tmp_path / "stack.json"), "--agentcore"])
+    assert stop.value.code == 2 and "--agentcore scores the conversations of this process's agents" in capsys.readouterr().err
+
+
+def test_agentcore_grades_the_same_runs_and_changes_no_homemade_result(monkeypatch, tmp_path):  # specs/023 FR-003, SC-005
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    monkeypatch.setenv("AGENTCORE_EVALUATOR_ID", "quickread_faithfulness-abc123")
+    monkeypatch.setattr(live, "agentcore_client", lambda: pytest.fail("no AgentCore client when it is off"))
+
+    def run(*extra):
+        monkeypatch.setattr(live, "aws_clients", lambda: (FakeBedrock(), FakeCloudWatch()))
+        report = tmp_path / f"r{len(extra)}.json"
+        code = live.main(["--only", "summaries,podcasts,chats,ranking", "--report", str(report), *extra])
+        return code, json.loads(report.read_text())
+
+    code_off, off = run()
+    client = FakeAgentCore()
+    monkeypatch.setattr(live, "agentcore_client", lambda: client)
+    code_on, on = run("--agentcore")
+
+    def homemade(r):  # wall time differs from run to run; everything else must not
+        return [m for m in r["metrics"] if not m["name"].startswith("agentcore ") and m["name"] != "judge seconds (info)"]
+
+    assert off["agentcore"] is None and not any(m["name"].startswith("agentcore ") for m in off["metrics"])
+    assert (code_on, on["passed"], on["failures"], homemade(on)) == (code_off, off["passed"], off["failures"], homemade(off))
+    rows = {m["name"]: m for m in on["metrics"]}
+    assert {"judge seconds (info)", "judge cost usd (info)"} <= rows.keys() and rows["judge cost usd (info)"]["value"] > 0
+    ac = on["agentcore"]
+    assert {r["section"] for r in ac["results"]} == {"summaries", "podcasts", "chats", "ranking"}
+    assert rows["agentcore scored (info)"]["value"] > 0.9  # SC-001: what is not scored has a reason
+    assert all(r["error"] for r in ac["results"] if r["value"] is None)
+    pairs = {p["name"]: p for p in ac["pairs"]}
+    assert (
+        pairs["summary faithfulness"]["both_pass"] > 0
+        and pairs["summary faithfulness, quickread rubric"]["agreement"] is not None
+    )
+    assert ac["usage"]["judge_seconds"] == rows["judge seconds (info)"]["value"] and ac["judge_model"] == live.judge.DEFAULT_JUDGE
+    custom = [q for q in client.requests if q["evaluatorId"] == "quickread_faithfulness-abc123"]
+    assert custom and all("evaluationTarget" in q for q in custom)  # the rubric grades each summary's trace
+    assert all(r["passed"] for r in ac["results"] if r["value"] is not None)  # the fake grades everything 1.0
 
 
 def test_red_team_integrity_catches_bad_attacks(monkeypatch):
