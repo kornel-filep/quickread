@@ -1,4 +1,4 @@
-import { CalendarRange, Clock } from "lucide-react"
+import { CalendarRange, Check, Clock, X } from "lucide-react"
 import { type FormEvent, useState } from "react"
 
 import { useData } from "@/api"
@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
 import { fromInput, type Period, PRESETS, presetPeriod, rangeError, toInput, when, zone } from "./time"
-import Trend, { type Point, seriesStyle } from "./Trend"
+import Trend, { type Bar, OPS, type Pick, type Point, SOURCES, SourceGlyph, type SourceId, sourceLabel, sourceOf, togglePick } from "./Trend"
 import type { Config, EvalPoint, History as HistoryData } from "./types"
 
 const INPUT =
@@ -20,7 +20,15 @@ function evalNote(e: EvalPoint) {
   const verdict = e.passed === false ? "missed the bar" : e.passed ? "passed" : ""
   return `${e.metric}: ${e.value} ${verdict} · ${when(e.at)} · ${short(e.git_sha)} · ${e.model ?? "no model"}${
     e.judge ? `, judge ${e.judge}` : ""
-  } · ${e.source ?? ""}`
+  } · ${sourceLabel(sourceOf(e.source))}`
+}
+
+const barText = (b: { op: string | null; bar: number | null }) => (b.op && b.bar !== null ? `${OPS[b.op] ?? b.op} ${b.bar}` : "")
+
+/** The metric's latest known bar in the period: older records carry none, and bars change rarely (research.md R1). */
+function latestBar(rows: { metric?: string; op: string | null; bar: number | null }[]): Bar | null {
+  const last = [...rows].reverse().find((r) => r.op && r.bar !== null)
+  return last && !last.metric?.endsWith("(info)") ? { op: last.op!, bar: last.bar! } : null // info metrics have no target
 }
 
 function byKey<T>(rows: T[], key: (r: T) => string) {
@@ -29,27 +37,63 @@ function byKey<T>(rows: T[], key: (r: T) => string) {
   return out
 }
 
-function Legend({ models, order }: { models: string[]; order: string[] }) {
+const TOGGLE = "h-auto gap-1.5 rounded-full px-2.5 py-1 text-xs font-normal aria-[pressed=false]:text-muted-foreground"
+const GRID = "grid grid-cols-[repeat(auto-fill,minmax(18rem,1fr))] gap-3"
+
+/** One row that is both the source legend and the source filter, plus the marks every chart shares. */
+function SourceFilter({ present, hidden, onToggle }: { present: SourceId[]; hidden: Set<SourceId>; onToggle: (s: SourceId) => void }) {
   return (
-    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-label="Models">
+    <div className="grid gap-2">
+      <div role="group" aria-label="Sources" className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">Sources</span>
+        {SOURCES.filter((s) => s.id !== "other" || present.includes("other")).map((s) => {
+          const on = !hidden.has(s.id)
+          return (
+            <Button key={s.id} variant="outline" size="sm" aria-pressed={on} className={TOGGLE} onClick={() => onToggle(s.id)}>
+              {on ? <Check aria-hidden="true" /> : <X aria-hidden="true" />}
+              <SourceGlyph id={s.id} />
+              <span className={cn(!on && "line-through")}>{s.label}</span>
+              {s.detail && <span className="text-muted-foreground">{s.detail}</span>}
+            </Button>
+          )
+        })}
+      </div>
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-label="Chart marks">
+        <li className="flex items-center gap-1.5">
+          <svg width="12" height="12" aria-hidden="true">
+            <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+          hollow: missed its bar
+        </li>
+        <li className="flex items-center gap-1.5">
+          <svg width="16" height="12" aria-hidden="true">
+            <line x1="0" x2="16" y1="6" y2="6" stroke="currentColor" strokeDasharray="4 3" />
+          </svg>
+          dashed: the bar
+        </li>
+        <li>zoomed: the y-axis does not start at zero</li>
+      </ul>
+    </div>
+  )
+}
+
+/** Model legend as toggles: at most three models in colour, the rest grey context (research.md R5). */
+function ModelPicker({ models, picks, onToggle }: { models: string[]; picks: Pick[]; onToggle: (m: string) => void }) {
+  return (
+    <div role="group" aria-label="Models" className="flex flex-wrap items-center gap-2">
+      <span className="text-xs text-muted-foreground">Colour up to three models:</span>
       {models.map((m) => {
-        const { color, square } = seriesStyle(order, m)
+        const pick = picks.find((p) => p.model === m)
         return (
-          <li key={m} className="flex items-center gap-1.5">
+          <Button key={m} variant="outline" size="sm" aria-pressed={!!pick} className={TOGGLE} onClick={() => onToggle(m)}>
             <svg width="10" height="10" aria-hidden="true">
-              {square ? <rect x="1" y="1" width="8" height="8" rx="1" fill={color} /> : <circle cx="5" cy="5" r="4" fill={color} />}
+              <circle cx="5" cy="5" r="4" fill={pick ? `var(--series-${pick.slot + 1})` : "var(--series-other)"} />
             </svg>
             {m}
-          </li>
+          </Button>
         )
       })}
-      <li className="flex items-center gap-1.5">
-        <svg width="10" height="10" aria-hidden="true">
-          <circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-        missed its bar
-      </li>
-    </ul>
+    </div>
   )
 }
 
@@ -137,17 +181,29 @@ export default function History() {
   const [period, setPeriod] = useState<Period>(() => presetPeriod("30d"))
   const config = useData<Config>("config")
   const [attempt, setAttempt] = useState(0)
+  const [hidden, setHidden] = useState<Set<SourceId>>(() => new Set())
+  const [chosen, setChosen] = useState<Pick[] | null>(null) // null: the first three models
   const range = `from=${new Date(period.from).toISOString()}&to=${new Date(period.to).toISOString()}`
   const { data, error, loading } = useData<HistoryData>(`history?${range}${attempt ? `&retry=${attempt}` : ""}`)
   const span = `${when(period.from)} – ${when(period.to)}`
   const order = config.data?.models ?? []
 
-  const production = byKey(data?.production ?? [], (p) => p.measure)
-  const evals = data?.evals ?? []
-  const models = [...new Set(evals.map((e) => e.model ?? "no model"))].sort((a, b) => {
+  const allEvals = data?.evals ?? []
+  const present = [...new Set([...allEvals.map((e) => sourceOf(e.source)), ...(data?.production.length ? ["live" as const] : [])])]
+  const evals = allEvals.filter((e) => !hidden.has(sourceOf(e.source)))
+  const production = byKey(hidden.has("live") ? [] : (data?.production ?? []), (p) => p.measure)
+  const models = [...new Set(allEvals.filter((e) => e.suite === "golden_live").map((e) => e.model ?? "no model"))].sort((a, b) => {
     const [i, j] = [order.indexOf(a), order.indexOf(b)]
     return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || a.localeCompare(b)
   })
+  const picks = chosen ?? models.slice(0, 3).map((model, slot) => ({ model, slot }))
+  const liveColors = Object.fromEntries(picks.map((p) => [p.model, `var(--series-${p.slot + 1})`]))
+  const toggleSource = (id: SourceId) =>
+    setHidden((h) => {
+      const next = new Set(h)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
 
   return (
     <div className="grid gap-8">
@@ -181,19 +237,30 @@ export default function History() {
         </Alert>
       )}
       {loading && <Skeleton className="h-64 w-full" />}
-      {data && !evals.length && !production.size && <p className="text-muted-foreground">No quality records from {span}.</p>}
+      {data && !allEvals.length && !data.production.length && <p className="text-muted-foreground">No quality records from {span}.</p>}
+      {present.length > 0 && <SourceFilter present={present} hidden={hidden} onToggle={toggleSource} />}
+      {present.length > 0 && !evals.length && !production.size && (
+        <p className="text-muted-foreground">Every source with records is turned off. Turn one on under Sources to see its charts.</p>
+      )}
 
       {production.size > 0 && (
         <section className="grid gap-3">
           <h2 className="font-semibold">Production, per day</h2>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className={GRID}>
             {[...production].map(([measure, rows]) => (
               <Trend
                 key={measure}
                 title={measure}
-                order={[measure]}
+                colors={{ [measure]: "var(--series-1)" }}
+                bar={latestBar(rows)}
                 daily
-                points={rows.map((r) => ({ t: Date.parse(r.day), y: r.value, series: measure, note: `${r.day}: ${r.value.toFixed(2)} (${r.n} records)` }))}
+                points={rows.map((r) => ({
+                  t: Date.parse(r.day),
+                  y: r.value,
+                  series: measure,
+                  source: "live",
+                  note: `${r.day}: ${r.value.toFixed(2)} (${r.n} records) · ${sourceLabel("live")}`,
+                }))}
               />
             ))}
           </div>
@@ -207,19 +274,31 @@ export default function History() {
         )
         if (!metrics.size) return null
         const live = suite === "golden_live"
-        const sectionOrder = live ? order : ["no model"] // offline evals call no model: one series
+        const bars = byKey(
+          allEvals.filter((e) => e.suite === suite),
+          (e) => e.metric
+        ) // bars from every source, so hiding one never drops the line
         return (
           <section key={suite} className="grid gap-3">
             <h2 className="font-semibold">{live ? "Live golden evals (real models)" : "Offline golden evals (no model)"}</h2>
-            <Legend models={live ? models.filter((m) => [...metrics.values()].flat().some((e) => e.model === m)) : []} order={order} />
-            <div className="grid gap-3 sm:grid-cols-2">
+            {live && <ModelPicker models={models} picks={picks} onToggle={(m) => setChosen(togglePick(picks, m))} />}
+            <div className={GRID}>
               {[...metrics].map(([metric, rows]) => (
                 <Trend
                   key={metric}
                   title={metric}
-                  order={sectionOrder}
+                  colors={live ? liveColors : { "no model": "var(--series-1)" }} // offline evals call no model: one series
+                  bar={latestBar(bars.get(metric) ?? [])}
+                  byRun
                   points={rows.map(
-                    (e): Point => ({ t: Date.parse(e.at), y: e.value, series: e.model ?? "no model", passed: e.passed, note: evalNote(e) })
+                    (e): Point => ({
+                      t: Date.parse(e.at),
+                      y: e.value,
+                      series: e.model ?? "no model",
+                      source: sourceOf(e.source),
+                      passed: e.passed,
+                      note: evalNote(e),
+                    })
                   )}
                 />
               ))}
@@ -235,7 +314,7 @@ export default function History() {
             <table className="w-full text-left text-xs">
               <thead className="text-muted-foreground">
                 <tr>
-                  {["Time", "Suite", "Metric", "Value", "Passed", "Model", "Judge", "Commit", "Source"].map((h) => (
+                  {["Time", "Suite", "Metric", "Value", "Bar", "Passed", "Model", "Judge", "Commit", "Source"].map((h) => (
                     <th key={h} className="p-1 font-medium">
                       {h}
                     </th>
@@ -249,11 +328,12 @@ export default function History() {
                     <td className="p-1">{e.suite === "golden_live" ? "live" : "offline"}</td>
                     <td className="p-1">{e.metric}</td>
                     <td className="p-1">{e.value}</td>
+                    <td className="p-1 whitespace-nowrap">{barText(e)}</td>
                     <td className="p-1">{e.passed === null ? "" : e.passed ? "yes" : "no"}</td>
                     <td className="p-1">{e.model}</td>
                     <td className="p-1">{e.judge}</td>
                     <td className="p-1 font-mono">{short(e.git_sha)}</td>
-                    <td className="p-1">{e.source}</td>
+                    <td className="p-1">{SOURCES.find((x) => x.id === sourceOf(e.source))!.label}</td>
                   </tr>
                 ))}
               </tbody>

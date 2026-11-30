@@ -12,8 +12,10 @@ export type EvalPoint = {
   model: string | null
   judge: string | null
   source: string | null
+  op: string | null // the metric's comparison and bar; null before specs/021-history-chart-clarity
+  bar: number | null
 }
-export type ProductionPoint = { day: string; measure: string; value: number; n: number }
+export type ProductionPoint = { day: string; measure: string; value: number; n: number; op: string | null; bar: number | null }
 export type History = { from: string; to: string; evals: EvalPoint[]; production: ProductionPoint[] } // specs/020-history-time-ranges
 export type Status = "queued" | "running" | "passed" | "failed" | "errored"
 export type Run = {

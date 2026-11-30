@@ -93,7 +93,7 @@ resource "aws_glue_catalog_table" "checks" {
         ["schema", "int"], ["ts", "string"], ["day", "string"], ["subject", "string"], ["attempt", "int"],
         ["passed", "boolean"], ["score", "double"], ["codes", "array<string>"], ["detail", "string"],
         ["metrics", "map<string,double>"], ["git_sha", "string"], ["model_id", "string"], ["prompt_hash", "string"],
-        ["judge_model", "string"], ["trace_id", "string"], ["source", "string"],
+        ["judge_model", "string"], ["trace_id", "string"], ["source", "string"], ["op", "string"], ["bar", "double"],
       ]
       content {
         name = columns.value[0]

@@ -46,11 +46,12 @@ export default function App() {
   const compare = path.match(/^\/compare\/([^/]+)$/)?.[1]
   const tab = path.startsWith("/runs") || compare ? "runs" : "history"
   const known = path === "/" || path === "/runs" || runId || compare
+  const width = path === "/" ? "max-w-[100rem]" : "max-w-5xl" // history fits as many charts per row as there is room for
 
   return (
     <SignedOutContext.Provider value={signedOut}>
       <header className="sticky top-0 z-10 border-b bg-background/85 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-5xl items-center gap-2 px-4">
+        <div className={`mx-auto flex h-14 ${width} items-center gap-2 px-4`}>
           <a href="/" onClick={(e) => (e.preventDefault(), go("/"))} className="flex items-center gap-2 font-semibold">
             <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <FlaskConical className="size-4" />
@@ -84,7 +85,7 @@ export default function App() {
           </Button>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl px-4 py-6">
+      <main className={`mx-auto ${width} px-4 py-6`}>
         {path === "/" && <History />}
         {path === "/runs" && <Runs go={go} />}
         {runId && <Run id={runId} />}

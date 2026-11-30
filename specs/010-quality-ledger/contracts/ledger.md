@@ -17,7 +17,8 @@ One JSON object per line. Unknown keys are dropped by the writer; missing keys a
 | `metrics` | map<string,double> | the run's / judge's EMF numbers, or backfilled daily metrics |
 | `git_sha`, `model_id`, `prompt_hash`, `judge_model` | string | version tags |
 | `trace_id` | string | X-Ray root of the Lambda invocation |
-| `source` | string | `live`, `ci`, `backfill`, `pr` |
+| `source` | string | `live`, `ci`, `backfill`, `pr`, `qa` |
+| `op`, `bar` | string, double | the eval metric's comparison and bar (specs/021-history-chart-clarity); absent on older records |
 
 Suites (`suite` partition): `podcast_check`, `digest_check`, `run`, `live_judge`, `feedback`, `golden_offline`,
 `golden_live`, `judge_agreement` (specs/015-judge-agreement/contracts/ledger.md), `golden_pr` and `redteam`
