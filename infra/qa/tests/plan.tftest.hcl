@@ -52,6 +52,11 @@ run "plan" {
   command = plan
 
   assert {
+    condition     = alltrue([for st in data.aws_iam_policy_document.codebuild.statement : st.resources == toset(["*"]) if contains(st.actions, "bedrock:ListGuardrails")])
+    error_message = "ListGuardrails takes no resource ARN; a run with the guardrail on looks the id up by name (.specify/bugs/qa-guardrail-lookup)"
+  }
+
+  assert {
     condition     = aws_cloudfront_distribution.app.aliases == toset(["quickread-qa.example.com"]) && aws_acm_certificate.app.domain_name == "quickread-qa.example.com"
     error_message = "the dashboard lives at quickread-qa.<domain>"
   }

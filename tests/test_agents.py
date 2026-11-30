@@ -3,7 +3,7 @@ import json
 import pytest
 from conftest import FakeLLM, result_text, text, tool
 
-from quickread import agents, topics as store
+from quickread import agents, ledger, topics as store
 
 CANDS = [{"url": "https://a.example/1", "title": "Rust 2.0", "source": "f", "published": None, "excerpt": "Rust news"}]
 TOPICS = [{"name": "Rust", "category": "Tech", "kind": "interest", "keywords": ["rust"], "weight": 2}]
@@ -100,6 +100,26 @@ def test_digest_agent_gives_up_after_three_bad_submits():
     bad = {"intro": "x", "items": []}
     out = agents.run_digest_agent(CANDS, TOPICS, FakeLLM([[tool("submit_digest", **bad)]] * 3))
     assert out["digest"] is None and "validation" in out["error"]
+
+
+def picks(n):
+    return {"intro": "Today", "items": [{"url": f"https://a.example/{i}", "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"}
+                                        for i in range(n)]}  # fmt: skip
+
+
+def test_short_digest_is_sent_back_until_the_last_try():  # .specify/bugs/digest-too-few-picks
+    six = [{**CANDS[0], "url": f"https://a.example/{i}", "title": f"Rust 2.{i}"} for i in range(6)]
+    llm = FakeLLM([[tool("submit_digest", **picks(2))], [tool("submit_digest", **picks(5))], [text("ok")]])
+    out = agents.run_digest_agent(six, TOPICS, llm)
+    assert len(out["digest"]["items"]) == 5
+    assert "only 2 picks: pick at least 5 of today's 6 candidates" in result_text(llm.requests[1]["messages"][-1]["content"][0])
+    assert ledger.codes(out["attempts"][0]) == ["too_few"]
+
+    out = agents.run_digest_agent(six, TOPICS, FakeLLM([[tool("submit_digest", **picks(2))]] * 3 + [[text("ok")]]))
+    assert len(out["digest"]["items"]) == 2  # the last try keeps a short digest rather than fall back to keywords
+
+    out = agents.run_digest_agent(six[:3], TOPICS, FakeLLM([[tool("submit_digest", **picks(3))], [text("ok")]]))
+    assert len(out["digest"]["items"]) == 3 and out["attempts"] == [[]]  # fewer candidates than MIN_PICKS: all of them do
 
 
 def test_read_article_only_reads_candidates(monkeypatch):

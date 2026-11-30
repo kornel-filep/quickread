@@ -115,6 +115,7 @@ resource "aws_cloudwatch_log_group" "codebuild" {
 # What evals/live.py and offline.py touch: models, the guardrail, the Claude key; writes only reports and ledger records.
 # No DynamoDB, SES or production buckets: topic chats and recall run against in-memory (moto) tables.
 data "aws_iam_policy_document" "codebuild" {
+  #checkov:skip=CKV_AWS_356:only bedrock:ListGuardrails is on "*"; it takes no resource ARN when listing (bug qa-guardrail-lookup)
   statement {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.codebuild.arn}:*"]
@@ -141,7 +142,7 @@ data "aws_iam_policy_document" "codebuild" {
   }
   statement {
     actions   = ["bedrock:ListGuardrails"] # finds the deployed guardrail by name (as the deploy role does)
-    resources = ["${format(local.arn_pfx, "bedrock")}:guardrail/*"]
+    resources = ["*"]                      # ListGuardrails takes no resource ARN: a scoped ARN is always denied
   }
   statement {
     # Claude through the Anthropic API (specs/013-claude-provider): the key, never in the run's settings

@@ -12,7 +12,7 @@ One JSON object per line. Unknown keys are dropped by the writer; missing keys a
 | `attempt` | int | 1-based submit number; 0 = never submitted / call failed |
 | `passed` | boolean | null when the record is a measurement only |
 | `score` | double | judge facts kept, eval metric value |
-| `codes` | array<string> | `topic_repeat`, `numbers_missing`, `ungrounded`, `unknown_story`, `duplicate`, `length`, `link`, `non_interest`, `shape`, `unsupported`, `no_submit`, `error`, `other`, `no_verdict` (judge agreement) |
+| `codes` | array<string> | `topic_repeat`, `numbers_missing`, `ungrounded`, `unknown_story`, `duplicate`, `length`, `link`, `non_interest`, `too_few`, `shape`, `unsupported`, `no_submit`, `error`, `other`, `no_verdict` (judge agreement) |
 | `detail` | string | ≤ 300 characters; never article text, prompts, cookies or secrets |
 | `metrics` | map<string,double> | the run's / judge's EMF numbers, or backfilled daily metrics |
 | `git_sha`, `model_id`, `prompt_hash`, `judge_model` | string | version tags |
