@@ -108,7 +108,7 @@ run "plan" {
     # the state bucket's key list, or a model; never production's table, memory, secrets, roles, runtime or state
     condition = alltrue([
       for r in flatten([for s in jsondecode(aws_iam_role_policy.evals.policy).Statement : flatten([s.Resource])]) :
-      r == "*" || r == "arn:aws:s3:::quickread-tofu-state-123456789012" || can(regex("quickread-pr-|quickread_pr_|/quickread/pr/|/ledger/suite=(golden_pr|redteam)/|foundation-model/amazon\\.|inference-profile/|guardrail/\\*$|guardrail-profile/|workload-identity-directory/default$|log-group:\\*$", r))
+      r == "*" || r == "arn:aws:s3:::quickread-tofu-state-123456789012" || can(regex("quickread-pr-|quickread_pr_|/quickread/pr/|/ledger/suite=(golden_pr|redteam)/|foundation-model/amazon\\.|inference-profile/|guardrail/\\*$|guardrail-profile/|workload-identity-directory/default$|log-group:\\*$|(runtime|workload-identity)/\\?$", r))
     ])
     error_message = "the PR role may only name pull-request resources, pull-request state, its ledger suites and models"
   }
