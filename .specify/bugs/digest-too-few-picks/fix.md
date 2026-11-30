@@ -56,3 +56,16 @@ if clean and len(clean["items"]) < need and state["submits"] + 1 < MAX_SUBMITS: 
 ## Follow-ups
 
 - Watch `DigestItems` for the next few daily runs. The ledger's `too_few` code shows how often the floor fires.
+
+## Follow-up fix (2026-11-30, after the bug-test replay)
+
+Replaying the day's 40 candidates on the deployed runtime (f95c62e) showed a gap. On one run, the floor sent back a
+3-pick submit, the model then sent an unknown URL twice, and the run ended with no digest: the keyword fallback. Before
+the fix, that day would have had a 3-story digest.
+
+| File | Change | Notes |
+|------|--------|-------|
+| `quickread/agents.py` | modified | The floor runs after the grounding check. A grounded short submit is kept in `state["short"]`, and if the agent then ends with no valid digest, that short digest is returned instead of an error. |
+| `tests/test_agents.py` | updated test | A short submit followed by two invalid submits returns the short digest with no error. |
+
+The floor can now only add stories. It never turns a day into the keyword fallback.
