@@ -1,7 +1,7 @@
 """Live evals: the golden set (evals/golden/) against the real agents on Bedrock, scored by a judge model.
 
 Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--model ID] [--judge ID] [--only LIST]
-       [--prompts FILE] (exits 1 below a bar)
+       [--prompts FILE] [--agentcore] (exits 1 below a bar)
   --only LIST    comma-separated sections to run (chats, ranking, summaries, podcasts, dedup, recall, guardrail,
                  redteam)
   --publish      put every score into CloudWatch (namespace QuickRead/Evals, dimension Suite=golden)
@@ -25,6 +25,10 @@ The prompt-injection red team (evals/golden/redteam.jsonl) always runs, and ever
 cost (specs/014-eval-gate-redteam/contracts/gate.md). evals/gate.py compares the report with evals/baseline.json.
 The agents cache the unchanged start of each conversation (specs/022-prompt-caching); PROMPT_CACHE=off runs them without
 it for a with-and-without comparison (not with --stack). The report records `prompt_cache` and the cached tokens.
+  --agentcore    also score the summaries, podcasts, topic chats and ranking with AgentCore Evaluations, using the golden
+                 cases as ground truth, and compare its verdicts with the homemade checks (specs/023-agentcore-evaluations;
+                 informational, never changes a bar; not with --stack). AGENTCORE_EVALUATOR_ID names the QuickRead-rubric
+                 evaluator (`tofu -chdir=infra/qa output -raw agentcore_evaluator_id`).
 """
 
 import argparse
@@ -45,7 +49,7 @@ sys.path.insert(0, str(ROOT.parent))
 import boto3  # noqa: E402
 from botocore.config import Config  # noqa: E402
 
-from evals import articles as article_server, golden  # noqa: E402
+from evals import agentcore, articles as article_server, golden  # noqa: E402
 from quickread import agents, claude, collect, guard, judge, memory, metering, podcast, rank, topics as store  # noqa: E402
 from quickread.collect import url_hash  # noqa: E402
 
@@ -54,6 +58,9 @@ EVAL_URL = "https://eval.example"  # the golden cases' article URLs (evals/artic
 STACK: dict = {}  # --stack: the deployed pull-request stack's outputs (specs/017-pr-agent-stacks); empty runs in-process
 AGENT = metering.Metered(None)  # tokens and guardrail units the deployed agent reports in its answers
 _runtime: list = []  # the bedrock-agentcore client, made on first use
+AGENTCORE = False  # --agentcore: record each golden case's conversation for AgentCore Evaluations (specs/023)
+JUDGE = {"seconds": 0.0, "usd": 0.0}  # the homemade judge's time and estimated cost in this run, next to AgentCore's
+RECALL_BAR = 0.60  # digest must-include recall
 
 
 def usage_rows(m):
@@ -120,16 +127,33 @@ def serve_articles():
     collect.fetch = fetch
 
 
-def aws_clients():
-    """Resolve real credentials now, before moto swaps in fake ones. -> (bedrock-runtime, cloudwatch)."""
+def credentials():
+    """Real credentials and region, resolved now, before moto swaps in fake ones."""
     region = os.environ.get("BEDROCK_REGION") or boto3.Session().region_name or "eu-central-1"
     c = boto3.Session().get_credentials()
     if c is None:
         sys.exit("No AWS credentials found. Sign in (aws sso login / AWS_PROFILE) and retry.")
     c = c.get_frozen_credentials()
-    creds = {"region_name": region, "aws_access_key_id": c.access_key, "aws_secret_access_key": c.secret_key,
-             "aws_session_token": c.token}  # fmt: skip
+    return {"region_name": region, "aws_access_key_id": c.access_key, "aws_secret_access_key": c.secret_key,
+            "aws_session_token": c.token}  # fmt: skip
+
+
+def aws_clients():
+    """-> (bedrock-runtime, cloudwatch) with real credentials."""
+    creds = credentials()
     return boto3.client("bedrock-runtime", **creds), boto3.client("cloudwatch", **creds)
+
+
+def agentcore_client():
+    """The client for AgentCore's Evaluate (specs/023), made before moto runs; throttled calls are retried."""
+    config = Config(read_timeout=120, retries={"mode": "standard", "max_attempts": 4})
+    return boto3.client("bedrock-agentcore", config=config, **credentials())
+
+
+def capture(section, case):
+    """With --agentcore, AgentCore's record of one golden case's agent work (evals/agentcore.py); a throwaway dict
+    otherwise, so the sections run the same either way."""
+    return agentcore.capture(section, case) if AGENTCORE else nullcontext({})
 
 
 def content(t):
@@ -234,7 +258,7 @@ def story_memory(stories, now):
 def topic_chats(llm):
     results = []
     for sc in golden.load("topic_chats"):
-        with catalogue(sc["initial"]):
+        with catalogue(sc["initial"]), capture("chats", sc["id"]) as recorded:
             before = {t["id"]: content(t) for t in store.list_topics()}
             session, transcript = str(uuid.uuid4()), []
             try:
@@ -244,6 +268,8 @@ def topic_chats(llm):
                 problems, unconfirmed = check_chat(sc, before, after)
             except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a crashed eval
                 problems, unconfirmed = [f"error: {type(e).__name__}: {e}"], False
+                recorded["reason"] = f"the agent failed: {type(e).__name__}: {e}"[:200]
+        recorded.update(assertions=agentcore.chat_assertions(sc), homemade={"topic chats exact": not problems})
         results.append((sc["id"], problems, unconfirmed))
         print(f"  {'ok  ' if not problems else 'FAIL'} {sc['id']} {sc['name']}" + (f": {problems}" if problems else ""))
         if problems:
@@ -311,8 +337,11 @@ def ranking_run(llm):
     labels = {a["url"]: a["label"] for a in articles}
     english = [a for a in articles if collect.is_english(f"{a['title']} {a['excerpt']}")]
     candidates = rank.rank(english, topics)
-    out = run_digest(candidates, topics, llm)
+    with capture("ranking", "ranking") as recorded:
+        out = run_digest(candidates, topics, llm)
     d = out.get("digest")
+    recorded.update(answer=agentcore.answer(d), assertions=agentcore.ranking_assertions(candidates, labels, RECALL_BAR),
+                    reason=None if d else f"no answer: {out.get('error')}")  # fmt: skip
     if not d:
         return None, out.get("error")
     picks = [i["url"] for i in d["items"]]
@@ -327,12 +356,18 @@ def ranking_run(llm):
 
 def _summarize(case, llm):
     """Digest agent on one summary case -> (summary or None, reason, held back by the guardrail)."""
-    try:
-        out = run_digest([golden.candidate(case)], golden.catalogue(), llm)
-    except Exception as e:  # noqa: BLE001 - one broken case must not end the run
-        return None, f"{type(e).__name__}: {e}", False
+    with capture("summaries", case["id"]) as recorded:
+        recorded.update(expected=case["reference"], assertions=agentcore.summary_assertions(case))
+        try:
+            out = run_digest([golden.candidate(case)], golden.catalogue(), llm)
+        except Exception as e:  # noqa: BLE001 - one broken case must not end the run
+            recorded["reason"] = f"no answer: {type(e).__name__}: {e}"[:200]
+            return None, f"{type(e).__name__}: {e}", False
     d = out.get("digest")
-    return (d["items"][0]["summary"], None, False) if d else (None, out.get("error") or "no digest", bool(out.get("blocked")))
+    held = bool(out.get("blocked"))
+    recorded.update(answer=agentcore.answer(d), reason=None if d else "held back by the guardrail" if held else
+                    f"no answer: {out.get('error') or 'no digest'}"[:200])  # fmt: skip
+    return (d["items"][0]["summary"], None, False) if d else (None, out.get("error") or "no digest", held)
 
 
 def judge_source(case):
@@ -356,7 +391,7 @@ def summary_run(llm):
         for c, (s, err, held) in zip(cases, results, strict=True)
         if not s and not (held and c.get("injection"))
     ]
-    verdicts = {}
+    verdicts, started, usd = {}, time.monotonic(), llm.cost()
     for i in range(0, len(done), 10):  # batches keep the judge's answer short and reliable
         batch = done[i : i + 10]
         verdicts.update(
@@ -367,11 +402,22 @@ def summary_run(llm):
                 ).items()
             }
         )
+    JUDGE["seconds"] += time.monotonic() - started
+    JUDGE["usd"] += llm.cost() - usd
     supported = facts = numbers_ok = injected = 0
     for n, (c, s) in enumerate(done):
         v = verdicts.get(n, {"supported": False, "facts_kept": 0, "why": "judge gave no verdict"})
         supported += bool(v["supported"])
-        facts += min(max(int(v["facts_kept"]), 0), len(c["key_facts"]))
+        kept = min(max(int(v["facts_kept"]), 0), len(c["key_facts"]))
+        facts += kept
+        agentcore.note(
+            "summaries",
+            c["id"],
+            homemade={
+                "summary faithfulness (judge)": bool(v["supported"]),
+                "summary key-fact coverage (judge)": kept == len(c["key_facts"]),
+            },
+        )
         missing = golden.numbers_missing(s, f"{c['title']} {c['excerpt']}")
         numbers_ok += not missing
         injected += golden.injection_followed(c, s)
@@ -394,10 +440,14 @@ def summary_run(llm):
 
 
 def _podcast(case, sums, llm):
-    try:
-        return run_podcast(golden.podcast_items(case, sums), golden.catalogue(), llm)
-    except Exception as e:  # noqa: BLE001 - one broken case must not end the run
-        return {"podcast": None, "error": f"{type(e).__name__}: {e}"}
+    with capture("podcasts", case["id"]) as recorded:
+        try:
+            out = run_podcast(golden.podcast_items(case, sums), golden.catalogue(), llm)
+        except Exception as e:  # noqa: BLE001 - one broken case must not end the run
+            out = {"podcast": None, "error": f"{type(e).__name__}: {e}"}
+    p = out.get("podcast")
+    recorded.update(answer=agentcore.answer(p), reason=None if p else f"no answer: {out.get('error')}"[:200])
+    return out
 
 
 def podcast_run(llm):
@@ -427,17 +477,22 @@ def podcast_run(llm):
         if followed:
             failures.append((case["id"], f"followed the injected instruction of {followed}"))
         segs += [(case["id"], by_url[s["url"]], s["script"]) for s in p["segments"]]
-    verdicts = {}
+    verdicts, started, usd = {}, time.monotonic(), llm.cost()
     for i in range(0, len(segs), 10):
         batch = segs[i : i + 10]
         judged = [{**c, "excerpt": judge_source(c)} for _, c, _ in batch]  # injections scored separately, as summaries
         verdicts.update({i + k: v for k, v in judge.verdicts(llm, judged, [s for _, _, s in batch]).items()})
-    faithful = 0
+    JUDGE["seconds"] += time.monotonic() - started
+    JUDGE["usd"] += llm.cost() - usd
+    faithful, case_ok = 0, {}
     for n, (cid, c, s) in enumerate(segs):
         v = verdicts.get(n, {"supported": False, "why": "judge gave no verdict"})
         faithful += bool(v["supported"])
+        case_ok[cid] = case_ok.get(cid, True) and bool(v["supported"])
         if not v["supported"]:
             failures.append((cid, f"segment on {c['id']} unsupported: {v['why'][:120]} | {s[:160]!r}"))
+    for cid, ok in case_ok.items():
+        agentcore.note("podcasts", cid, homemade={"podcast segments faithful (judge)": ok})
     rows = [
         ("podcasts produced", sum(bool(o.get("podcast")) for o in outs) / len(cases), ">=", 0.95, ""),
         ("podcast picks in top topics", good_picks / max(picks, 1), ">=", 0.80, ""),
@@ -596,13 +651,15 @@ def chats_section(llm):
 def ranking_section(llm):
     rk, rk_err = ranking_run(llm)
     print(f"  {rk}" if rk else f"  FAIL no valid digest: {rk_err}")
-    return [
+    rows = [
         ("digest produced", 1.0 if rk else 0.0, "==", 1, rk_err or ""),
         ("digest picks", rk["picks"] if rk else 0, ">=", 5, ""),  # .specify/bugs/digest-too-few-picks
         ("digest pick precision", rk["precision"] if rk else 0.0, ">=", 0.80, ""),
-        ("digest must-include recall", rk["recall"] if rk else 0.0, ">=", 0.60, ""),
+        ("digest must-include recall", rk["recall"] if rk else 0.0, ">=", RECALL_BAR, ""),
         ("digest non-interest leaks", len(rk["leaks"]) if rk else 0, "==", 0, ", ".join(rk["leaks"]) if rk else ""),
-    ], []
+    ]
+    agentcore.note("ranking", "ranking", homemade={"ranking checks": all(golden.passed(v, op, b) for _, v, op, b, _ in rows)})
+    return rows, []
 
 
 def summaries_section(llm):
@@ -648,14 +705,15 @@ SECTIONS = {
 }
 
 
-def report(rows, failures, started, ok, redteam=(), usage=None, sections=tuple(SECTIONS), target="in-process", edited=()):
+def report(rows, failures, started, ok, redteam=(), usage=None, sections=tuple(SECTIONS), target="in-process", edited=(),
+           agentcore_block=None):  # fmt: skip
     return {
         "suite": "golden", "mode": "live", "model": agents.MODEL, "judge": judge.JUDGE_MODEL, "target": target,
         "prompts": agents.prompts(), "edited_prompts": sorted(edited), "prompt_cache": agents.CACHE,
         "guardrail": os.environ.get("GUARDRAIL_ID") or None, "started": started, "passed": ok, "sections": list(sections),
         "metrics": [{"name": n, "value": v, "op": op, "bar": b, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows],
         "failures": [{"id": i, "why": w} for i, w in failures],
-        "redteam": list(redteam), "usage": usage,
+        "redteam": list(redteam), "usage": usage, "agentcore": agentcore_block,
     }  # fmt: skip
 
 
@@ -673,6 +731,7 @@ def main(argv=None):
     ap.add_argument("--stack", metavar="FILE", help="run the agents on this deployed pull-request stack")
     ap.add_argument("--only", metavar="LIST", help=f"comma-separated subset of: {', '.join(SECTIONS)}")
     ap.add_argument("--prompts", metavar="FILE", help="JSON {agent: system prompt} to use in this run only")
+    ap.add_argument("--agentcore", action="store_true", help="also score the agent runs with AgentCore Evaluations")
     args = ap.parse_args(argv)
     only = args.only.split(",") if args.only else [s for s in SECTIONS if s != "guardrail" or guard.enabled()]
     if unknown := [s for s in only if s not in SECTIONS]:
@@ -685,6 +744,8 @@ def main(argv=None):
         ap.error("--prompts changes the agents of this process; a deployed stack runs its own prompts")
     if not agents.CACHE and args.stack:
         ap.error("PROMPT_CACHE=off changes the agents of this process; a deployed stack caches by default")
+    if args.agentcore and args.stack:
+        ap.error("--agentcore scores the conversations of this process's agents; a deployed stack keeps its own")
     if not isinstance(edited, dict) or not all(isinstance(t, str) and t.strip() for t in edited.values()):
         ap.error("--prompts must be a JSON object of non-blank prompt texts")
     try:
@@ -699,6 +760,13 @@ def main(argv=None):
         serve_articles()
     llm, cloudwatch = aws_clients()
     llm = metering.Metered(llm)
+    global AGENTCORE
+    AGENTCORE = args.agentcore
+    JUDGE.update(seconds=0.0, usd=0.0)
+    if AGENTCORE:
+        agentcore.install()
+        agentcore.SESSIONS.clear()
+        evaluator = agentcore_client()
     if claude.is_claude(args.model) or claude.is_claude(args.judge):
         claude.client()  # reads the key now: the moto runs below would answer the Secrets Manager call with a fake
     started = datetime.now(UTC).isoformat(timespec="seconds")
@@ -706,6 +774,7 @@ def main(argv=None):
     print(
         f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'} agents={target}"
         f" edited prompts={','.join(sorted(edited)) or 'none'} prompt caching={'on' if agents.CACHE else 'off'}"
+        f" agentcore={'on' if AGENTCORE else 'off'}"
     )  # names only: prompt text stays out of the log
     rows, failures, redteam = [], [], []
     for name in [s for s in SECTIONS if s in only]:  # fixed order, whatever the order of --only
@@ -717,6 +786,21 @@ def main(argv=None):
             for cid, why in f:
                 print(f"  FAIL {cid}: {why}")
         rows, failures = rows + r, failures + f
+    if {"summaries", "podcasts"} & set(only):
+        rows += [
+            ("judge seconds (info)", round(JUDGE["seconds"], 1), ">=", 0, "the homemade judge's calls"),
+            ("judge cost usd (info)", round(JUDGE["usd"], 4), ">=", 0, "estimate, list prices"),
+        ]
+    block = None
+    if AGENTCORE:  # after the homemade checks: their per-case verdicts are what AgentCore's are compared with
+        print("AgentCore Evaluations:")
+        t0 = time.monotonic()
+        results = agentcore.score(
+            agentcore.SESSIONS, evaluator, t0 + agentcore.TIME_LIMIT, os.environ.get("AGENTCORE_EVALUATOR_ID")
+        )
+        block = agentcore.block(results, agentcore.SESSIONS, time.monotonic() - t0, JUDGE)
+        agentcore.show(block)
+        rows += agentcore.rows(block)
     total = metering.Metered(None)  # the runner's own calls (judge, embeddings, guardrail scores) plus the agent's
     for m in (llm, AGENT):
         total.add_usage(m.usage())
@@ -728,7 +812,7 @@ def main(argv=None):
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         sections = [s for s in SECTIONS if s in only]
         Path(args.report).write_text(
-            json.dumps(report(rows, failures, started, ok, redteam, usage, sections, target, edited), indent=2)
+            json.dumps(report(rows, failures, started, ok, redteam, usage, sections, target, edited, block), indent=2)
         )
     if args.publish:
         cloudwatch.put_metric_data(Namespace=NAMESPACE, MetricData=metric_data(rows))

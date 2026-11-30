@@ -4,10 +4,10 @@ import { useEffect, useState } from "react"
 import { useData } from "@/api"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 
-import type { Metric, Report, Run as RunT, RunDetail, Status } from "./types"
+import type { AgentCore, Metric, Report, Run as RunT, RunDetail, Status } from "./types"
 
 const LABEL: Record<Status, string> = { queued: "Queued", running: "Running", passed: "Passed", failed: "Failed", errored: "Errored" }
 const VARIANT = { queued: "secondary", running: "secondary", passed: "outline", failed: "destructive", errored: "destructive" } as const
@@ -21,8 +21,8 @@ export function promptsSummary(report?: Report) {
   return report.edited_prompts?.length ? `edited: ${report.edited_prompts.join(", ")}` : "production"
 }
 
-/** "on", "off" or "not recorded" (a run from before specs/022-prompt-caching). */
-export const cacheText = (on: boolean | null | undefined) => (on === true ? "on" : on === false ? "off" : "not recorded")
+/** A run switch as "on", "off" or "not recorded" (a run from before the switch: specs/022 caching, specs/023 AgentCore). */
+export const switchText = (on: boolean | null | undefined) => (on === true ? "on" : on === false ? "off" : "not recorded")
 
 export function StatusBadge({ status }: { status: Status }) {
   return <Badge variant={VARIANT[status]}>{LABEL[status]}</Badge>
@@ -86,6 +86,95 @@ function ReportCard({ title, report }: { title: string; report: Report }) {
               {report.failures.map((f, i) => (
                 <li key={i}>
                   <span className="font-mono text-xs">{f.id}</span> <span className="text-muted-foreground">{f.why}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+const percent = (x: number | null) => (x === null ? "n/a" : `${Math.round(x * 100)}%`)
+const verdict = (passed: boolean) => (passed ? "pass" : "fail")
+
+/** specs/023-agentcore-evaluations: each pair of checks that grade the same thing, and what each grader cost. */
+function AgentCoreCard({ ac }: { ac: AgentCore }) {
+  const missed = ac.results.filter((r) => r.value === null)
+  const reasons = new Map<string, number>()
+  for (const r of missed) reasons.set(r.error ?? "no value", (reasons.get(r.error ?? "no value") ?? 0) + 1)
+  const u = ac.usage
+  const num = "py-1.5 text-right tabular-nums"
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>AgentCore vs QuickRead</CardTitle>
+        <CardDescription>
+          The same agent runs, graded by QuickRead's checks and by AWS's AgentCore evaluators. AgentCore passes a case at{" "}
+          {ac.pass_rule}. Informational: it never changes a bar.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-muted-foreground">
+              <tr>
+                {["QuickRead check", "AgentCore evaluator", "Both pass", "Both fail", "Only AgentCore fails", "Only QuickRead fails", "Agreement"].map((h, i) => (
+                  <th key={h} className={`py-1 font-medium ${i > 1 ? "text-right" : ""}`}>
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {ac.pairs.map((p) => (
+                <tr key={p.name} className="border-t">
+                  <td className="py-1.5 pr-3">{p.homemade}</td>
+                  <td className="py-1.5 pr-3">{p.label}</td>
+                  <td className={num}>{p.both_pass}</td>
+                  <td className={num}>{p.both_fail}</td>
+                  <td className={num}>{p.only_agentcore_fails}</td>
+                  <td className={num}>{p.only_quickread_fails}</td>
+                  <td className={`${num} font-medium`}>{percent(p.agreement)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {ac.pairs
+          .filter((p) => p.disagreements.length)
+          .map((p) => (
+            <details key={p.name}>
+              <summary className="cursor-pointer text-sm font-medium">
+                {p.name}: {p.disagreements.length} disagreeing cases
+              </summary>
+              <ul className="mt-2 grid gap-1.5 text-sm">
+                {p.disagreements.map((d) => (
+                  <li key={d.id}>
+                    <span className="font-mono text-xs">{d.id}</span> QuickRead {verdict(d.quickread)}, AgentCore {verdict(d.agentcore)}
+                    {d.explanation && <span className="text-muted-foreground">: {d.explanation}</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        <p className="text-sm">
+          AgentCore: {u.tokens_in.toLocaleString()} tokens in, {u.tokens_out.toLocaleString()} out, about ${u.cost_usd.toFixed(2)},{" "}
+          {u.seconds} s. QuickRead's judge: about ${u.judge_cost_usd.toFixed(2)}, {u.judge_seconds} s.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          Estimates at list prices. The QuickRead-rubric evaluator in AgentCore runs on {ac.judge_model}, whatever this run's judge.
+        </p>
+        {missed.length > 0 && (
+          <details>
+            <summary className="cursor-pointer text-sm font-medium">
+              {missed.length} of {ac.results.length} AgentCore results not scored
+            </summary>
+            <ul className="mt-2 grid gap-1.5 text-sm">
+              {[...reasons].map(([why, n]) => (
+                <li key={why}>
+                  <span className="tabular-nums">{n}</span> <span className="text-muted-foreground">{why}</span>
                 </li>
               ))}
             </ul>
@@ -169,7 +258,9 @@ export default function Run({ id }: { id: string }) {
           <dt className="text-muted-foreground">Guardrail</dt>
           <dd>{run.guardrail ? "on" : "off"}</dd>
           <dt className="text-muted-foreground">Prompt caching</dt>
-          <dd>{cacheText(run.prompt_cache)}</dd>
+          <dd>{switchText(run.prompt_cache)}</dd>
+          <dt className="text-muted-foreground">AgentCore Evaluations</dt>
+          <dd>{switchText(run.agentcore)}</dd>
           <dt className="text-muted-foreground">Prompts</dt>
           <dd>{run.edited_prompts.length ? `edited: ${run.edited_prompts.join(", ")}` : "production"}</dd>
           <dt className="text-muted-foreground">Commit</dt>
@@ -180,6 +271,7 @@ export default function Run({ id }: { id: string }) {
         {active && <p className="text-sm text-muted-foreground">This page refreshes on its own until the run finishes.</p>}
       </div>
       {reports.live && <ReportCard title="Live evals" report={reports.live} />}
+      {reports.live?.agentcore && <AgentCoreCard ac={reports.live.agentcore} />}
       {reports.offline && <ReportCard title="Offline evals" report={reports.offline} />}
       {(reports.live || reports.offline) && <PromptsCard report={reports.live} />}
       {finished && !reports.live && !reports.offline && (
