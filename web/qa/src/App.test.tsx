@@ -6,7 +6,7 @@ import { at, mockApi } from "@/test-utils"
 
 import App from "./App"
 import { fold, lineDiff } from "./Compare"
-import { domain, togglePick } from "./Trend"
+import Trend, { domain, togglePick } from "./Trend"
 
 const ID = "0e9a3b1c-1111-2222-3333-444455556666"
 const config = {
@@ -92,6 +92,13 @@ describe("QA dashboard", () => {
     expect(domain([0, 0.3])).toMatchObject({ lo: 0, zoomed: false })
     expect(domain([5, 10])).toMatchObject({ lo: 4, hi: 10, ticks: [4, 6, 8, 10], zoomed: true })
     expect(domain([0.99, 1.5]).hi).toBeGreaterThan(1) // not all in 0..1: no clamp
+  })
+
+  it("abbreviates large y-axis values so they fit the gutter (.specify/bugs/qa-history-axis-labels-clipped)", () => {
+    const point = (t: number, y: number) => ({ t, y, series: "m", source: "qa" as const, note: `${y}` })
+    render(<Trend title="eval tokens in (info)" colors={{ m: "red" }} points={[point(1, 0), point(2, 579387)]} byRun />)
+    const labels = [...document.querySelectorAll("svg text")].map((t) => t.textContent)
+    expect(labels).toEqual(expect.arrayContaining(["0", "200K", "400K", "600K"]))
   })
 
   it("togglePick: three colours at most, a fourth replaces the earliest, survivors keep their slot", () => {

@@ -63,7 +63,10 @@ const W = 320
 const H = 140
 const PAD = { l: 34, r: 10, t: 10, b: 26 }
 
-const fmt = (v: number) => (Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v * 10) / 10) : String(round(v)))
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 })
+// 10000 and up as "600K": the y-axis gutter fits about five characters (.specify/bugs/qa-history-axis-labels-clipped)
+const fmt = (v: number) =>
+  Math.abs(v) >= 10_000 ? compact.format(v) : Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v * 10) / 10) : String(round(v))
 export const OPS: Record<string, string> = { ">=": "≥", "<=": "≤", "==": "=" }
 
 /** A small chart of one metric: fitted y-axis (marked when zoomed), the bar as a dashed line, one shape per source, a
