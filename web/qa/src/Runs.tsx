@@ -1,4 +1,4 @@
-import { Play } from "lucide-react"
+import { GitCompareArrows, Play } from "lucide-react"
 import { useContext, useState } from "react"
 
 import { api, SignedOut, SignedOutContext, useData } from "@/api"
@@ -10,6 +10,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 
+import { MAX_RUNS } from "./Compare"
 import { StatusBadge, when } from "./Run"
 import type { Config, Run } from "./types"
 
@@ -90,13 +91,12 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
             />
             Run the agents behind the Bedrock guardrail
           </label>
-          {model === judge && <p className="text-sm text-muted-foreground">The judge must be a different model from the one it judges.</p>}
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <Button type="submit" className="w-fit" disabled={busy || !suites.length || model === judge}>
+          <Button type="submit" className="w-fit" disabled={busy || !suites.length}>
             {busy ? <Spinner /> : <Play />}
             Start run
           </Button>
@@ -110,6 +110,8 @@ export default function Runs({ go }: { go: (path: string) => void }) {
   const config = useData<Config>("config")
   const [reload, setReload] = useState(0)
   const runs = useData<{ runs: Run[] }>(`runs?n=${reload}`) // the query only forces a fresh load after a start
+  const [picked, setPicked] = useState<string[]>([])
+  const pick = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
 
   return (
     <div className="grid gap-6">
@@ -122,20 +124,37 @@ export default function Runs({ go }: { go: (path: string) => void }) {
       )}
       <section className="grid gap-2">
         <div className="flex items-center justify-between">
-          <h2 className="font-semibold">Recent runs</h2>
-          <Button variant="ghost" size="sm" onClick={() => setReload((n) => n + 1)}>
-            Refresh
-          </Button>
+          <div>
+            <h2 className="font-semibold">Recent runs</h2>
+            <p className="text-xs text-muted-foreground">Tick two to four runs to compare them.</p>
+          </div>
+          <div className="flex gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setReload((n) => n + 1)}>
+              Refresh
+            </Button>
+            <Button size="sm" disabled={picked.length < 2} onClick={() => go(`/compare/${picked.join(",")}`)}>
+              <GitCompareArrows />
+              Compare ({picked.length})
+            </Button>
+          </div>
         </div>
         {runs.loading && <Skeleton className="h-24 w-full" />}
         {runs.data && !runs.data.runs.length && <p className="text-sm text-muted-foreground">No runs yet.</p>}
         <ul className="grid gap-2">
           {runs.data?.runs.map((r) => (
-            <li key={r.id}>
+            <li key={r.id} className="flex items-center gap-3 rounded-lg border bg-card pl-3 text-sm has-[a:hover]:bg-accent">
+              <input
+                type="checkbox"
+                className="size-4 shrink-0 accent-primary"
+                aria-label={`Select run ${r.id.slice(0, 8)}`}
+                checked={picked.includes(r.id)}
+                disabled={!picked.includes(r.id) && picked.length >= MAX_RUNS}
+                onChange={() => pick(r.id)}
+              />
               <a
                 href={`/runs/${r.id}`}
                 onClick={(e) => (e.preventDefault(), go(`/runs/${r.id}`))}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card p-3 text-sm hover:bg-accent"
+                className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-3 pr-3"
               >
                 <StatusBadge status={r.status} />
                 <span className="font-medium">{r.suites.join(", ")}</span>

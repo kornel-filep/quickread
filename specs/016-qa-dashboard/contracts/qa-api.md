@@ -11,7 +11,7 @@ objects (else 415/400); every route but `login` needs the `session` cookie (else
 | `GET /api/config` | | `{"suites": [{"id", "label", "live": bool}], "models": [str], "judges": [str]}` |
 | `GET /api/history?days=N` | `N` integer 1..730, default 90 | `{"days": N, "evals": [EvalPoint], "production": [ProductionPoint]}` (data-model.md); 502 when Athena fails or times out |
 | `GET /api/runs` | | `{"runs": [Run]}` newest first, up to 20 |
-| `POST /api/runs` | `{"suites": [str], "model": str, "judge": str, "guardrail": bool}` | 201 `{"run": Run}`; 400 unknown/empty suites, model or judge not allowed, judge = model, guardrail not boolean; 409 a run is queued or running |
+| `POST /api/runs` | `{"suites": [str], "model": str, "judge": str, "guardrail": bool}` | 201 `{"run": Run}`; 400 unknown/empty suites, model or judge not allowed, guardrail not boolean; 409 a run is queued or running |
 | `GET /api/runs/<id>` | `<id>` UUID | `{"run": Run, "reports": {"live"?: Report, "offline"?: Report}}`; 404 unknown run |
 
 `Run` = `{id, status, suites: [str], model, judge, guardrail: bool, git_sha, started, ended, log_url}`.

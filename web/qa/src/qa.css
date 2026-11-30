@@ -2,12 +2,14 @@
 /* The web view's components live outside this app's root (web/qa): scan them for classes too. */
 @source "../../src";
 
-/* Chart colours (dataviz reference palette, slots 1-3: the set that validates all-pairs for dot charts), stepped per
+/* Chart colours (dataviz reference palette, slots 1-3: the set that validates all-pairs for dot charts;
+   slot 4 only for the run comparison's bars, an adjacent form where four slots pass with letter labels), stepped per
    theme. Model slots follow the allowed-model order; other models share the neutral "other". */
 :root {
   --series-1: #257de0;
   --series-2: #f47230;
   --series-3: #00b894;
+  --series-4: #eda100;
   --series-other: #8a8a8a;
   --chart-grid: oklch(0.922 0 0);
 }
@@ -15,6 +17,7 @@
   --series-1: #338ced;
   --series-2: #e76624;
   --series-3: #00a888;
+  --series-4: #c98500;
   --series-other: #8f8f8f;
   --chart-grid: oklch(1 0 0 / 12%);
 }

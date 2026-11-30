@@ -669,8 +669,6 @@ def main(argv=None):
         ap.error(f"unknown section(s) {unknown}; choose from {', '.join(SECTIONS)}")
     if "guardrail" in only and not guard.enabled():
         ap.error("the guardrail section needs GUARDRAIL_ID")
-    if args.model == args.judge:
-        sys.exit(f"The judge must differ from the model under test (both are {args.model}).")
     agents.MODEL, judge.JUDGE_MODEL = args.model, args.judge
     if args.stack:  # the runner reads and resets the stack's own stores and scores its guardrail
         STACK.update(json.loads(Path(args.stack).read_text()))

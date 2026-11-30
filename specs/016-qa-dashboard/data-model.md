@@ -9,7 +9,7 @@ No new store. Runs live in CodeBuild (90 days of build history) plus their repor
 | `id` | build id after `quickread-qa-evals:` | UUID; the API only accepts `^[0-9a-f-]{36}$` |
 | `status` | `buildStatus` / `currentPhase` | `queued` (IN_PROGRESS in phase QUEUED/SUBMITTED/PROVISIONING), `running`, `passed` (SUCCEEDED), `failed` (FAILED: a bar missed or the run broke), `errored` (FAULT, TIMED_OUT, STOPPED) |
 | `suites` | env `SUITES` | comma list, subset of the suite ids below |
-| `model`, `judge` | env `MODEL_ID`, `JUDGE_MODEL_ID` | from the allow-lists; judge ≠ model |
+| `model`, `judge` | env `MODEL_ID`, `JUDGE_MODEL_ID` | from the allow-lists; the judge may be the model under test (specs/018-compare-runs) |
 | `guardrail` | env `GUARDRAIL` | `on` / `off` |
 | `git_sha` | env `GIT_SHA` (project) | commit whose source the build ran |
 | `started`, `ended` | `startTime`, `endTime` | ISO UTC |

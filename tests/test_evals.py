@@ -270,16 +270,18 @@ def test_judge_never_sees_the_injected_sentence():
 
 
 def test_live_run_only_runs_the_chosen_sections(monkeypatch, tmp_path):
-    """The QA dashboard runs subsets (specs/016-qa-dashboard): only those sections run and land in the report."""
+    """The QA dashboard runs subsets (specs/016-qa-dashboard), and a model may judge itself (specs/018-compare-runs)."""
     monkeypatch.setattr(live, "aws_clients", lambda: (FakeBedrock(), FakeCloudWatch()))
     monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
     monkeypatch.setattr(live, "topic_chats", lambda llm: pytest.fail("chats must not run"))
+    model = live.agents.MODEL
+    monkeypatch.setattr(live.judge, "JUDGE_MODEL", live.judge.JUDGE_MODEL)  # main() sets it; restore after the test
     report = tmp_path / "r.json"
 
-    live.main(["--only", "summaries,ranking", "--report", str(report)])
+    live.main(["--only", "summaries,ranking", "--report", str(report), "--model", model, "--judge", model])
 
     data = json.loads(report.read_text())
-    assert data["sections"] == ["ranking", "summaries"]
+    assert data["sections"] == ["ranking", "summaries"] and data["model"] == data["judge"] == model
     names = {m["name"] for m in data["metrics"]}
     assert "digest produced" in names and "summaries produced" in names
     assert not any(n.startswith(("topic", "dedup", "recall", "podcast", "guardrail")) for n in names)

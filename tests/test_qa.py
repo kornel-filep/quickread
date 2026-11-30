@@ -195,7 +195,6 @@ def test_start_run_passes_the_choice_to_codebuild(cookie, qa_env):
         {"suites": ["ranking", "bogus"]},
         {"model": "eu.amazon.nova-premier-v1:0"},
         {"judge": "claude-haiku-5-5"},  # a model, but not an allowed judge
-        {"model": JUDGES[1], "judge": JUDGES[1]},  # the judge must differ from the model under test
         {"guardrail": "yes"},
     ],
 )
@@ -203,6 +202,12 @@ def test_bad_run_requests_start_nothing(cookie, qa_env, change):
     resp = req("POST", "/api/runs", {**GOOD, **change}, cookie=cookie)
     assert resp["statusCode"] == 400 and body(resp)["error"]
     assert qa_env["codebuild"].started == []
+
+
+def test_a_model_may_judge_itself(cookie, qa_env):
+    resp = req("POST", "/api/runs", {**GOOD, "model": MODELS[0], "judge": MODELS[0]}, cookie=cookie)
+    assert resp["statusCode"] == 201
+    assert qa_env["codebuild"].started[0]["JUDGE_MODEL_ID"] == MODELS[0] == JUDGES[1]
 
 
 def test_one_run_at_a_time(cookie, qa_env):

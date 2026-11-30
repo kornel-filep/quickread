@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { TabsBtn, TabsProvider } from "@/components/ui/tab"
 import Login from "@/pages/Login"
 
+import Compare from "./Compare"
 import History from "./History"
 import Run from "./Run"
 import Runs from "./Runs"
@@ -42,8 +43,9 @@ export default function App() {
   }
 
   const runId = path.match(/^\/runs\/([0-9a-f-]{36})$/)?.[1]
-  const tab = path.startsWith("/runs") ? "runs" : "history"
-  const known = path === "/" || path === "/runs" || runId
+  const compare = path.match(/^\/compare\/([^/]+)$/)?.[1]
+  const tab = path.startsWith("/runs") || compare ? "runs" : "history"
+  const known = path === "/" || path === "/runs" || runId || compare
 
   return (
     <SignedOutContext.Provider value={signedOut}>
@@ -86,6 +88,7 @@ export default function App() {
         {path === "/" && <History />}
         {path === "/runs" && <Runs go={go} />}
         {runId && <Run id={runId} />}
+        {compare && <Compare param={compare} go={go} />}
         {!known && <p className="text-muted-foreground">Not found.</p>}
       </main>
     </SignedOutContext.Provider>
