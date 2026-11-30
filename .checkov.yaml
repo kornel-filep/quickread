@@ -46,3 +46,6 @@ skip-check:
   - CKV_AWS_305  # default root object: the Lambda serves / itself
   - CKV_AWS_374  # geo restriction: sign-in is the gate; blocking countries adds nothing for a single-user app
   - CKV2_AWS_32  # response headers policy: the app sets its own CSP and other security headers on every response
+  # Pull-request stacks (specs/017-pr-agent-stacks) live one CI run and hold only seeded eval data. Production's table
+  # keeps point-in-time recovery, asserted in infra/tests/plan.tftest.hcl.
+  - CKV_AWS_28   # DynamoDB point-in-time recovery

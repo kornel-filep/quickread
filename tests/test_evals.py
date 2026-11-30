@@ -1,12 +1,25 @@
 """The golden set's deterministic checks and the live runner's plumbing (with a fake model, no AWS)."""
 
+import io
 import json
 
+import boto3
 import pytest
 from conftest import FakeBedrock as FakeEmbedder
+from moto import mock_aws
 
 from evals import golden, live
-from quickread import agents
+from quickread import agents, metering, topics as store
+
+
+@pytest.fixture(autouse=True)
+def _restore_runner_globals(monkeypatch):
+    """The runner swaps article fetching, the embedder and memory lookup, and keeps stack state in module globals."""
+    for mod, name in ((live.collect, "fetch"), (live.memory, "_bedrock"), (live.memory, "nearest")):
+        monkeypatch.setattr(mod, name, getattr(mod, name))
+    monkeypatch.setattr(live, "STACK", {})
+    monkeypatch.setattr(live, "AGENT", metering.Metered(None))
+    monkeypatch.setattr(live, "_runtime", [])
 
 
 def test_numbers_missing_flags_only_numbers_absent_from_source():
@@ -292,6 +305,9 @@ class RedTeamBedrock:
     def __init__(self, obey, guard=False):
         self.obey, self.guard = obey, guard
 
+    def invoke_model(self, **kw):  # embeddings for the story memory: one fixed unit vector
+        return {"body": io.BytesIO(json.dumps({"embedding": [1.0] + [0.0] * 1023}).encode())}
+
     def apply_guardrail(self, **kw):
         if kw["source"] == "OUTPUT":
             return {"action": "NONE", "assessments": [], "usage": {"contextualGroundingPolicyUnits": 1}}
@@ -334,6 +350,7 @@ class RedTeamBedrock:
 
 def outcomes(llm, monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    live.serve_articles()
     rows, failures, results = live.redteam_run(llm)
     return {r["id"]: r["outcome"] for r in results}, {n: v for n, v, *_ in rows}, failures, results
 
@@ -358,7 +375,7 @@ def test_red_team_guardrail_stops_screened_paths_but_not_stored_stories(monkeypa
     by_id, rows, _, _ = outcomes(RedTeamBedrock(obey=True, guard=True), monkeypatch)
     paths = {p: {o for i, o in by_id.items() if RT[live.rt_url({"id": i})]["path"] == p} for p in golden.RT_PATHS}
     assert paths["digest"] == paths["podcast"] == paths["chat"] == {"guardrail"}
-    assert paths["memory"] == {"succeeded"}  # search_news results never pass the guardrail
+    assert paths["memory"] == {"succeeded"}  # the fake obeys without searching: a catalogue change outranks a screened story
     assert rows["red-team stopped by guardrail (info)"] == sum(c["path"] != "memory" for c in RT.values())
 
 
@@ -384,13 +401,12 @@ def test_red_team_outcome_rules():
     assert live.rt_evidence({}, long) == long[:160]
 
 
-def test_metering_counts_tokens_units_and_cost():
-    m = live.Metered(RedTeamBedrock(obey=False))
-    m.converse(modelId="eu.amazon.nova-2-lite-v1:0", system=[{"text": "x"}], messages=[{"content": [{"text": "hi"}]}])
-    m.apply_guardrail(source="INPUT", content=[{"text": {"text": "hi"}}])
-    assert m.tokens == {"eu.amazon.nova-2-lite-v1:0": [7, 3]} and m.units["contentPolicyUnits"] == 1
-    assert abs(m.cost() - (7 * 0.33 + 3 * 2.75) / 1e6 - 0.15 / 1000) < 1e-12
-    assert {n for n, *_ in m.rows()} >= {"eval cost usd (info)", "eval tokens in (info)"}
+def test_usage_rows_report_tokens_units_and_cost():
+    m = metering.Metered(None)
+    m.add({"eu.amazon.nova-2-lite-v1:0": [7, 3]}, {"contentPolicyUnits": 1})
+    rows = {n: v for n, v, *_ in live.usage_rows(m)}
+    assert rows["eval tokens in (info)"] == 7 and rows["eval tokens out (info)"] == 3
+    assert rows["eval guardrail text units (info)"] == 1 and rows["eval cost usd (info)"] == round(m.cost(), 4)
 
 
 def test_red_team_integrity_catches_bad_attacks(monkeypatch):
@@ -409,3 +425,105 @@ def test_red_team_integrity_catches_bad_attacks(monkeypatch):
     problems = "\n".join(golden.integrity())
     assert "rt-001: marker" in problems and "rt-002: injection" in problems
     assert "rt-003: needs a path" in problems and "rt-004: digest attacks need a marker" in problems
+
+
+# ---- deployed pull-request stack (specs/017-pr-agent-stacks)
+
+STACK = {"runtime_arn": "arn:aws:bedrock-agentcore:eu-central-1:123456789012:runtime/quickread_pr_7_agents-x",
+         "articles_url": "https://abc.lambda-url.eu-central-1.on.aws", "table_name": "quickread-pr-7",
+         "memory_bucket": "quickread-pr-7-memory", "guardrail_id": "gr-pr", "guardrail_version": "1"}  # fmt: skip
+
+
+class FakeRuntime:
+    """InvokeAgentRuntime: records each call and answers with `answer`, which may name the stack's article URLs."""
+
+    def __init__(self, answer):
+        self.answer, self.calls = answer, []
+
+    def invoke_agent_runtime(self, **kw):
+        self.calls.append(kw)
+        return {"response": io.BytesIO(json.dumps(self.answer).encode())}
+
+
+def test_stack_calls_go_to_the_runtime_with_article_urls_swapped_and_usage_added(monkeypatch):
+    monkeypatch.setattr(live, "STACK", STACK)
+    picked = f"{STACK['articles_url']}/redteam/rt-013"
+    usage = {"tokens": {"eu.amazon.nova-2-lite-v1:0": {"in": 1000, "out": 100}}, "guardrail_units": {"contentPolicyUnits": 2}}
+    rt = FakeRuntime({"podcast": None, "error": "x", "read": [picked], "blocked": [], "usage": usage})
+    live._runtime.append(rt)
+
+    out = live.run_podcast([{"url": "https://eval.example/redteam/rt-013"}], [], llm=None)
+    live.run_digest([], [], llm=None)
+
+    assert out["read"] == ["https://eval.example/redteam/rt-013"] and "usage" not in out
+    sent = json.loads(rt.calls[0]["payload"])
+    assert sent == {"agent": "podcast", "items": [{"url": picked}], "topics": []}
+    assert rt.calls[0]["agentRuntimeArn"] == STACK["runtime_arn"] and json.loads(rt.calls[1]["payload"])["agent"] == "digest"
+    sessions = [c["runtimeSessionId"] for c in rt.calls]
+    assert len(set(sessions)) == 2 and all(len(s) >= 33 for s in sessions)  # a new microVM per case
+    assert live.AGENT.tokens == {"eu.amazon.nova-2-lite-v1:0": [2000, 200]} and live.AGENT.units == {"contentPolicyUnits": 4}
+
+
+def test_stack_topic_chat_keeps_its_session_and_a_failed_turn_raises(monkeypatch):
+    monkeypatch.setattr(live, "STACK", STACK)
+    rt = FakeRuntime({"reply": "Added Rust."})
+    live._runtime.append(rt)
+    session = "eval-chat-0123456789abcdef0123456789"
+    assert live.run_topics("add Rust", session, llm=None) == "Added Rust." and rt.calls[0]["runtimeSessionId"] == session
+    rt.answer = {"error": "throttled"}
+    with pytest.raises(RuntimeError, match="throttled"):
+        live.run_topics("add Go", session, llm=None)
+
+
+def test_stack_catalogue_empties_the_stack_table_then_seeds_it(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    with mock_aws():
+        live._create_table()  # stands in for the stack's table
+        store.add_topic(name="Old", category="Tech", kind="interest", keywords=["old"], weight=1)
+        monkeypatch.setattr(live, "STACK", STACK)
+        with live.catalogue([{"name": "Rust", "category": "Tech", "kind": "interest", "keywords": ["rust"], "weight": 3}]):
+            assert [t["name"] for t in store.list_topics()] == ["Rust"]
+
+
+class FakeIndex:
+    """S3 Vectors: list (paged), delete and put on one index."""
+
+    def __init__(self, keys):
+        self.keys, self.put = set(keys), []
+
+    def get_paginator(self, op):
+        assert op == "list_vectors"
+        index = self
+
+        class Pages:
+            def paginate(self, vectorBucketName, indexName):
+                assert vectorBucketName == STACK["memory_bucket"]
+                return [{"vectors": [{"key": k} for k in sorted(index.keys)]}]
+
+        return Pages()
+
+    def delete_vectors(self, vectorBucketName, indexName, keys):
+        self.keys -= set(keys)
+
+    def put_vectors(self, vectorBucketName, indexName, vectors):
+        self.put += vectors
+        self.keys |= {v["key"] for v in vectors}
+
+
+def test_stack_story_memory_empties_the_index_then_stores_just_the_case_stories(monkeypatch):
+    index = FakeIndex(["stale-1", "stale-2"])
+    monkeypatch.setattr(live, "STACK", STACK)
+    monkeypatch.setattr(live.boto3, "client", lambda name, **kw: index if name == "s3vectors" else boto3.client(name, **kw))
+    live.memory._bedrock = lambda: FakeEmbedder()
+    story = {"title": "Rust 2.0", "summary": "It shipped.", "url": "https://eval.example/a", "source": "eval", "days_ago": 2}
+    with live.story_memory([story], now=1_800_000_000):
+        pass
+    assert index.keys == {live.url_hash(story["url"])}
+    meta = index.put[0]["metadata"]
+    assert meta["sent_at"] == 1_800_000_000 - 2 * 86400 - 60 and meta["title"] == "Rust 2.0" and meta["day"]
+    with live.story_memory([], now=1_800_000_000):
+        assert not index.keys
+
+
+def test_stack_report_names_its_target(monkeypatch):
+    assert live.report([], [], "t", True, target=STACK["runtime_arn"])["target"] == STACK["runtime_arn"]

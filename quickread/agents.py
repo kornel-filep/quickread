@@ -373,10 +373,11 @@ summary).
 
 
 def run_podcast_agent(items, topics, llm=None, session_id=None):
-    """-> {"podcast": validated script or None, "error": reason (only when None), "ungrounded": n}."""
+    """-> {"podcast": validated script or None, "error": reason (only when None), "ungrounded": n,
+    "read": [url read], "blocked": [url the guardrail withheld]}."""
     llm = llm or client()
     by_url = {it["url"]: it for it in items}
-    state = {"reads": 0, "submits": 0, "podcast": None, "texts": {}, "ungrounded": 0, "attempts": []}
+    state = {"reads": 0, "submits": 0, "podcast": None, "texts": {}, "ungrounded": 0, "attempts": [], "blocked": []}
 
     def sources():
         return {u: "\n".join(filter(None, (it["title"], it.get("summary"), state["texts"].get(u)))) for u, it in by_url.items()}
@@ -387,7 +388,11 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
         if state["reads"] >= MAX_PODCAST_READS:
             raise ToolFail(f"read limit of {MAX_PODCAST_READS} reached, write from what you have")
         state["reads"] += 1
-        state["texts"][url] = read_text(llm, url)
+        try:
+            state["texts"][url] = read_text(llm, url)
+        except Withheld:
+            state["blocked"].append(url)
+            raise
         return wrap(url, state["texts"][url])
 
     def submit_podcast(intro, segments, outro=""):
@@ -441,7 +446,8 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
         error = None if state["podcast"] else "the agent finished without submitting a valid podcast"
     except AgentError as e:
         error = str(e)
-    out = {"podcast": None if error else state["podcast"], "ungrounded": state["ungrounded"], "attempts": state["attempts"]}
+    out = {"podcast": None if error else state["podcast"], "ungrounded": state["ungrounded"], "attempts": state["attempts"],
+           "read": list(state["texts"]), "blocked": list(dict.fromkeys(state["blocked"]))}  # fmt: skip
     return {**out, "error": error} if error else out
 
 

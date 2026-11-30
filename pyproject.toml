@@ -41,6 +41,7 @@ ignore = ["E501"]  # the formatter owns line length; long strings stay readable
 python_version = "3.13"
 ignore_missing_imports = true
 files = ["quickread", "main.py", "evals", "qa"]
+explicit_package_bases = true  # evals/ has no __init__.py; live.py imports its siblings as evals.*
 
 [tool.ruff.lint.isort]
 combine-as-imports = true

@@ -15,10 +15,19 @@ Response (no valid digest): `{"digest": null, "error": "..."}`
 
 Both digest responses also carry `"blocked": [url]` and `"ungrounded": n` (guardrail, specs/007-bedrock-guardrails).
 
+## Podcast agent
+
+Request: `{"agent": "podcast", "items": [digest items with "topic"], "topics": [...]}` (specs/008-podcast-deep-dive).
+Response: `{"podcast": {...} | null, "error": "..." (only when null), "ungrounded": n, "attempts": [...],
+"read": [url read in full], "blocked": [url the guardrail withheld]}`.
+
 ## Topics agent
 
 Request: `{"agent": "topics", "message": "no more crypto"}` (the AgentCore session id carries the
 conversation).
 Response: `{"reply": "..."}`
 
-Errors in either agent return `{"error": "..."}` with no stack trace.
+Errors in any agent return `{"error": "..."}` with no stack trace.
+
+Every response also carries `"usage": {"tokens": {model: {"in", "out"}}, "guardrail_units": {kind: n}, "cost_usd": x}`:
+what that request spent (specs/017-pr-agent-stacks; `quickread/metering.py`).

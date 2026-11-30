@@ -4,26 +4,32 @@ import logging
 
 from bedrock_agentcore import BedrockAgentCoreApp
 
-from quickread import agents
+from quickread import agents, metering
 
 app = BedrockAgentCoreApp()
 log = logging.getLogger("quickread")
 
 
-def handle(payload, session_id):
+def handle(payload, session_id, llm=None):
+    """One request -> the agent's answer plus `usage` (tokens and guardrail units it spent; specs/017-pr-agent-stacks)."""
     if not isinstance(payload, dict):
         return {"error": "payload must be a JSON object"}
+    llm = llm or metering.Metered(agents.client())
+    return {**route(payload, session_id, llm), "usage": llm.usage()}
+
+
+def route(payload, session_id, llm):
     try:
         if payload.get("agent") == "digest":
             if not isinstance(payload.get("candidates"), list) or not isinstance(payload.get("topics"), list):
                 return {"error": "digest needs 'candidates' and 'topics' lists"}
-            return agents.run_digest_agent(payload["candidates"], payload["topics"], session_id=session_id)
+            return agents.run_digest_agent(payload["candidates"], payload["topics"], llm, session_id=session_id)
         if payload.get("agent") == "podcast":
             if not isinstance(payload.get("items"), list) or not isinstance(payload.get("topics"), list):
                 return {"error": "podcast needs 'items' and 'topics' lists"}
-            return agents.run_podcast_agent(payload["items"], payload["topics"], session_id=session_id)
+            return agents.run_podcast_agent(payload["items"], payload["topics"], llm, session_id=session_id)
         if payload.get("agent") == "topics":
-            return {"reply": agents.run_topics_agent(payload.get("message"), session_id or "default")}
+            return {"reply": agents.run_topics_agent(payload.get("message"), session_id or "default", llm)}
         return {"error": "unknown agent"}
     except Exception as e:  # noqa: BLE001 - callers get a short reason, details go to the log
         log.exception("agent failed")

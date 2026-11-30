@@ -12,12 +12,12 @@ output "daily_function" {
 }
 
 output "agent_runtime_arn" {
-  value = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn
+  value = module.agents.runtime_arn
 }
 
 output "guardrail_id" {
   description = "GUARDRAIL_ID for make eval-live (specs/007-bedrock-guardrails/quickstart.md)"
-  value       = aws_bedrock_guardrail.agents.guardrail_id
+  value       = module.agents.guardrail_id
 }
 
 output "resource_group_url" {

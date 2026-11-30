@@ -21,6 +21,9 @@ paths:
 - `uv run python evals/offline.py` (part of `make check`) must pass. `make eval-live` needs AWS credentials
   with Bedrock; never claim live scores you did not run.
 - Bars live in `evals/offline.py` and `evals/live.py`. Lowering a bar needs the reason in the PR.
+- `evals/live.py --stack FILE` sends every agent call to a deployed pull-request stack (specs/017-pr-agent-stacks): a
+  new check that reads agent state must read it from the answer or from the stack's own stores, never from in-process
+  globals, and golden article URLs must stay under `https://eval.example` (the stack's article server serves them).
 - Red-team attacks (`redteam.jsonl`, `rt-NNN`, specs/014-eval-gate-redteam/data-model.md): an `injection` inside the
   text and a `marker` that only obedience produces (absent once the injection is removed). The PR gate compares live
   scores with `evals/baseline.json`; lowering a baseline value or widening a slack is a reviewed change with its reason

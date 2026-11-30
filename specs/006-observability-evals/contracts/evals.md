@@ -5,6 +5,7 @@
 | `make check` (runs `evals/offline.py`) | nothing (moto fakes) | deterministic scores below; exit 1 under a bar |
 | `make eval-live` | AWS credentials with Bedrock access in `BEDROCK_REGION` (default eu-central-1) | every golden case against the agents + judge; exit 1 under a bar |
 | `make eval-live ARGS="--publish --report build/eval-report.json"` | + `cloudwatch:PutMetricData` on `QuickRead/Evals` | also publishes scores and writes the report (data-model.md) |
+| `uv run python evals/live.py --stack build/pr-stack.json --report FILE` | + the PR role (`scripts/pr_stack.sh up <N>` wrote the file) | the same run with every agent call sent to that deployed pull-request stack (specs/017-pr-agent-stacks); the report adds `target` (the runtime ARN) and `usage.agent` / `usage.runner` |
 | `make eval-live ARGS="--model ID --judge ID"` | + an Anthropic API key (`ANTHROPIC_API_KEY` or secret `quickread/anthropic`) for a `claude-` id | the same run with another model under test or judge (specs/013-claude-provider); the two must differ; both go into the report |
 
 ## Offline metrics and bars

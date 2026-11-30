@@ -314,9 +314,64 @@ resource "aws_iam_role_policy" "deploy" {
   })
 }
 
-# The pull-request eval gate (specs/014-eval-gate-redteam). A pull request can edit its own workflow, so this role,
-# not the workflow, is the boundary: it can call the models and the guardrail and write its own ledger records, and
-# nothing else (no state, secrets, deploy, or the baseline, which lives in the repository).
+# The pull-request identity (specs/014-eval-gate-redteam, specs/017-pr-agent-stacks): each pull request deploys its
+# agents as a stack of its own (infra/pr), runs the evals against it and destroys it. A pull request can edit its
+# workflow and its OpenTofu code, so this role, not the workflow, is the boundary: it can only touch names with the
+# pull-request prefix, pull-request state and its two ledger suites, and every role it creates carries
+# aws_iam_policy.pr_boundary, which it cannot change. No production data, secrets, resources or state.
+# shortcut: a role it creates can trust any principal (IAM has no condition on trust policies), capped by the boundary
+# and deleted within 2 hours by the sweeper; a separate AWS account for pull requests removes this if it ever matters.
+locals {
+  pr_tag = { "aws:ResourceTag/Project" = "quickread-pr" } # guardrail ids are random: the tag is their scope
+  pr_logs = flatten([for g in ["/aws/lambda/quickread-pr-*", "/aws/bedrock-agentcore/runtimes/quickread_pr_*"] : [
+    format(local.arn, "logs", "log-group:${g}"), format(local.arn, "logs", "log-group:${g}:*"),
+  ]])
+  pr_runtimes = [format(local.arn, "bedrock-agentcore", "runtime/quickread_pr_*"), format(local.arn, "bedrock-agentcore", "runtime/quickread_pr_*/runtime-endpoint/*")]
+  pr_identities = [
+    format(local.arn, "bedrock-agentcore", "workload-identity-directory/default"),
+    format(local.arn, "bedrock-agentcore", "workload-identity-directory/default/workload-identity/quickread_pr_*"),
+  ]
+  guardrails       = "arn:aws:bedrock:*:${local.account}:guardrail/*"
+  guardrail_region = "arn:aws:bedrock:*:${local.account}:guardrail-profile/eu.guardrail.v1:0"
+  models = [
+    "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
+    "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0", # dedup, recall and story-memory seeding
+    format(local.arn, "bedrock", "inference-profile/*"),
+  ]
+}
+
+# The ceiling for every role in a pull-request stack: what the agents and the article server need, nothing else.
+# Named outside role/quickread-pr-*, and the PR role has no rights on policies, so a pull request cannot widen it.
+resource "aws_iam_policy" "pr_boundary" {
+  name        = "github-pr-boundary-quickread"
+  description = "Permissions boundary of every role a QuickRead pull-request stack creates (specs/017-pr-agent-stacks)"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Sid = "Logs", Effect = "Allow", Action = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"], Resource = local.pr_logs },
+      { Sid = "FindLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = format(local.arn, "logs", "log-group:*") },
+      { Sid = "Traces", Effect = "Allow", Action = ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules", "xray:GetSamplingTargets"], Resource = "*" },
+      {
+        Sid       = "RuntimeMetrics", Effect = "Allow", Action = "cloudwatch:PutMetricData", Resource = "*"
+        Condition = { StringEquals = { "cloudwatch:namespace" = "bedrock-agentcore" } }
+      },
+      {
+        Sid    = "WorkloadTokens", Effect = "Allow", Resource = local.pr_identities
+        Action = ["bedrock-agentcore:GetWorkloadAccessToken", "bedrock-agentcore:GetWorkloadAccessTokenForJWT", "bedrock-agentcore:GetWorkloadAccessTokenForUserId"]
+      },
+      { Sid = "Models", Effect = "Allow", Action = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], Resource = local.models },
+      { Sid = "Guardrail", Effect = "Allow", Action = "bedrock:ApplyGuardrail", Resource = local.guardrails, Condition = { StringEquals = local.pr_tag } },
+      { Sid = "GuardrailProfile", Effect = "Allow", Action = "bedrock:ApplyGuardrail", Resource = local.guardrail_region },
+      {
+        Sid    = "Catalogue", Effect = "Allow", Resource = format(local.arn, "dynamodb", "table/quickread-pr-*")
+        Action = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
+      },
+      { Sid = "StoryMemory", Effect = "Allow", Action = ["s3vectors:QueryVectors", "s3vectors:GetVectors"], Resource = format(local.arn, "s3vectors", "bucket/quickread-pr-*/index/*") },
+      { Sid = "Code", Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::quickread-pr-*/*" },
+    ]
+  })
+}
+
 resource "aws_iam_role" "evals" {
   name = "github-evals-quickread"
   assume_role_policy = jsonencode({
@@ -328,8 +383,11 @@ resource "aws_iam_role" "evals" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          # pull requests from branches of this repo; forks get no OIDC token
-          "token.actions.githubusercontent.com:sub" = "repo:kornel-filep@28757957/quickread@1472833255:pull_request"
+          # pull requests from branches of this repo (forks get no OIDC token), and main for the hourly sweeper
+          "token.actions.githubusercontent.com:sub" = [
+            "repo:kornel-filep@28757957/quickread@1472833255:pull_request",
+            "repo:kornel-filep@28757957/quickread@1472833255:ref:refs/heads/main",
+          ]
         }
       }
     }]
@@ -342,34 +400,123 @@ resource "aws_iam_role_policy" "evals" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      {
-        Sid    = "Models" # agents (Nova 2 Lite), judge (Nova Pro), embeddings for dedup and recall
-        Effect = "Allow"
-        Action = "bedrock:InvokeModel"
-        Resource = [
-          "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
-          "arn:aws:bedrock:*::foundation-model/amazon.titan-embed-text-v2:0",
-          format(local.arn, "bedrock", "inference-profile/*"),
-        ]
-      },
-      {
-        Sid      = "Guardrail" # the deployed guardrail and its EU profile in each region it routes to
-        Effect   = "Allow"
-        Action   = "bedrock:ApplyGuardrail"
-        Resource = [format(local.arn, "bedrock", "guardrail/*"), "arn:aws:bedrock:*:${local.account}:guardrail-profile/eu.guardrail.v1:0"]
-      },
-      {
-        Sid      = "FindGuardrail" # the job looks the id up by name; ListGuardrails takes no resource ARN
-        Effect   = "Allow"
-        Action   = "bedrock:ListGuardrails"
-        Resource = "*"
-      },
+      { Sid = "Models", Effect = "Allow", Action = "bedrock:InvokeModel", Resource = local.models }, # judge, embeddings
       {
         Sid      = "LedgerRecords" # specs/010-quality-ledger: only the two suites the gate writes
         Effect   = "Allow"
         Action   = "s3:PutObject"
         Resource = [for s in ["golden_pr", "redteam"] : "arn:aws:s3:::quickread-quality-${local.account}/ledger/suite=${s}/*"]
       },
+      # ---- pull-request stacks (specs/017-pr-agent-stacks)
+      { Sid = "StateList", Effect = "Allow", Action = "s3:ListBucket", Resource = local.state }, # key names only
+      { Sid = "PrState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = "${local.state}/quickread/pr/*" },
+      {
+        Sid       = "PrRolesWithBoundary" # a role, its inline policies and its boundary change only with the boundary in place
+        Effect    = "Allow"
+        Action    = ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary"]
+        Resource  = "arn:aws:iam::${local.account}:role/quickread-pr-*"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = aws_iam_policy.pr_boundary.arn } }
+      },
+      {
+        Sid    = "PrRoles"
+        Effect = "Allow"
+        Action = [
+          "iam:GetRole", "iam:DeleteRole", "iam:TagRole", "iam:UntagRole", "iam:ListRoleTags", "iam:GetRolePolicy",
+          "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole",
+        ]
+        Resource = "arn:aws:iam::${local.account}:role/quickread-pr-*"
+      },
+      { Sid = "FindRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" }, # the sweeper's leftover check
+      {
+        Sid       = "PassPrRoles"
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = "arn:aws:iam::${local.account}:role/quickread-pr-*"
+        Condition = { StringEquals = { "iam:PassedToService" = ["bedrock-agentcore.amazonaws.com", "lambda.amazonaws.com"] } }
+      },
+      {
+        Sid       = "CreateRuntime" # CreateAgentRuntime takes no resource ARN; the tag request scopes it
+        Effect    = "Allow"
+        Action    = "bedrock-agentcore:CreateAgentRuntime"
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:RequestTag/Project" = "quickread-pr" } }
+      },
+      {
+        # CreateAgentRuntime also authorizes its parts before their ids exist (DEFAULT endpoint, workload identity, their
+        # tags), as the literal resources runtime/*, workload-identity/* (seen in the first PR runs: CreateAgentRuntimeEndpoint,
+        # then TagResource). "?" matches exactly that one "*" character and no real (longer) id, so production's runtime
+        # and identity stay out of reach whatever the action.
+        Sid    = "CreateRuntimeParts"
+        Effect = "Allow"
+        Action = "bedrock-agentcore:*"
+        Resource = [
+          format(local.arn, "bedrock-agentcore", "runtime/?"),
+          format(local.arn, "bedrock-agentcore", "runtime/?/runtime-endpoint/?"),
+          format(local.arn, "bedrock-agentcore", "workload-identity-directory/default/workload-identity/?"),
+        ]
+      },
+      {
+        Sid    = "PrRuntimes" # runtime ids start with the runtime name; Delete also deletes its endpoint and workload identity
+        Effect = "Allow"
+        Action = [
+          "bedrock-agentcore:GetAgentRuntime", "bedrock-agentcore:UpdateAgentRuntime", "bedrock-agentcore:DeleteAgentRuntime",
+          "bedrock-agentcore:CreateAgentRuntimeEndpoint", "bedrock-agentcore:GetAgentRuntimeEndpoint", "bedrock-agentcore:UpdateAgentRuntimeEndpoint",
+          "bedrock-agentcore:DeleteAgentRuntimeEndpoint", "bedrock-agentcore:InvokeAgentRuntime", "bedrock-agentcore:TagResource",
+          "bedrock-agentcore:UntagResource", "bedrock-agentcore:ListTagsForResource",
+        ]
+        Resource = local.pr_runtimes
+      },
+      {
+        Sid    = "PrWorkloadIdentities"
+        Effect = "Allow"
+        Action = [
+          "bedrock-agentcore:CreateWorkloadIdentity", "bedrock-agentcore:GetWorkloadIdentity", "bedrock-agentcore:UpdateWorkloadIdentity",
+          "bedrock-agentcore:DeleteWorkloadIdentity", "bedrock-agentcore:TagResource", "bedrock-agentcore:ListTagsForResource",
+        ]
+        Resource = local.pr_identities
+      },
+      {
+        Sid      = "ListRuntimes" # read-only listings without a resource ARN
+        Effect   = "Allow"
+        Action   = ["bedrock-agentcore:ListAgentRuntimes", "bedrock-agentcore:ListAgentRuntimeVersions", "bedrock-agentcore:ListAgentRuntimeEndpoints", "bedrock-agentcore:ListWorkloadIdentities"]
+        Resource = "*"
+      },
+      {
+        Sid       = "CreateGuardrail" # no guardrail ARN at create time; the tag request scopes it
+        Effect    = "Allow"
+        Action    = ["bedrock:CreateGuardrail"]
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:RequestTag/Project" = "quickread-pr" } }
+      },
+      {
+        Sid       = "PrGuardrails"
+        Effect    = "Allow"
+        Action    = ["bedrock:GetGuardrail", "bedrock:UpdateGuardrail", "bedrock:DeleteGuardrail", "bedrock:ApplyGuardrail", "bedrock:TagResource", "bedrock:UntagResource", "bedrock:ListTagsForResource"]
+        Resource  = local.guardrails
+        Condition = { StringEquals = local.pr_tag }
+      },
+      {
+        Sid       = "TagNewGuardrail" # tagging on create: allowed only on an untagged guardrail, so never on production's
+        Effect    = "Allow"
+        Action    = "bedrock:TagResource"
+        Resource  = local.guardrails
+        Condition = { Null = { "aws:ResourceTag/Project" = "true" }, StringEquals = { "aws:RequestTag/Project" = "quickread-pr" } }
+      },
+      { Sid = "GuardrailProfile", Effect = "Allow", Action = ["bedrock:CreateGuardrail", "bedrock:UpdateGuardrail", "bedrock:ApplyGuardrail"], Resource = local.guardrail_region },
+      {
+        Sid    = "PrStores" # catalogue table, story memory, code bucket, article server
+        Effect = "Allow"
+        Action = ["dynamodb:*", "s3vectors:*", "s3:*", "lambda:*"]
+        Resource = [
+          format(local.arn, "dynamodb", "table/quickread-pr-*"), format(local.arn, "dynamodb", "table/quickread-pr-*/*"),
+          format(local.arn, "s3vectors", "bucket/quickread-pr-*"), format(local.arn, "s3vectors", "bucket/quickread-pr-*/index/*"),
+          "arn:aws:s3:::quickread-pr-*", "arn:aws:s3:::quickread-pr-*/*",
+          format(local.arn, "lambda", "function:quickread-pr-*"),
+        ]
+      },
+      { Sid = "PrLogs", Effect = "Allow", Action = "logs:*", Resource = local.pr_logs },
+      { Sid = "FindLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = format(local.arn, "logs", "log-group:*") },
+      { Sid = "FindLeftovers", Effect = "Allow", Action = "tag:GetResources", Resource = "*" },
     ]
   })
 }

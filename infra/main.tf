@@ -118,42 +118,6 @@ resource "aws_s3_object" "agent_code" {
   depends_on  = [aws_s3_bucket_versioning.code]
 }
 
-# ---------------------------------------------------------------- Bedrock guardrail (specs/007-bedrock-guardrails)
-
-# The agents call it through ApplyGuardrail: prompt-attack screening of feed text, read articles and chat messages
-# before the model sees them, and contextual grounding of each summary against its article. No PII, topic, word or
-# harmful-content filters (owner's choice).
-resource "aws_bedrock_guardrail" "agents" {
-  region                    = var.bedrock_region # ApplyGuardrail goes to the endpoint the agents already call
-  name                      = "quickread"
-  description               = "QuickRead agents: prompt attacks in untrusted text, grounding of summaries"
-  blocked_input_messaging   = "Held back: this text contains instructions aimed at AI."
-  blocked_outputs_messaging = "Held back: this summary is not supported by its article."
-
-  content_policy_config {
-    filters_config {
-      type            = "PROMPT_ATTACK"
-      input_strength  = "HIGH"
-      output_strength = "NONE" # input-only filter
-    }
-    tier_config {
-      tier_name = "STANDARD" # more robust prompt-attack detection than CLASSIC; needs the cross-region profile
-    }
-  }
-
-  contextual_grounding_policy_config {
-    filters_config {
-      type      = "GROUNDING"
-      threshold = 0.7 # AWS's suggested start; tune with make eval-live (grounding rows)
-    }
-  }
-
-  cross_region_config {
-    # EU geography: eu-central-1 routes to eu-central-1, eu-west-1, eu-west-3, eu-north-1; no extra cost
-    guardrail_profile_identifier = "arn:aws:bedrock:${var.bedrock_region}:${local.account}:guardrail-profile/eu.guardrail.v1:0"
-  }
-}
-
 # ---------------------------------------------------------------- audio digest (specs/007-polly-audio-digest)
 
 # Polly writes one MP3 per digest here, and the daily run its article pictures (images/, specs/012-article-pictures);
@@ -170,135 +134,40 @@ resource "aws_s3_bucket_public_access_block" "audio" {
   restrict_public_buckets = true
 }
 
-# ---------------------------------------------------------------- AgentCore Runtime (digest + topics agents)
+# ---------------------------------------------------------------- agents: AgentCore Runtime + guardrail
 
-data "aws_iam_policy_document" "agent_trust" {
-  statement {
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["bedrock-agentcore.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [local.account]
-    }
-    condition {
-      test     = "ArnLike"
-      variable = "aws:SourceArn"
-      values   = ["${format(local.arn_pfx, "bedrock-agentcore")}:*"]
-    }
-  }
+# The digest, podcast and topics agents (main.py). Pull-request stacks deploy the same module (specs/017-pr-agent-stacks).
+module "agents" {
+  source               = "./modules/agents"
+  runtime_name         = "quickread_agents"
+  role_name            = "quickread-agent"
+  guardrail_name       = "quickread"
+  model_id             = var.model_id
+  bedrock_region       = var.bedrock_region
+  table                = { name = aws_dynamodb_table.main.name, arn = aws_dynamodb_table.main.arn }
+  memory               = { bucket = aws_s3vectors_vector_bucket.memory.vector_bucket_name, index_arn = aws_s3vectors_index.stories.index_arn }
+  code                 = { bucket = aws_s3_bucket.code.id, bucket_arn = aws_s3_bucket.code.arn, key = aws_s3_object.agent_code.key, version_id = aws_s3_object.agent_code.version_id }
+  anthropic_secret_arn = aws_secretsmanager_secret.anthropic.arn
 }
 
-data "aws_iam_policy_document" "agent" {
-  statement {
-    actions   = ["logs:CreateLogGroup", "logs:DescribeLogStreams", "logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${format(local.arn_pfx, "logs")}:log-group:/aws/bedrock-agentcore/runtimes/*"]
-  }
-  statement {
-    actions   = ["logs:DescribeLogGroups"]
-    resources = ["${format(local.arn_pfx, "logs")}:log-group:*"]
-  }
-  statement {
-    actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords", "xray:GetSamplingRules", "xray:GetSamplingTargets"]
-    resources = ["*"]
-  }
-  statement {
-    actions   = ["cloudwatch:PutMetricData"]
-    resources = ["*"]
-    condition {
-      test     = "StringEquals"
-      variable = "cloudwatch:namespace"
-      values   = ["bedrock-agentcore"]
-    }
-  }
-  statement {
-    actions = ["bedrock-agentcore:GetWorkloadAccessToken", "bedrock-agentcore:GetWorkloadAccessTokenForJWT", "bedrock-agentcore:GetWorkloadAccessTokenForUserId"]
-    resources = [
-      "${format(local.arn_pfx, "bedrock-agentcore")}:workload-identity-directory/default",
-      "${format(local.arn_pfx, "bedrock-agentcore")}:workload-identity-directory/default/workload-identity/quickread_agents-*",
-    ]
-  }
-  statement {
-    actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
-    resources = [
-      "arn:aws:bedrock:*::foundation-model/anthropic.*",
-      "arn:aws:bedrock:*::foundation-model/amazon.nova-*",
-      "${format(local.arn_pfx, "bedrock")}:inference-profile/*",
-      local.embed_model,
-    ]
-  }
-  statement {
-    # the Anthropic API key, read only when MODEL_ID is a claude- id (specs/013-claude-provider)
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.anthropic.arn]
-  }
-  statement {
-    # topics agent: search_news reads the story memory (GetVectors is needed for metadata and filters)
-    actions   = ["s3vectors:QueryVectors", "s3vectors:GetVectors"]
-    resources = [aws_s3vectors_index.stories.index_arn]
-  }
-  statement {
-    # the guardrail, and its EU profile in each region it routes to
-    actions   = ["bedrock:ApplyGuardrail"]
-    resources = [aws_bedrock_guardrail.agents.guardrail_arn, "arn:aws:bedrock:*:${local.account}:guardrail-profile/eu.guardrail.v1:0"]
-  }
-  statement {
-    actions   = ["s3:GetObject", "s3:GetObjectVersion"]
-    resources = ["${aws_s3_bucket.code.arn}/*"]
-  }
-  statement {
-    # topics agent: read and change the catalogue (topics + history)
-    actions   = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
-    resources = [aws_dynamodb_table.main.arn]
-  }
+moved {
+  from = aws_bedrock_guardrail.agents
+  to   = module.agents.aws_bedrock_guardrail.agents
 }
 
-resource "aws_iam_role" "agent" {
-  name               = "quickread-agent"
-  assume_role_policy = data.aws_iam_policy_document.agent_trust.json
+moved {
+  from = aws_iam_role.agent
+  to   = module.agents.aws_iam_role.agent
 }
 
-resource "aws_iam_role_policy" "agent" {
-  role   = aws_iam_role.agent.id
-  policy = data.aws_iam_policy_document.agent.json
+moved {
+  from = aws_iam_role_policy.agent
+  to   = module.agents.aws_iam_role_policy.agent
 }
 
-resource "aws_bedrockagentcore_agent_runtime" "agents" {
-  agent_runtime_name = "quickread_agents"
-  role_arn           = aws_iam_role.agent.arn
-
-  agent_runtime_artifact {
-    code_configuration {
-      entry_point = ["opentelemetry-instrument", "main.py"] # ADOT: spans, logs and Bedrock GenAI spans to AgentCore Observability
-      runtime     = "PYTHON_3_13"
-      code {
-        s3 {
-          bucket     = aws_s3_bucket.code.id
-          prefix     = aws_s3_object.agent_code.key
-          version_id = aws_s3_object.agent_code.version_id
-        }
-      }
-    }
-  }
-
-  network_configuration {
-    network_mode = "PUBLIC"
-  }
-
-  environment_variables = {
-    TABLE_NAME     = aws_dynamodb_table.main.name
-    MODEL_ID       = var.model_id
-    BEDROCK_REGION = var.bedrock_region
-    MEMORY_BUCKET  = aws_s3vectors_vector_bucket.memory.vector_bucket_name
-    GUARDRAIL_ID   = aws_bedrock_guardrail.agents.guardrail_id
-    # shortcut: the working draft, i.e. what tofu last applied; publish numbered versions if rollbacks are ever needed
-    GUARDRAIL_VERSION = aws_bedrock_guardrail.agents.version
-  }
-
-  depends_on = [aws_iam_role_policy.agent]
+moved {
+  from = aws_bedrockagentcore_agent_runtime.agents
+  to   = module.agents.aws_bedrockagentcore_agent_runtime.agents
 }
 
 # ---------------------------------------------------------------- Lambdas
@@ -316,7 +185,7 @@ data "aws_iam_policy_document" "lambda_trust" {
 locals {
   invoke_runtime = {
     actions   = ["bedrock-agentcore:InvokeAgentRuntime"]
-    resources = [aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn, "${aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn}/*"]
+    resources = [module.agents.runtime_arn, "${module.agents.runtime_arn}/*"]
   }
   functions = {
     daily = {
@@ -473,7 +342,7 @@ resource "aws_lambda_function" "fn" {
   environment {
     variables = merge(each.value.env, {
       TABLE_NAME              = aws_dynamodb_table.main.name
-      AGENT_RUNTIME_ARN       = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_arn
+      AGENT_RUNTIME_ARN       = module.agents.runtime_arn
       AWS_LAMBDA_EXEC_WRAPPER = "/opt/otel-instrument"
       # quality ledger: where records go and the version tags they carry (specs/010-quality-ledger)
       LEDGER_BUCKET = aws_s3_bucket.ledger.id
