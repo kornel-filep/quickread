@@ -15,6 +15,7 @@ from quickread import ledger
         ("item 2: url is not one of the candidates", "unknown_story"),
         ("segment 1: another segment already covers this story", "duplicate"),
         ("item 3: matches non-interest 'Crypto'", "non_interest"),
+        ("only 2 picks: pick at least 5 of today's 40 candidates (aim for 8-12, …)", "too_few"),
         ("do not read links aloud: remove every URL", "link"),
         ("segment 0: script must be 150-3000 characters", "length"),
         ("segments must be a list of 2-3 entries, one story each", "shape"),
