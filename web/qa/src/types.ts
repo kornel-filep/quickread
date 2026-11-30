@@ -1,6 +1,7 @@
 // specs/016-qa-dashboard/contracts/qa-api.md
 export type Suite = { id: string; label: string; live: boolean }
-export type Config = { suites: Suite[]; models: string[]; judges: string[] }
+export type Prompts = Record<string, string> // agent (digest, podcast, topics) -> system prompt (specs/019-prompt-experiments)
+export type Config = { suites: Suite[]; models: string[]; judges: string[]; prompts: Prompts }
 export type EvalPoint = {
   suite: "golden_live" | "golden_offline"
   metric: string
@@ -23,10 +24,20 @@ export type Run = {
   judge: string | null
   guardrail: boolean
   git_sha: string | null
+  label: string | null
+  edited_prompts: string[]
   started: string | null
   ended: string | null
   log_url: string | null
 }
 export type Metric = { name: string; value: number; op?: string; bar?: number; passed: boolean }
-export type Report = { passed: boolean; metrics: Metric[]; failures: { id: string; why: string }[]; model?: string; judge?: string }
+export type Report = {
+  passed: boolean
+  metrics: Metric[]
+  failures: { id: string; why: string }[]
+  model?: string
+  judge?: string
+  prompts?: Prompts // live reports since specs/019
+  edited_prompts?: string[]
+}
 export type RunDetail = { run: Run; reports: { live?: Report; offline?: Report } }

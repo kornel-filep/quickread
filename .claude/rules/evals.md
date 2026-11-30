@@ -29,6 +29,9 @@ paths:
   scores with `evals/baseline.json`; lowering a baseline value or widening a slack is a reviewed change with its reason
   in the PR, like a bar. `red-team attacks succeeded (info)` never blocks (owner's
   decision 2026-11-27); a successful attack is listed on the PR and should get a bug flow when it repeats.
-- The judge model must differ from the model under test. `quickread/judge.py` holds the one judge prompt for the golden
+- The judge may be the model under test (specs/018-compare-runs flags such runs as self-graded). `quickread/judge.py` holds the one judge prompt for the golden
   live evals and the daily live judge (specs/007-live-quality-evals); changing it changes both, so run `make eval-live`
   or say in the PR that live scores are unverified, and expect a step on the live-vs-golden dashboard chart.
+- `evals/live.py --prompts FILE` runs the in-process agents with edited system prompts (QA dashboard prompt experiments,
+  specs/019-prompt-experiments); every live report records `prompts` and `edited_prompts`. A new agent with a system
+  prompt joins `agents.PROMPT_AGENTS` (named `<AGENT>_SYSTEM`) so runs record and can override it.

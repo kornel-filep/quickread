@@ -107,8 +107,11 @@ def write(suite, day, records, source="live", key=None):
 
 
 def from_report(report):
-    """An eval report (evals/live.py report(), evals/offline.py --report) -> records: one per metric, one per failure."""
+    """An eval report (evals/live.py report(), evals/offline.py --report) -> records: one per metric, one per failure.
+    A live report's agent prompts become one fingerprint on every record (specs/019-prompt-experiments)."""
     tags = {"model_id": report.get("model"), "judge_model": report.get("judge")}
+    if report.get("prompts"):
+        tags["prompt_hash"] = prompt_hash(json.dumps(report["prompts"], sort_keys=True))
     rows = [
         {"subject": m["name"], "score": m["value"], "passed": m["passed"], **tags}
         | ({"detail": f"baseline {m['baseline']} delta {m['delta']} {m['verdict']}"} if "verdict" in m else {})  # gate

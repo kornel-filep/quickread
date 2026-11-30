@@ -6,10 +6,17 @@ it used: a pull-request eval run against a deployed agent adds those up (specs/0
 
 import threading
 
-# Estimate only: on-demand list prices checked 2026-11-27 (aws.amazon.com/bedrock/pricing). USD per million tokens
-# (input, output), matched by substring of the model id; guardrail USD per 1,000 text units. Embeddings and Claude runs
-# (they go through quickread/claude.py, specs/013-claude-provider) are not metered.
-PRICES = {"nova-2-lite": (0.33, 2.75), "nova-pro": (0.80, 3.20)}
+# Estimate only: on-demand list prices, USD per million tokens (input, output), matched by substring of the model id;
+# guardrail USD per 1,000 text units. Bedrock checked 2026-11-27 (aws.amazon.com/bedrock/pricing); Claude on the
+# Anthropic API checked 2026-11-30 (output includes thinking tokens; specs/019-prompt-experiments). Embeddings are not
+# metered.
+PRICES = {
+    "nova-2-lite": (0.33, 2.75),
+    "nova-pro": (0.80, 3.20),
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-opus-5-5": (4.00, 20.00),
+}
 GUARDRAIL_PRICES = {"contentPolicyUnits": 0.15, "contextualGroundingPolicyUnits": 0.10}
 
 

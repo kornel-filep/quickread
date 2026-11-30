@@ -3,16 +3,18 @@ import { useContext, useState } from "react"
 
 import { api, SignedOut, SignedOutContext, useData } from "@/api"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { Textarea } from "@/components/ui/textarea"
 
 import { MAX_RUNS } from "./Compare"
-import { StatusBadge, when } from "./Run"
-import type { Config, Run } from "./types"
+import { agentName, StatusBadge, when } from "./Run"
+import type { Config, Prompts, Run } from "./types"
 
 function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) => void }) {
   const signedOut = useContext(SignedOutContext)
@@ -20,17 +22,27 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
   const [model, setModel] = useState(config.models[0] ?? "")
   const [judge, setJudge] = useState(config.judges[0] ?? "")
   const [guardrail, setGuardrail] = useState(false)
+  const [prompts, setPrompts] = useState<Prompts>(config.prompts)
+  const [label, setLabel] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const toggle = (id: string) => setSuites((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
   const guarded = guardrail || suites.includes("guardrail") // the guardrail scores need the guardrail on
+  const edited = Object.keys(config.prompts).filter((a) => prompts[a] !== config.prompts[a]) // only these are sent
 
   async function start(e: React.FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError("")
     try {
-      const { run } = await api<{ run: Run }>("runs", { suites, model, judge, guardrail: guarded })
+      const { run } = await api<{ run: Run }>("runs", {
+        suites,
+        model,
+        judge,
+        guardrail: guarded,
+        ...(label.trim() ? { label: label.trim() } : {}),
+        ...(edited.length ? { prompts: Object.fromEntries(edited.map((a) => [a, prompts[a]])) } : {}),
+      })
       onStarted(run)
     } catch (err) {
       if (err instanceof SignedOut) signedOut()
@@ -91,6 +103,52 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
             />
             Run the agents behind the Bedrock guardrail
           </label>
+          <fieldset className="grid gap-2">
+            <legend className="mb-1 text-sm font-medium">Agent prompts</legend>
+            <p className="text-xs text-muted-foreground">
+              Start from the deployed prompts and edit any of them. Edits apply to this run only; production never changes.
+            </p>
+            {Object.keys(config.prompts).map((a) => {
+              const changed = prompts[a] !== config.prompts[a]
+              return (
+                <details key={a} className="rounded-lg border">
+                  <summary className="flex cursor-pointer items-center gap-2 p-3 text-sm">
+                    {agentName(a)}
+                    {changed && <Badge variant="secondary">edited</Badge>}
+                  </summary>
+                  <div className="grid gap-2 border-t p-3">
+                    <Textarea
+                      aria-label={`${agentName(a)} prompt`}
+                      value={prompts[a]}
+                      onChange={(e) => setPrompts((p) => ({ ...p, [a]: e.target.value }))}
+                      className="max-h-96 font-mono text-xs md:text-xs"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="w-fit"
+                      disabled={!changed}
+                      onClick={() => setPrompts((p) => ({ ...p, [a]: config.prompts[a] }))}
+                    >
+                      Reset to production
+                    </Button>
+                  </div>
+                </details>
+              )
+            })}
+          </fieldset>
+          <div className="grid gap-1.5 sm:max-w-md">
+            <Label htmlFor="label">Label (optional)</Label>
+            <input
+              id="label"
+              maxLength={80}
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="e.g. digest without the read limit"
+              className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+            />
+          </div>
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
@@ -157,7 +215,9 @@ export default function Runs({ go }: { go: (path: string) => void }) {
                 className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-3 pr-3"
               >
                 <StatusBadge status={r.status} />
+                {r.label && <span className="font-semibold">{r.label}</span>}
                 <span className="font-medium">{r.suites.join(", ")}</span>
+                {r.edited_prompts.length > 0 && <Badge variant="secondary">edited: {r.edited_prompts.join(", ")}</Badge>}
                 <span className="text-muted-foreground">
                   {r.model} · judge {r.judge}
                   {r.guardrail ? " · guardrail" : ""}

@@ -7,7 +7,7 @@ import boto3
 import pytest
 from conftest import FakeLLM, text, tool
 
-from quickread import agents, claude, judge
+from quickread import agents, claude, judge, metering
 
 CANDS = [
     {
@@ -145,3 +145,10 @@ def test_a_prose_answer_from_the_judge_gives_no_verdicts(fake, monkeypatch):
     fake([[{"type": "text", "text": "All supported."}]])
     monkeypatch.setattr(judge, "JUDGE_MODEL", "claude-sonnet-5-5")
     assert judge.verdicts(FakeLLM([]), [{"title": "t", "excerpt": "e", "key_facts": []}], ["s"]) == {}
+
+
+def test_metered_client_counts_claude_tokens(fake):  # specs/019-prompt-experiments: a run's cost includes Claude
+    fake([[{"type": "text", "text": "hi"}]])
+    llm = metering.Metered(FakeLLM([]))
+    agents.converse(llm, modelId="claude-haiku-5-5", messages=[{"role": "user", "content": [text("hi")]}])
+    assert llm.tokens == {"claude-haiku-5-5": [10, 5]}

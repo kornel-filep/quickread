@@ -1,7 +1,7 @@
 """Live evals: the golden set (evals/golden/) against the real agents on Bedrock, scored by a judge model.
 
 Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--model ID] [--judge ID] [--only LIST]
-       (exits 1 below a bar)
+       [--prompts FILE] (exits 1 below a bar)
   --only LIST    comma-separated sections to run (chats, ranking, summaries, podcasts, dedup, recall, guardrail,
                  redteam)
   --publish      put every score into CloudWatch (namespace QuickRead/Evals, dimension Suite=golden)
@@ -9,6 +9,9 @@ Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--model
   --model ID     model under test (default MODEL_ID, Nova 2 Lite); --judge ID the judge (default JUDGE_MODEL_ID, Nova Pro).
                  A `claude-` id runs on the Anthropic API (specs/013-claude-provider; key in ANTHROPIC_API_KEY or the
                  Secrets Manager secret quickread/anthropic).
+  --prompts FILE JSON {agent: system prompt} for digest, podcast and/or topics: the agents of this run use these instead of
+                 the production prompts (specs/019-prompt-experiments; not with --stack). The report records the prompts
+                 every agent ran with.
   --stack FILE   run every agent call against a deployed pull-request stack (`scripts/pr_stack.sh up` writes FILE;
                  specs/017-pr-agent-stacks): InvokeAgentRuntime on its runtime, its own catalogue table, story memory,
                  guardrail and article server. No agent code runs here then; the judge, embeddings and guardrail scores do.
@@ -640,9 +643,10 @@ SECTIONS = {
 }
 
 
-def report(rows, failures, started, ok, redteam=(), usage=None, sections=tuple(SECTIONS), target="in-process"):
+def report(rows, failures, started, ok, redteam=(), usage=None, sections=tuple(SECTIONS), target="in-process", edited=()):
     return {
         "suite": "golden", "mode": "live", "model": agents.MODEL, "judge": judge.JUDGE_MODEL, "target": target,
+        "prompts": agents.prompts(), "edited_prompts": sorted(edited),
         "guardrail": os.environ.get("GUARDRAIL_ID") or None, "started": started, "passed": ok, "sections": list(sections),
         "metrics": [{"name": n, "value": v, "op": op, "bar": b, "passed": golden.passed(v, op, b)} for n, v, op, b, _ in rows],
         "failures": [{"id": i, "why": w} for i, w in failures],
@@ -663,6 +667,7 @@ def main(argv=None):
     ap.add_argument("--judge", metavar="ID", default=judge.JUDGE_MODEL, help="judge model")
     ap.add_argument("--stack", metavar="FILE", help="run the agents on this deployed pull-request stack")
     ap.add_argument("--only", metavar="LIST", help=f"comma-separated subset of: {', '.join(SECTIONS)}")
+    ap.add_argument("--prompts", metavar="FILE", help="JSON {agent: system prompt} to use in this run only")
     args = ap.parse_args(argv)
     only = args.only.split(",") if args.only else [s for s in SECTIONS if s != "guardrail" or guard.enabled()]
     if unknown := [s for s in only if s not in SECTIONS]:
@@ -670,6 +675,15 @@ def main(argv=None):
     if "guardrail" in only and not guard.enabled():
         ap.error("the guardrail section needs GUARDRAIL_ID")
     agents.MODEL, judge.JUDGE_MODEL = args.model, args.judge
+    edited = json.loads(Path(args.prompts).read_text()) if args.prompts else {}
+    if edited and args.stack:
+        ap.error("--prompts changes the agents of this process; a deployed stack runs its own prompts")
+    if not isinstance(edited, dict) or not all(isinstance(t, str) and t.strip() for t in edited.values()):
+        ap.error("--prompts must be a JSON object of non-blank prompt texts")
+    try:
+        agents.use_prompts(edited)
+    except ValueError as e:
+        ap.error(f"--prompts: {e}")
     if args.stack:  # the runner reads and resets the stack's own stores and scores its guardrail
         STACK.update(json.loads(Path(args.stack).read_text()))
         os.environ |= {"TABLE_NAME": STACK["table_name"], "MEMORY_BUCKET": STACK["memory_bucket"],
@@ -682,7 +696,10 @@ def main(argv=None):
         claude.client()  # reads the key now: the moto runs below would answer the Secrets Manager call with a fake
     started = datetime.now(UTC).isoformat(timespec="seconds")
     target = STACK.get("runtime_arn") or "in-process"
-    print(f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'} agents={target}")
+    print(
+        f"model={agents.MODEL} judge={judge.JUDGE_MODEL} guardrail={os.environ.get('GUARDRAIL_ID') or 'off'} agents={target}"
+        f" edited prompts={','.join(sorted(edited)) or 'none'}"
+    )  # names only: prompt text stays out of the log
     rows, failures, redteam = [], [], []
     for name in [s for s in SECTIONS if s in only]:  # fixed order, whatever the order of --only
         title, run = SECTIONS[name]
@@ -703,7 +720,9 @@ def main(argv=None):
     if args.report:
         Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         sections = [s for s in SECTIONS if s in only]
-        Path(args.report).write_text(json.dumps(report(rows, failures, started, ok, redteam, usage, sections, target), indent=2))
+        Path(args.report).write_text(
+            json.dumps(report(rows, failures, started, ok, redteam, usage, sections, target, edited), indent=2)
+        )
     if args.publish:
         cloudwatch.put_metric_data(Namespace=NAMESPACE, MetricData=metric_data(rows))
         print(f"published {len(rows)} metrics to CloudWatch {NAMESPACE}")

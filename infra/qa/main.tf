@@ -122,7 +122,7 @@ data "aws_iam_policy_document" "codebuild" {
   }
   statement {
     actions   = ["s3:GetObject", "s3:GetObjectVersion"]
-    resources = ["${aws_s3_bucket.qa.arn}/src/*"]
+    resources = ["${aws_s3_bucket.qa.arn}/src/*", "${aws_s3_bucket.qa.arn}/prompts/*"] # prompts/: a run's edited prompts (specs/019)
   }
   statement {
     actions   = ["s3:PutObject"]
@@ -273,6 +273,10 @@ data "aws_iam_policy_document" "app" {
   statement {
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.qa.arn}/runs/*"]
+  }
+  statement {
+    actions   = ["s3:PutObject"] # a run's edited agent prompts, read by the build (specs/019-prompt-experiments)
+    resources = ["${aws_s3_bucket.qa.arn}/prompts/*"]
   }
   statement {
     actions   = ["s3:ListBucket"] # a missing report is then NoSuchKey, not AccessDenied

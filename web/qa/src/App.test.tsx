@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import { at, mockApi } from "@/test-utils"
 
 import App from "./App"
+import { fold, lineDiff } from "./Compare"
 
 const ID = "0e9a3b1c-1111-2222-3333-444455556666"
 const config = {
@@ -15,10 +16,11 @@ const config = {
   ],
   models: ["eu.amazon.nova-2-lite-v1:0", "eu.amazon.nova-micro-v1:0"],
   judges: ["eu.amazon.nova-pro-v1:0", "eu.amazon.nova-2-lite-v1:0"],
+  prompts: { digest: "You write QuickRead.\n- Pick 8-12 items.\n- Read at most 10.", podcast: "You write the podcast.", topics: "You manage topics." },
 }
 const run = (extra = {}) => ({
   id: ID, status: "passed", suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false,
-  git_sha: "abc1234def", started: "2026-11-27T10:00:00+00:00", ended: "2026-11-27T10:09:00+00:00", log_url: "https://logs.example/x", ...extra,
+  git_sha: "abc1234def", label: null, edited_prompts: [], started: "2026-11-27T10:00:00+00:00", ended: "2026-11-27T10:09:00+00:00", log_url: "https://logs.example/x", ...extra,
 })
 const history = {
   days: 90,
@@ -93,6 +95,32 @@ describe("QA dashboard", () => {
     expect(await screen.findByText("This page refreshes on its own until the run finishes.")).toBeInTheDocument()
   })
 
+  it("starts a run with an edited prompt and a label; only edited prompts are sent", async () => {
+    at("/runs")
+    const calls = mockApi({
+      "GET config": { body: config },
+      "GET runs?n=0": { body: { runs: [run({ label: "weak digest", edited_prompts: ["digest"] })] } },
+      "POST runs": { status: 201, body: { run: run({ status: "queued", ended: null }) } },
+      [`GET runs/${ID}`]: { body: { run: run({ status: "queued", ended: null }), reports: {} } },
+    })
+    render(<App />)
+    expect(await screen.findByText("weak digest")).toBeInTheDocument() // the list names the variant
+    expect(screen.getByText("edited: digest")).toBeInTheDocument()
+    const podcast = screen.getByLabelText("Podcast agent prompt")
+    await userEvent.type(podcast, " Extra.")
+    await userEvent.click(screen.getAllByRole("button", { name: "Reset to production" })[1])
+    expect(podcast).toHaveValue(config.prompts.podcast)
+    const digest = screen.getByLabelText("Digest agent prompt")
+    await userEvent.clear(digest)
+    await userEvent.type(digest, "Pick one story.")
+    await userEvent.type(screen.getByLabelText("Label (optional)"), " one story ")
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }))
+    await waitFor(() => expect(calls.find((c) => c.route === "POST runs")?.body).toEqual({
+      suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false,
+      label: "one story", prompts: { digest: "Pick one story." },
+    }))
+  })
+
   it("lets a model judge itself, and the guardrail suite forces the guardrail on", async () => {
     at("/runs")
     mockApi({ "GET config": { body: config }, "GET runs?n=0": { body: { runs: [] } } })
@@ -121,6 +149,22 @@ describe("QA dashboard", () => {
     expect(screen.getByLabelText("missed")).toBeInTheDocument()
     expect(screen.getByText("rank-007")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: /Log/ })).toHaveAttribute("href", "https://logs.example/x")
+  })
+
+  it("shows the prompts a run used, edited ones marked", async () => {
+    at(`/runs/${ID}`)
+    const live = { passed: true, metrics: [], failures: [], prompts: { ...config.prompts, digest: "Pick one story." }, edited_prompts: ["digest"] }
+    mockApi({ [`GET runs/${ID}`]: { body: { run: run({ label: "one story", edited_prompts: ["digest"] }), reports: { live } } } })
+    const { unmount } = render(<App />)
+    expect(await screen.findByText("one story")).toBeInTheDocument()
+    const digest = screen.getByText("Digest agent").closest("details")!
+    expect(within(digest).getByText("edited for this run")).toBeInTheDocument()
+    expect(within(digest).getByText("Pick one story.")).toBeInTheDocument()
+    expect(within(screen.getByText("Podcast agent").closest("details")!).getByText("production")).toBeInTheDocument()
+    unmount()
+    mockApi({ [`GET runs/${ID}`]: { body: { run: run(), reports: { live: { passed: true, metrics: [], failures: [] } } } } })
+    render(<App />)
+    expect(await screen.findByText("No prompts were recorded for this run.")).toBeInTheDocument()
   })
 
   it("says when a finished run wrote no results", async () => {
@@ -203,6 +247,31 @@ describe("QA dashboard", () => {
       expect(metrics()).toEqual(["digest pick precision", "podcasts produced"])
     })
 
+    it("marks differing prompts and diffs them against A", async () => {
+      const prompts = config.prompts
+      const weak = { ...prompts, digest: "You write QuickRead.\n- Pick 1 item.\n- Read at most 10." }
+      const withPrompts = (id: string, started: string, p: object, edited: string[], extra = {}) => ({
+        body: { run: run({ id, started, ...extra }), reports: { live: { passed: true, metrics: [m("digest pick precision", 0.9)], failures: [], prompts: p, edited_prompts: edited } } },
+      })
+      at(`/compare/${A},${B},${C}`)
+      mockApi({
+        [`GET runs/${A}`]: withPrompts(A, "2026-11-27T10:00:00+00:00", prompts, []),
+        [`GET runs/${B}`]: withPrompts(B, "2026-11-28T10:00:00+00:00", weak, ["digest"], { label: "weak digest" }),
+        [`GET runs/${C}`]: { body: detail(C, "2026-11-29T10:00:00+00:00", [m("digest pick precision", 0.7, false)]) }, // older run: no prompts
+      })
+      render(<App />)
+      const row = await screen.findByRole("rowheader", { name: /^Prompts/ })
+      expect(within(row).getByText("differs")).toBeInTheDocument()
+      expect(within(row.closest("tr")!).getByText("edited: digest")).toBeInTheDocument()
+      expect(within(row.closest("tr")!).getByText("not recorded")).toBeInTheDocument()
+      expect(within(screen.getByRole("rowheader", { name: /^Label/ })).queryByText("differs")).not.toBeInTheDocument()
+      const digest = screen.getByRole("region", { name: "Digest agent prompt changes" })
+      expect(digest).toHaveTextContent("removed: - Pick 8-12 items.")
+      expect(digest).toHaveTextContent("added: - Pick 1 item.")
+      expect(screen.queryByRole("region", { name: "Podcast agent prompt changes" })).not.toBeInTheDocument()
+      expect(screen.getByText(/Run C recorded no prompts/)).toBeInTheDocument()
+    })
+
     it("still compares when a run cannot be read, and refuses a bad address", async () => {
       at(`/compare/${A},${C}`)
       mockApi({ [`GET runs/${A}`]: routes[`GET runs/${A}`], [`GET runs/${C}`]: { status: 404, body: { error: "No such run." } } })
@@ -215,5 +284,14 @@ describe("QA dashboard", () => {
       render(<App />)
       expect(screen.getByText(/Pick two to four runs to compare/)).toBeInTheDocument()
     })
+  })
+
+  it("diffs prompts line by line and folds long unchanged stretches", () => {
+    expect(lineDiff("a\nb\nc", "a\nB\nc\nd")).toEqual([
+      { op: " ", text: "a" }, { op: "-", text: "b" }, { op: "+", text: "B" }, { op: " ", text: "c" }, { op: "+", text: "d" },
+    ])
+    expect(lineDiff("same", "same")).toEqual([{ op: " ", text: "same" }])
+    const long = fold(lineDiff("1\n2\n3\n4\n5\n6", "1\n2\n3\n4\n5\nsix"))
+    expect(long.map((d) => d.op + d.text)).toEqual(["⋯4 unchanged lines", " 5", "-6", "+six"])
   })
 })
