@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1750" height="950" viewBox="0 0 1750 950" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9.6" refY="5" markerWidth="5.4" markerHeight="5.4" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5E0006"/></marker></defs>
+<rect width="100%" height="100%" fill="#F9F1E4"/>
+<text x="40" y="66" font-size="44" font-weight="800" fill="#5E0006">QuickRead: containers, the product (C4 level 2)</text>
+<text x="40" y="104" font-size="20" fill="#6E3B2E">As deployed on 30 November 2026. Derived from infra/, infra/qa/, infra/pr/, infra/ci/ and .github/workflows.</text>
+<g transform="translate(40,140)">
+<rect x="0.0" y="0.0" width="320.0" height="100.0" rx="16" fill="#fffdf9" stroke="#d53e0f" stroke-width="3"/>
+<rect x="540.0" y="0.0" width="560.0" height="100.0" rx="16" fill="none" stroke="#6e3b2e" stroke-width="3"/>
+<rect x="1350.0" y="0.0" width="320.0" height="100.0" rx="16" fill="none" stroke="#6e3b2e" stroke-width="3" stroke-dasharray="10 7"/>
+<rect x="0.0" y="170.0" width="320.0" height="160.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="450.0" y="170.0" width="320.0" height="160.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="900.0" y="170.0" width="320.0" height="160.0" rx="16" fill="#9b0f06" stroke="#9b0f06" stroke-width="3"/>
+<rect x="1350.0" y="170.0" width="320.0" height="160.0" rx="16" fill="#fffdf9" stroke="#d53e0f" stroke-width="3"/>
+<rect x="0.0" y="410.0" width="320.0" height="140.0" rx="16" fill="#fffdf9" stroke="#d53e0f" stroke-width="3"/>
+<rect x="450.0" y="410.0" width="320.0" height="140.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="900.0" y="410.0" width="320.0" height="140.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="0.0" y="630.0" width="320.0" height="130.0" rx="16" fill="#5e0006" stroke="#5e0006" stroke-width="3"/>
+<rect x="450.0" y="630.0" width="320.0" height="130.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="1350.0" y="460.4" width="44.0" height="28.0" rx="7" fill="#5e0006" stroke="#5e0006" stroke-width="3"/>
+<rect x="1350.0" y="513.6" width="44.0" height="28.0" rx="7" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="1350.0" y="566.8" width="44.0" height="28.0" rx="7" fill="#9b0f06" stroke="#9b0f06" stroke-width="3"/>
+<rect x="1350.0" y="608.8" width="44.0" height="28.0" rx="7" fill="#fffdf9" stroke="#d53e0f" stroke-width="3"/>
+<rect x="1350.0" y="650.8" width="44.0" height="28.0" rx="7" fill="none" stroke="#6e3b2e" stroke-width="3" stroke-dasharray="10 7"/>
+<path d="M320 250 L450 250" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M770 250 L900 250" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1220 250 L1350 250" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1180 170 L1180 50 L1350 50" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)" stroke-dasharray="12 9"/>
+<path d="M640 170 L640 100" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1010 170 L1010 100" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M490 170 L490 50 L320 50" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M470 330 L300 410" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M160 550 L160 630" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M600 330 L600 410" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M760 330 L920 410" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1070 330 L1070 410" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M320 695 L450 695" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M610 630 L610 550" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M770 700 L1285 700 L1285 300 L1220 300" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<text x="21.0" y="44.0" font-size="29" font-weight="820" fill="#5e0006">Amazon Polly</text>
+<text x="21.0" y="76.8" font-size="22" font-weight="400" fill="#3d0004">Generative voice, MP3</text>
+<text x="561.0" y="44.0" font-size="29" font-weight="820" fill="#5e0006">News publishers</text>
+<text x="561.0" y="76.8" font-size="22" font-weight="400" fill="#3d0004">RSS feeds, articles, pictures</text>
+<text x="1371.0" y="44.0" font-size="29" font-weight="820" fill="#5e0006">Anthropic API</text>
+<text x="1371.0" y="76.8" font-size="22" font-weight="400" fill="#3d0004">Claude, optional</text>
+<text x="21.0" y="230.7" font-size="29" font-weight="820" fill="#5e0006">Schedules</text>
+<text x="21.0" y="259.1" font-size="20" font-weight="650" fill="#9b0f06">EventBridge Scheduler</text>
+<text x="21.0" y="290.1" font-size="22" font-weight="400" fill="#3d0004">Run at 07:00, judge at 09:00</text>
+<text x="471.0" y="217.0" font-size="29" font-weight="820" fill="#5e0006">Daily run</text>
+<text x="471.0" y="245.4" font-size="20" font-weight="650" fill="#9b0f06">Lambda · Python</text>
+<text x="471.0" y="276.4" font-size="22" font-weight="400" fill="#3d0004">Collect, pre-rank, call agents,</text>
+<text x="471.0" y="303.7" font-size="22" font-weight="400" fill="#3d0004">validate, send</text>
+<text x="921.0" y="217.0" font-size="29" font-weight="820" fill="#fffdf9">Agents</text>
+<text x="921.0" y="245.4" font-size="20" font-weight="650" fill="#eed9b9">Bedrock AgentCore Runtime</text>
+<text x="921.0" y="276.4" font-size="22" font-weight="400" fill="#fffdf9">Digest, podcast and topics</text>
+<text x="921.0" y="303.7" font-size="22" font-weight="400" fill="#fffdf9">agents</text>
+<text x="1371.0" y="217.0" font-size="29" font-weight="820" fill="#5e0006">Amazon Bedrock</text>
+<text x="1371.0" y="245.4" font-size="20" font-weight="650" fill="#d53e0f">Nova 2 Lite · Titan</text>
+<text x="1371.0" y="276.4" font-size="22" font-weight="400" fill="#3d0004">Guardrails: attacks,</text>
+<text x="1371.0" y="303.7" font-size="22" font-weight="400" fill="#3d0004">grounding</text>
+<text x="21.0" y="473.9" font-size="29" font-weight="820" fill="#5e0006">Amazon SES</text>
+<text x="21.0" y="506.8" font-size="22" font-weight="400" fill="#3d0004">Sends the morning email</text>
+<text x="471.0" y="447.0" font-size="29" font-weight="820" fill="#5e0006">App data</text>
+<text x="471.0" y="475.4" font-size="20" font-weight="650" fill="#9b0f06">DynamoDB + S3</text>
+<text x="471.0" y="506.4" font-size="22" font-weight="400" fill="#3d0004">Topics, digests, ratings,</text>
+<text x="471.0" y="533.7" font-size="22" font-weight="400" fill="#3d0004">MP3s</text>
+<text x="921.0" y="460.7" font-size="29" font-weight="820" fill="#5e0006">Story memory</text>
+<text x="921.0" y="489.1" font-size="20" font-weight="650" fill="#9b0f06">S3 Vectors</text>
+<text x="921.0" y="520.1" font-size="22" font-weight="400" fill="#3d0004">Every sent story, embedded</text>
+<text x="21.0" y="689.0" font-size="29" font-weight="820" fill="#fffdf9">Owner</text>
+<text x="21.0" y="721.8" font-size="22" font-weight="400" fill="#eed9b9">The only user</text>
+<text x="471.0" y="675.7" font-size="29" font-weight="820" fill="#5e0006">Web app</text>
+<text x="471.0" y="704.1" font-size="20" font-weight="650" fill="#9b0f06">CloudFront + Lambda · React</text>
+<text x="471.0" y="735.1" font-size="22" font-weight="400" fill="#3d0004">Digest, player, ratings, chat</text>
+<text x="1350.0" y="440.8" font-size="22" font-weight="800" fill="#5e0006">Legend</text>
+<text x="1408.0" y="481.0" font-size="21" font-weight="400" fill="#3d0004">Person</text>
+<text x="1408.0" y="521.6" font-size="21" font-weight="400" fill="#3d0004">Container (part of</text>
+<text x="1408.0" y="546.8" font-size="21" font-weight="400" fill="#3d0004">QuickRead)</text>
+<text x="1408.0" y="587.4" font-size="21" font-weight="400" fill="#3d0004">Container with AI</text>
+<text x="1408.0" y="629.4" font-size="21" font-weight="400" fill="#3d0004">AWS managed service</text>
+<text x="1408.0" y="671.4" font-size="21" font-weight="400" fill="#3d0004">External (dashed: optional)</text>
+<text x="354.6" y="235.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">07:00</text>
+<text x="799.1" y="210.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Digest,</text>
+<text x="793.7" y="235.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">podcast</text>
+<text x="1244.9" y="210.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Models,</text>
+<text x="1239.9" y="235.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">guardrail</text>
+<text x="1229.3" y="37.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Claude</text>
+<text x="654.0" y="129.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Feeds,</text>
+<text x="654.0" y="154.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">pictures</text>
+<text x="1024.0" y="129.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Full</text>
+<text x="1024.0" y="154.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">articles</text>
+<text x="366.6" y="37.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Speech</text>
+<text x="317.1" y="363.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Email</text>
+<text x="174.0" y="597.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Delivers</text>
+<text x="521.9" y="377.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Stores</text>
+<text x="858.0" y="367.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Repeat check</text>
+<text x="1084.0" y="377.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">search_news</text>
+<text x="350.5" y="655.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Reads,</text>
+<text x="359.2" y="680.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">rates</text>
+<text x="624.0" y="583.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Digests,</text>
+<text x="624.0" y="608.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">ratings</text>
+<text x="972.2" y="685.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Topics chat</text>
+</g>
+</svg>

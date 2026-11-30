@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1750" height="950" viewBox="0 0 1750 950" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9.6" refY="5" markerWidth="5.4" markerHeight="5.4" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#5E0006"/></marker></defs>
+<rect width="100%" height="100%" fill="#F9F1E4"/>
+<text x="40" y="66" font-size="44" font-weight="800" fill="#5E0006">QuickRead: containers, the quality system (C4 level 2)</text>
+<text x="40" y="104" font-size="20" fill="#6E3B2E">As deployed on 30 November 2026. Derived from infra/, infra/qa/, infra/pr/, infra/ci/ and .github/workflows.</text>
+<g transform="translate(40,140)">
+<rect x="450.0" y="0.0" width="320.0" height="150.0" rx="16" fill="none" stroke="#6e3b2e" stroke-width="3"/>
+<rect x="900.0" y="0.0" width="320.0" height="150.0" rx="16" fill="#fffdf9" stroke="#9b0f06" stroke-width="3" stroke-dasharray="10 7"/>
+<rect x="1350.0" y="0.0" width="320.0" height="380.0" rx="16" fill="#fffdf9" stroke="#d53e0f" stroke-width="3"/>
+<rect x="0.0" y="230.0" width="320.0" height="150.0" rx="16" fill="#5e0006" stroke="#5e0006" stroke-width="3"/>
+<rect x="450.0" y="230.0" width="320.0" height="150.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="900.0" y="230.0" width="320.0" height="150.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="450.0" y="460.0" width="770.0" height="140.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<rect x="1350.0" y="460.0" width="320.0" height="140.0" rx="16" fill="#9b0f06" stroke="#9b0f06" stroke-width="3"/>
+<rect x="0.0" y="650.0" width="320.0" height="120.0" rx="16" fill="none" stroke="#6e3b2e" stroke-width="3" stroke-dasharray="10 7"/>
+<rect x="450.0" y="650.0" width="770.0" height="120.0" rx="16" fill="#eed9b9" stroke="#5e0006" stroke-width="3"/>
+<path d="M160 230 L160 75 L450 75" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M320 305 L450 305" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M770 75 L900 75" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1220 75 L1350 75" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M770 305 L900 305" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1220 305 L1350 305" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M610 380 L610 460" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1060 380 L1060 460" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1350 530 L1220 530" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M1510 460 L1510 380" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M320 710 L450 710" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<path d="M160 650 L160 530 L450 530" fill="none" stroke="#5E0006" stroke-width="3.5" marker-end="url(#ah)"/>
+<text x="471.0" y="55.3" font-size="29" font-weight="820" fill="#5e0006">GitHub Actions</text>
+<text x="471.0" y="88.1" font-size="22" font-weight="400" fill="#3d0004">make check, eval gate,</text>
+<text x="471.0" y="115.4" font-size="22" font-weight="400" fill="#3d0004">deploy on merge</text>
+<text x="921.0" y="42.0" font-size="29" font-weight="820" fill="#5e0006">PR agent stack</text>
+<text x="921.0" y="70.4" font-size="20" font-weight="650" fill="#9b0f06">OpenTofu · one per PR</text>
+<text x="921.0" y="101.4" font-size="22" font-weight="400" fill="#3d0004">Agents, guardrail, data.</text>
+<text x="921.0" y="128.7" font-size="22" font-weight="400" fill="#3d0004">Destroyed after the run</text>
+<text x="1371.0" y="157.0" font-size="29" font-weight="820" fill="#5e0006">Amazon Bedrock</text>
+<text x="1371.0" y="185.4" font-size="20" font-weight="650" fill="#d53e0f">+ Anthropic API, optional</text>
+<text x="1371.0" y="216.4" font-size="22" font-weight="400" fill="#3d0004">Models under test, the Nova</text>
+<text x="1371.0" y="243.7" font-size="22" font-weight="400" fill="#3d0004">Pro judge, Guardrails</text>
+<text x="21.0" y="285.3" font-size="29" font-weight="820" fill="#fffdf9">Owner</text>
+<text x="21.0" y="318.1" font-size="22" font-weight="400" fill="#eed9b9">Opens PRs, runs</text>
+<text x="21.0" y="345.4" font-size="22" font-weight="400" fill="#eed9b9">experiments</text>
+<text x="471.0" y="272.0" font-size="29" font-weight="820" fill="#5e0006">QA dashboard</text>
+<text x="471.0" y="300.4" font-size="20" font-weight="650" fill="#9b0f06">CloudFront + Lambda · React</text>
+<text x="471.0" y="331.4" font-size="22" font-weight="400" fill="#3d0004">History, runs, comparisons,</text>
+<text x="471.0" y="358.7" font-size="22" font-weight="400" fill="#3d0004">prompt edits</text>
+<text x="921.0" y="272.0" font-size="29" font-weight="820" fill="#5e0006">Eval runner</text>
+<text x="921.0" y="300.4" font-size="20" font-weight="650" fill="#9b0f06">CodeBuild</text>
+<text x="921.0" y="331.4" font-size="22" font-weight="400" fill="#3d0004">Golden set and red team, any</text>
+<text x="921.0" y="358.7" font-size="22" font-weight="400" fill="#3d0004">model or prompt</text>
+<text x="471.0" y="497.0" font-size="29" font-weight="820" fill="#5e0006">Quality ledger</text>
+<text x="471.0" y="525.4" font-size="20" font-weight="650" fill="#9b0f06">S3 (JSON Lines) + Glue + Athena</text>
+<text x="471.0" y="556.4" font-size="22" font-weight="400" fill="#3d0004">Every verdict, tagged with commit, model and prompt hash. Kept forever,</text>
+<text x="471.0" y="583.7" font-size="22" font-weight="400" fill="#3d0004">queried with SQL.</text>
+<text x="1371.0" y="510.7" font-size="29" font-weight="820" fill="#fffdf9">Live judge</text>
+<text x="1371.0" y="539.1" font-size="20" font-weight="650" fill="#eed9b9">Lambda · daily 09:00</text>
+<text x="1371.0" y="570.1" font-size="22" font-weight="400" fill="#fffdf9">Scores today's summaries</text>
+<text x="21.0" y="704.0" font-size="29" font-weight="820" fill="#6e3b2e">The product</text>
+<text x="21.0" y="736.8" font-size="22" font-weight="400" fill="#3d0004">Daily run, agents, web app</text>
+<text x="471.0" y="690.7" font-size="29" font-weight="820" fill="#5e0006">Observability</text>
+<text x="471.0" y="719.1" font-size="20" font-weight="650" fill="#9b0f06">CloudWatch · X-Ray via ADOT · Application Signals · Synthetics · SNS</text>
+<text x="471.0" y="750.1" font-size="22" font-weight="400" fill="#3d0004">Traces, metrics, SLOs, an hourly canary, alarm emails</text>
+<text x="239.3" y="60.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Pull requests</text>
+<text x="356.4" y="265.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Runs,</text>
+<text x="334.5" y="290.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">compares</text>
+<text x="791.0" y="35.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Deploys,</text>
+<text x="809.6" y="60.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">tests</text>
+<text x="1260.0" y="60.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Calls</text>
+<text x="804.1" y="265.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Starts</text>
+<text x="812.4" y="290.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">runs</text>
+<text x="1250.6" y="265.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Model,</text>
+<text x="1256.0" y="290.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">judge</text>
+<text x="624.0" y="413.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">History</text>
+<text x="624.0" y="438.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">(Athena)</text>
+<text x="1074.0" y="426.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Results</text>
+<text x="1243.1" y="515.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Verdicts</text>
+<text x="1524.0" y="426.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Judge</text>
+<text x="334.4" y="671.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Telemetry</text>
+<text x="346.5" y="696.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">(ADOT)</text>
+<text x="226.5" y="515.8" font-size="22" font-weight="650" fill="#3d0004" paint-order="stroke" stroke="#F9F1E4" stroke-width="10" stroke-linejoin="round">Checks, ratings</text>
+</g>
+</svg>
