@@ -33,6 +33,7 @@ FIELDS = ("subject", "attempt", "passed", "score", "codes", "detail", "metrics",
 DETAIL_CHARS = 300
 # First match wins: check messages (podcast.validate, digest.validate, the grounding and judge checks) -> stable codes
 CODES = (
+    ("pick at least", "too_few"),
     ("different topics", "topic_repeat"),
     ("not supported by the article", "ungrounded"),
     ("numbers", "numbers_missing"),

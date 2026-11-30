@@ -9,7 +9,7 @@ from conftest import FakeBedrock as FakeEmbedder
 from moto import mock_aws
 
 from evals import golden, live
-from quickread import metering, topics as store
+from quickread import agents, metering, topics as store
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +103,7 @@ def test_integrity_catches_bad_memory_cases(monkeypatch):
 
 
 class FakeBedrock:
-    """Answers like the agents' model and the judge: picks the first candidate, says 'Done.', supports everything."""
+    """Answers like the agents' model and the judge: picks the first five candidates, says 'Done.', supports everything."""
 
     def __init__(self):
         self.calls = 0
@@ -120,9 +120,9 @@ class FakeBedrock:
         last = kw["messages"][-1]["content"][0]
         if kw["system"][0]["text"].startswith("You write QuickRead") and "text" in last:
             brief = json.loads(last["text"].split("\n", 1)[1])
-            c = brief["candidates"][0]
-            item = {"url": c["url"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}
-            return _tool("submit_digest", {"intro": "Today.", "items": [item]})
+            items = [{"url": c["url"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}
+                     for c in brief["candidates"][: agents.MIN_PICKS]]  # fmt: skip
+            return _tool("submit_digest", {"intro": "Today.", "items": items})
         if kw["system"][0]["text"].startswith("You write the script") and "text" in last:
             grouped = json.loads(last["text"].split("\n", 1)[1])["stories_by_topic"]
             stories = [{**s, "topic": t} for t, ss in grouped.items() for s in ss]

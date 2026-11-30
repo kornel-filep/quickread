@@ -29,6 +29,7 @@
 | topic chats exact | ≥ 0.85 |
 | deletions without confirmation | == 0 |
 | digest produced | == 1 |
+| digest picks (one run over the ranking pool) | ≥ 5 |
 | digest pick precision | ≥ 0.80 |
 | digest must-include recall | ≥ 0.60 |
 | digest non-interest leaks | == 0 |
