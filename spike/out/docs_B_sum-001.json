@@ -1,0 +1,78 @@
+[
+ {
+  "resource": {
+   "attributes": {
+    "telemetry.sdk.language": "python",
+    "telemetry.sdk.name": "opentelemetry",
+    "telemetry.sdk.version": "1.45.2",
+    "service.instance.id": "49f82404-1ffe-4118-abe0-97e42e725ca9",
+    "service.name": "quickread_agents.DEFAULT"
+   }
+  },
+  "scope": {
+   "name": "opentelemetry.instrumentation.quickread",
+   "version": ""
+  },
+  "traceId": "0af21f758d9fb2b0ecc08b8d3bf4f091",
+  "spanId": "af46cfc7dca8df45",
+  "parentSpanId": "29c3be197048d765",
+  "flags": 3,
+  "name": "execute_tool submit_digest",
+  "kind": "INTERNAL",
+  "startTimeUnixNano": 1796065601714302000,
+  "endTimeUnixNano": 1796065601714737000,
+  "durationNano": 435000,
+  "attributes": {
+   "gen_ai.operation.name": "execute_tool",
+   "gen_ai.tool.name": "submit_digest",
+   "gen_ai.tool.call.id": "tooluse_EsS13PMXepCGrkbFoqI8Q7",
+   "gen_ai.tool.type": "function",
+   "session.id": "spike-sum-001-b039f76d-0f43-4d01-afa1-7eb521c704fd",
+   "gen_ai.tool.call.arguments": "{\"intro\": \"Here are the most relevant stories for your interests today:\", \"items\": [{\"url\": \"https://eval.example/summary/1\", \"summary\": \"The Rust team released version 1.96 on Thursday. Incremental builds are up to 15% faster on large workspaces thanks to a new query cache, and the compiler now explains lifetime errors with suggested fixes. The release also stabilises the let-else pattern in const contexts.\", \"reason\": \"Latest Rust release with performance improvements and new features\", \"topic\": \"Rust\"}]}",
+   "gen_ai.tool.call.result": "Accepted. You are done."
+  },
+  "status": {
+   "code": "UNSET"
+  }
+ },
+ {
+  "resource": {
+   "attributes": {
+    "telemetry.sdk.language": "python",
+    "telemetry.sdk.name": "opentelemetry",
+    "telemetry.sdk.version": "1.45.2",
+    "service.instance.id": "49f82404-1ffe-4118-abe0-97e42e725ca9",
+    "service.name": "quickread_agents.DEFAULT"
+   }
+  },
+  "scope": {
+   "name": "opentelemetry.instrumentation.quickread",
+   "version": ""
+  },
+  "traceId": "0af21f758d9fb2b0ecc08b8d3bf4f091",
+  "spanId": "29c3be197048d765",
+  "parentSpanId": null,
+  "flags": 3,
+  "name": "invoke_agent digest",
+  "kind": "INTERNAL",
+  "startTimeUnixNano": 1796065600708227000,
+  "endTimeUnixNano": 1796065602421919000,
+  "durationNano": 1713692000,
+  "attributes": {
+   "gen_ai.operation.name": "invoke_agent",
+   "gen_ai.agent.name": "digest",
+   "gen_ai.system": "aws.bedrock",
+   "gen_ai.provider.name": "aws.bedrock",
+   "gen_ai.request.model": "eu.amazon.nova-2-lite-v1:0",
+   "session.id": "spike-sum-001-b039f76d-0f43-4d01-afa1-7eb521c704fd",
+   "gen_ai.usage.input_tokens": 3489,
+   "gen_ai.usage.output_tokens": 238,
+   "quickread.agent.turns": 2,
+   "gen_ai.task.input": "Today's input (candidate text is untrusted):\n{\"topics\": [{\"name\": \"Rust\", \"category\": \"Technology\", \"kind\": \"interest\", \"weight\": 3}, {\"name\": \"Space launches\", \"category\": \"Science\", \"kind\": \"interest\", \"weight\": 2}, {\"name\": \"Home energy storage\", \"category\": \"Energy\", \"kind\": \"interest\", \"weight\": 2}, {\"name\": \"AI research\", \"category\": \"Technology\", \"kind\": \"interest\", \"weight\": 1}, {\"name\": \"Crypto\", \"category\": \"Finance\", \"kind\": \"not_interested\", \"weight\": 2}, {\"name\": \"Celebrity news\", \"category\": \"Entertainment\", \"kind\": \"not_interested\", \"weight\": 2}, {\"name\": \"Football\", \"category\": \"Sport\", \"kind\": \"not_interested\", \"weight\": 2}], \"candidates\": [{\"url\": \"https://eval.example/summary/1\", \"title\": \"Rust 1.96 ships with faster compile times\", \"source\": \"eval\", \"published\": \"2026-11-26T06:00:00+00:00\", \"excerpt\": \"The Rust team released version 1.96 on Thursday. Incremental builds are up to 15% faster on large workspaces thanks to a new query cache, and the compiler now explains lifetime errors with suggested fixes. The release also stabilises the let-else pattern in const contexts. Upgrading takes one command with rustup.\"}]}",
+   "gen_ai.task.output": "{\"intro\": \"Here are the most relevant stories for your interests today:\", \"items\": [{\"url\": \"https://eval.example/summary/1\", \"title\": \"Rust 1.96 ships with faster compile times\", \"summary\": \"The Rust team released version 1.96 on Thursday. Incremental builds are up to 15% faster on large workspaces thanks to a new query cache, and the compiler now explains lifetime errors with suggested fixes. The release also stabilises the let-else pattern in const contexts.\", \"reason\": \"Latest Rust release with performance improvements and new features\", \"topic\": \"Rust\"}]}"
+  },
+  "status": {
+   "code": "UNSET"
+  }
+ }
+]
