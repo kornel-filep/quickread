@@ -83,4 +83,8 @@ run "plan" {
     ]]))
     error_message = "a run cannot touch topics, digests or ratings, or send mail"
   }
+  assert {
+    condition     = one([for st in data.aws_iam_policy_document.codebuild.statement : st.resources if contains(st.actions, "bedrock:ListGuardrails")]) == toset(["*"])
+    error_message = "a run can look the guardrail up by name: ListGuardrails is only authorized on *"
+  }
 }
