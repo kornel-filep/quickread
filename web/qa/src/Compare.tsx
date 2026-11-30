@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 
-import { agentName, promptsSummary, StatusBadge, when } from "./Run"
+import { agentName, cacheText, promptsSummary, StatusBadge, when } from "./Run"
 import type { Metric, Run, RunDetail } from "./types"
 
 // specs/018-compare-runs: data-model.md is the source of every rule below.
@@ -146,6 +146,7 @@ const SETUP: { label: string; key?: (r: Run, c: Compared) => string; show: (r: R
   { label: "Model", key: (r) => r.model ?? "", show: (r) => r.model },
   { label: "Judge", key: (r) => r.judge ?? "", show: (r) => r.judge },
   { label: "Guardrail", key: (r) => String(r.guardrail), show: (r) => (r.guardrail ? "on" : "off") },
+  { label: "Prompt caching", key: (r) => cacheText(r.prompt_cache), show: (r) => cacheText(r.prompt_cache) },
   { label: "Prompts", key: (_, c) => JSON.stringify(promptsOf(c) ?? null), show: (_, c) => promptsSummary(c.detail?.reports.live) },
   { label: "Commit", key: (r) => r.git_sha ?? "", show: (r) => <span className="font-mono">{r.git_sha?.slice(0, 7) ?? "unknown"}</span> },
   { label: "When", show: (r) => when(r) },

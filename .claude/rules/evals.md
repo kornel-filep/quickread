@@ -35,3 +35,5 @@ paths:
 - `evals/live.py --prompts FILE` runs the in-process agents with edited system prompts (QA dashboard prompt experiments,
   specs/019-prompt-experiments); every live report records `prompts` and `edited_prompts`. A new agent with a system
   prompt joins `agents.PROMPT_AGENTS` (named `<AGENT>_SYSTEM`) so runs record and can override it.
+- `PROMPT_CACHE=off` runs the in-process agents without cache points (specs/022-prompt-caching); every live report
+  records `prompt_cache`, and `--stack` refuses it. Tests run uncached unless a test turns `agents.CACHE` on.

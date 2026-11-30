@@ -25,6 +25,7 @@ export type Run = {
   model: string | null
   judge: string | null
   guardrail: boolean
+  prompt_cache: boolean | null // null: started before specs/022-prompt-caching
   git_sha: string | null
   label: string | null
   edited_prompts: string[]

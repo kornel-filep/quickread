@@ -2,8 +2,9 @@
 # One QA dashboard run in CodeBuild (specs/016-qa-dashboard/contracts/qa-api.md, run executor): the evals the owner
 # picked, on the source of the deployed commit. Reports go to the QA bucket (the run page) and the quality ledger
 # (the history page, source qa). Exit 0 only when every step ran and every eval met its bars.
-# Env: SUITES MODEL_ID JUDGE_MODEL_ID GUARDRAIL [PROMPTS_KEY] (per run); RUNS_BUCKET LEDGER_BUCKET GIT_SHA (project);
-# CODEBUILD_BUILD_ID. PROMPTS_KEY: the run's edited agent prompts in the QA bucket (specs/019-prompt-experiments).
+# Env: SUITES MODEL_ID JUDGE_MODEL_ID GUARDRAIL PROMPT_CACHE [PROMPTS_KEY] (per run); RUNS_BUCKET LEDGER_BUCKET GIT_SHA
+# (project); CODEBUILD_BUILD_ID. PROMPTS_KEY: the run's edited agent prompts in the QA bucket (specs/019-prompt-experiments).
+# PROMPT_CACHE=off: the agents run without prompt caching; evals/live.py reads it from the environment (specs/022).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 run="s3://$RUNS_BUCKET/runs/${CODEBUILD_BUILD_ID#*:}"
@@ -31,7 +32,7 @@ fi
 
 live=$(echo "$SUITES" | tr ',' '\n' | grep -vx offline | paste -sd, -)
 if [ -n "$live" ]; then
-  echo "== live evals: $live (model $MODEL_ID, judge $JUDGE_MODEL_ID, guardrail $GUARDRAIL)"
+  echo "== live evals: $live (model $MODEL_ID, judge $JUDGE_MODEL_ID, guardrail $GUARDRAIL, prompt caching ${PROMPT_CACHE:-on})"
   uv run python evals/live.py --only "$live" --report build/live.json "$@" || status=1
   keep golden_live live
   case ",$SUITES," in *,redteam,*) # one ledger record per attack too (specs/014-eval-gate-redteam)

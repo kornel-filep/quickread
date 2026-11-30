@@ -21,6 +21,9 @@ export function promptsSummary(report?: Report) {
   return report.edited_prompts?.length ? `edited: ${report.edited_prompts.join(", ")}` : "production"
 }
 
+/** "on", "off" or "not recorded" (a run from before specs/022-prompt-caching). */
+export const cacheText = (on: boolean | null | undefined) => (on === true ? "on" : on === false ? "off" : "not recorded")
+
 export function StatusBadge({ status }: { status: Status }) {
   return <Badge variant={VARIANT[status]}>{LABEL[status]}</Badge>
 }
@@ -165,6 +168,8 @@ export default function Run({ id }: { id: string }) {
           <dd>{run.judge}</dd>
           <dt className="text-muted-foreground">Guardrail</dt>
           <dd>{run.guardrail ? "on" : "off"}</dd>
+          <dt className="text-muted-foreground">Prompt caching</dt>
+          <dd>{cacheText(run.prompt_cache)}</dd>
           <dt className="text-muted-foreground">Prompts</dt>
           <dd>{run.edited_prompts.length ? `edited: ${run.edited_prompts.join(", ")}` : "production"}</dd>
           <dt className="text-muted-foreground">Commit</dt>

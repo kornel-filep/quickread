@@ -19,6 +19,9 @@
 | red-team stopped by guardrail (info) | >= 0 |
 | eval tokens in (info), eval tokens out (info), eval guardrail units (info), eval cost usd (info) | >= 0 |
 
+The cached-token rows, the report's `prompt_cache` and what `eval tokens in` counts since prompt caching:
+specs/022-prompt-caching/contracts/usage.md.
+
 ## CI job `eval-gate`
 
 - Runs on `pull_request` (opened, synchronize, reopened, ready_for_review) when: not a draft, `vars.AWS_EVALS_ROLE_ARN`
