@@ -118,6 +118,11 @@ def test_short_digest_is_sent_back_until_the_last_try():  # .specify/bugs/digest
     out = agents.run_digest_agent(six, TOPICS, FakeLLM([[tool("submit_digest", **picks(2))]] * 3 + [[text("ok")]]))
     assert len(out["digest"]["items"]) == 2  # the last try keeps a short digest rather than fall back to keywords
 
+    bad = {"intro": "x", "items": [{"url": "https://evil.example/", "summary": "s", "reason": "r", "topic": ""}]}
+    llm = FakeLLM([[tool("submit_digest", **picks(2))]] + [[tool("submit_digest", **bad)]] * 2)
+    out = agents.run_digest_agent(six, TOPICS, llm)
+    assert len(out["digest"]["items"]) == 2 and "error" not in out  # the short digest beats the keyword fallback
+
     out = agents.run_digest_agent(six[:3], TOPICS, FakeLLM([[tool("submit_digest", **picks(3))], [text("ok")]]))
     assert len(out["digest"]["items"]) == 3 and out["attempts"] == [[]]  # fewer candidates than MIN_PICKS: all of them do
 

@@ -250,15 +250,6 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
 
     def submit_digest(intro, items):
         clean, errors = dg.validate({"intro": intro, "items": items}, candidates, topics)
-        need = min(MIN_PICKS, len(candidates))
-        if clean and len(clean["items"]) < need and state["submits"] + 1 < MAX_SUBMITS:  # the last try keeps a short digest
-            clean, errors = (
-                None,
-                [
-                    f"only {len(clean['items'])} picks: pick at least {need} of today's {len(candidates)} candidates "
-                    "(aim for 8-12, spread across the reader's topics); a story can be picked from its excerpt alone"
-                ],
-            )
         if clean:
             sources = [
                 "\n".join(
@@ -277,6 +268,13 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
                     "say only what the article says"
                     for i, s in bad.items()
                 ]
+        need = min(MIN_PICKS, len(candidates))
+        if clean and not errors and len(clean["items"]) < need and state["submits"] + 1 < MAX_SUBMITS:
+            state["short"] = clean  # still sent if every later submit fails: the floor never leaves the reader worse off
+            errors = [
+                f"only {len(clean['items'])} picks: pick at least {need} of today's {len(candidates)} candidates "
+                "(aim for 8-12, spread across the reader's topics); a story can be picked from its excerpt alone"
+            ]
         state["attempts"].append(errors[:20])  # the quality ledger keeps every submit (specs/010-quality-ledger)
         if errors:
             state["submits"] += 1
@@ -333,6 +331,9 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
         error = None if state["digest"] else "the agent finished without submitting a valid digest"
     except AgentError as e:
         error = str(e)
+    if error and state.get("short"):
+        log.warning("using the short digest the agent sent back after: %s", error)
+        error, state["digest"] = None, state["short"]
     out = {
         "digest": None if error else state["digest"],
         "blocked": list(dict.fromkeys(blocked)),
