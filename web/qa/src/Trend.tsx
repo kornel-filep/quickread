@@ -1,5 +1,7 @@
 import { useState } from "react"
 
+import { tick } from "./time"
+
 export type Point = { t: number; y: number; series: string; passed?: boolean | null; note: string }
 
 /** Colour and marker per series: the first three get the palette's slots, the rest share "other" with a square marker,
@@ -13,11 +15,11 @@ const W = 320
 const H = 120
 const PAD = { l: 34, r: 8, t: 8, b: 20 }
 
-const day = (t: number) => new Date(t).toISOString().slice(5, 10)
 const fmt = (v: number) => (Math.abs(v) >= 10 || Number.isInteger(v) ? String(Math.round(v * 10) / 10) : v.toFixed(2))
 
-/** A small time chart: one line + dots per series, hollow dots for a missed bar, a tooltip on hover or focus. */
-export default function Trend({ title, points, order }: { title: string; points: Point[]; order: string[] }) {
+/** A small time chart: one line + dots per series, hollow dots for a missed bar, a tooltip on hover or focus.
+ * `daily`: each point is a day's value, labelled by its date only. */
+export default function Trend({ title, points, order, daily = false }: { title: string; points: Point[]; order: string[]; daily?: boolean }) {
   const [hover, setHover] = useState<number | null>(null)
   if (!points.length) return null
   const ts = points.map((p) => p.t)
@@ -43,11 +45,11 @@ export default function Trend({ title, points, order }: { title: string; points:
           </g>
         ))}
         <text x={PAD.l} y={H - 4} className="fill-muted-foreground text-[9px]">
-          {day(t0)}
+          {tick(t0, t1 - t0, daily)}
         </text>
         {t1 !== t0 && (
           <text x={W - PAD.r} y={H - 4} textAnchor="end" className="fill-muted-foreground text-[9px]">
-            {day(t1)}
+            {tick(t1, t1 - t0, daily)}
           </text>
         )}
         {series.map((s) => {

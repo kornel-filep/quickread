@@ -1,21 +1,24 @@
-import { useState } from "react"
+import { CalendarRange, Clock } from "lucide-react"
+import { type FormEvent, useState } from "react"
 
 import { useData } from "@/api"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { cn } from "@/lib/utils"
 
+import { fromInput, type Period, PRESETS, presetPeriod, rangeError, toInput, when, zone } from "./time"
 import Trend, { type Point, seriesStyle } from "./Trend"
 import type { Config, EvalPoint, History as HistoryData } from "./types"
 
-const PERIODS = [30, 90, 365]
+const INPUT =
+  "h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
 const short = (sha: string | null) => (sha ? sha.slice(0, 7) : "unknown commit")
 
 function evalNote(e: EvalPoint) {
   const verdict = e.passed === false ? "missed the bar" : e.passed ? "passed" : ""
-  return `${e.metric}: ${e.value} ${verdict} · ${e.at.slice(0, 16).replace("T", " ")} · ${short(e.git_sha)} · ${e.model ?? "no model"}${
+  return `${e.metric}: ${e.value} ${verdict} · ${when(e.at)} · ${short(e.git_sha)} · ${e.model ?? "no model"}${
     e.judge ? `, judge ${e.judge}` : ""
   } · ${e.source ?? ""}`
 }
@@ -50,11 +53,93 @@ function Legend({ models, order }: { models: string[]; order: string[] }) {
   )
 }
 
+/** Preset buttons plus a custom range form (specs/020-history-time-ranges). Picking the current preset again refreshes it. */
+function PeriodPicker({ period, onChange }: { period: Period; onChange: (p: Period) => void }) {
+  const [draft, setDraft] = useState<{ from: string; to: string } | null>(null) // the open custom form
+  const [problem, setProblem] = useState<string | null>(null)
+  const custom = draft !== null || period.preset === "custom"
+  const segment = (on: boolean) =>
+    cn("h-7 rounded-md px-3 text-xs", on ? "bg-card text-foreground shadow-sm hover:bg-card dark:bg-secondary dark:hover:bg-secondary" : "text-muted-foreground")
+
+  function apply(e: FormEvent) {
+    e.preventDefault()
+    const [from, to] = [fromInput(draft!.from), fromInput(draft!.to)]
+    const reason = rangeError(from, to)
+    setProblem(reason)
+    if (reason) return
+    setDraft(null)
+    onChange({ preset: "custom", from, to })
+  }
+
+  return (
+    <div className="relative">
+      <div role="group" aria-label="Period" className="inline-flex flex-wrap gap-0.5 rounded-lg bg-muted p-1">
+        {PRESETS.map((p) => (
+          <Button
+            key={p.id}
+            variant="ghost"
+            aria-pressed={!custom && period.preset === p.id}
+            aria-label={p.label}
+            title={p.label}
+            className={segment(!custom && period.preset === p.id)}
+            onClick={() => {
+              setDraft(null)
+              setProblem(null)
+              onChange(presetPeriod(p.id))
+            }}
+          >
+            {p.short}
+          </Button>
+        ))}
+        <Button
+          variant="ghost"
+          aria-pressed={custom}
+          aria-expanded={draft !== null}
+          className={segment(custom)}
+          onClick={() => setDraft(draft ? null : { from: toInput(period.from), to: toInput(period.to) })}
+        >
+          <CalendarRange />
+          Custom
+        </Button>
+      </div>
+      {draft && (
+        <form
+          onSubmit={apply}
+          onKeyDown={(e) => e.key === "Escape" && setDraft(null)}
+          aria-label="Custom period"
+          className="z-20 mt-2 grid gap-2 rounded-lg border bg-popover p-3 shadow-lg sm:absolute sm:top-full sm:right-0 sm:w-max"
+        >
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="grid gap-1">
+              <Label htmlFor="period-from">From</Label>
+              <input id="period-from" type="datetime-local" className={INPUT} value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />
+            </div>
+            <div className="grid gap-1">
+              <Label htmlFor="period-to">To</Label>
+              <input id="period-to" type="datetime-local" className={INPUT} value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
+            </div>
+            <Button type="submit" size="sm" className="h-9">
+              Apply
+            </Button>
+          </div>
+          {problem && (
+            <p role="alert" className="text-sm text-destructive">
+              {problem}
+            </p>
+          )}
+        </form>
+      )}
+    </div>
+  )
+}
+
 export default function History() {
-  const [days, setDays] = useState(90)
+  const [period, setPeriod] = useState<Period>(() => presetPeriod("30d"))
   const config = useData<Config>("config")
   const [attempt, setAttempt] = useState(0)
-  const { data, error, loading } = useData<HistoryData>(`history?days=${days}${attempt ? `&retry=${attempt}` : ""}`)
+  const range = `from=${new Date(period.from).toISOString()}&to=${new Date(period.to).toISOString()}`
+  const { data, error, loading } = useData<HistoryData>(`history?${range}${attempt ? `&retry=${attempt}` : ""}`)
+  const span = `${when(period.from)} – ${when(period.to)}`
   const order = config.data?.models ?? []
 
   const production = byKey(data?.production ?? [], (p) => p.measure)
@@ -66,21 +151,23 @@ export default function History() {
 
   return (
     <div className="grid gap-8">
-      <div className="flex items-end justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="grid gap-1">
           <h1 className="text-xl font-semibold">Quality over time</h1>
           <p className="text-sm text-muted-foreground">From the quality ledger: every eval run and every production check.</p>
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" aria-label="Shown period">
+            <Clock className="size-4 text-muted-foreground" aria-hidden="true" />
+            <span className="font-medium tabular-nums">{span}</span>
+            <span className="text-xs text-muted-foreground">{zone()}</span>
+          </p>
         </div>
-        <div className="grid gap-1">
-          <Label htmlFor="period">Period</Label>
-          <NativeSelect id="period" size="sm" value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            {PERIODS.map((d) => (
-              <NativeSelectOption key={d} value={d}>
-                Last {d} days
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        </div>
+        <PeriodPicker
+          period={period}
+          onChange={(p) => {
+            setAttempt(0)
+            setPeriod(p)
+          }}
+        />
       </div>
 
       {error && (
@@ -94,7 +181,7 @@ export default function History() {
         </Alert>
       )}
       {loading && <Skeleton className="h-64 w-full" />}
-      {data && !evals.length && !production.size && <p className="text-muted-foreground">No quality records in the last {days} days.</p>}
+      {data && !evals.length && !production.size && <p className="text-muted-foreground">No quality records from {span}.</p>}
 
       {production.size > 0 && (
         <section className="grid gap-3">
@@ -105,6 +192,7 @@ export default function History() {
                 key={measure}
                 title={measure}
                 order={[measure]}
+                daily
                 points={rows.map((r) => ({ t: Date.parse(r.day), y: r.value, series: measure, note: `${r.day}: ${r.value.toFixed(2)} (${r.n} records)` }))}
               />
             ))}
@@ -157,7 +245,7 @@ export default function History() {
               <tbody>
                 {[...evals].reverse().map((e, i) => (
                   <tr key={i} className="border-t">
-                    <td className="p-1 whitespace-nowrap">{e.at.slice(0, 16).replace("T", " ")}</td>
+                    <td className="p-1 whitespace-nowrap">{when(e.at)}</td>
                     <td className="p-1">{e.suite === "golden_live" ? "live" : "offline"}</td>
                     <td className="p-1">{e.metric}</td>
                     <td className="p-1">{e.value}</td>

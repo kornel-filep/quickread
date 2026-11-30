@@ -14,7 +14,7 @@ export type EvalPoint = {
   source: string | null
 }
 export type ProductionPoint = { day: string; measure: string; value: number; n: number }
-export type History = { days: number; evals: EvalPoint[]; production: ProductionPoint[] }
+export type History = { from: string; to: string; evals: EvalPoint[]; production: ProductionPoint[] } // specs/020-history-time-ranges
 export type Status = "queued" | "running" | "passed" | "failed" | "errored"
 export type Run = {
   id: string

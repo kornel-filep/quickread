@@ -31,6 +31,7 @@ RUN_ID = re.compile(r"[0-9a-f-]{36}")
 MAX_PROMPT, MAX_LABEL = 20_000, 80  # specs/019-prompt-experiments data-model.md Validation
 RECENT = 20
 QUERY_SECONDS = 25
+MAX_DAYS, DEFAULT_DAYS = 730, 30  # specs/020-history-time-ranges/contracts/qa-api.md
 # research.md R4: one value per day and production measure
 MEASURES = {
     "live_judge": "Live judge faithfulness",
@@ -42,7 +43,8 @@ MEASURES = {
 EVALS_SQL = """
 SELECT suite, subject AS metric, ts AS at, score AS value, passed, git_sha, model_id AS model, judge_model AS judge, source
 FROM checks
-WHERE suite IN ('golden_live', 'golden_offline') AND score IS NOT NULL AND dt >= ?
+WHERE suite IN ('golden_live', 'golden_offline') AND score IS NOT NULL AND dt BETWEEN ? AND ?
+      AND from_iso8601_timestamp(ts) BETWEEN from_iso8601_timestamp(?) AND from_iso8601_timestamp(?)
 ORDER BY ts
 """
 PRODUCTION_SQL = """
@@ -51,7 +53,7 @@ SELECT day, suite,
                 WHEN passed THEN 1.0 WHEN NOT passed THEN 0.0 END) AS value,
        count(*) AS n
 FROM checks
-WHERE dt >= ? AND ((suite = 'live_judge' AND subject = 'daily') OR (suite = 'judge_agreement' AND subject = 'agreement')
+WHERE dt BETWEEN ? AND ? AND ((suite = 'live_judge' AND subject = 'daily') OR (suite = 'judge_agreement' AND subject = 'agreement')
       OR suite = 'feedback' OR (suite IN ('digest_check', 'podcast_check') AND attempt <= 1))
 GROUP BY 1, 2
 ORDER BY 1
@@ -116,12 +118,40 @@ def athena(queries):
     return results
 
 
-def history(days):
-    since = (datetime.now(UTC) - timedelta(days=days)).date().isoformat()
-    params = [f"'{since}'"]  # a date the app computed, passed as an Athena execution parameter, never user text
-    evals, production = athena([(EVALS_SQL, params), (PRODUCTION_SQL, params)])
+def period(query):
+    """(start, end) in UTC from ?from=&to= (ISO 8601 with an offset); the last 30 days when both are absent.
+    Raises ValueError with the reason a range is refused."""
+    if "from" not in query and "to" not in query:
+        end = datetime.now(UTC)
+        return end - timedelta(days=DEFAULT_DAYS), end
+    try:
+        start, end = (datetime.fromisoformat(query.get(k, "")) for k in ("from", "to"))
+    except ValueError:
+        raise ValueError("from and to must both be ISO 8601 times.") from None
+    if start.tzinfo is None or end.tzinfo is None:
+        raise ValueError("from and to need a time zone offset, such as Z or +01:00.")
+    try:
+        start, end = start.astimezone(UTC), end.astimezone(UTC)
+    except OverflowError:  # a calendar-edge date such as year 1 at +14:00 has no UTC equivalent
+        raise ValueError("from and to must be between the years 1 and 9999.") from None
+    if not timedelta(0) < end - start <= timedelta(days=MAX_DAYS):
+        raise ValueError(f"from must be before to, at most {MAX_DAYS} days apart.")
+    return start, end
+
+
+def history(start, end):
+    # research.md R2: production is per day (dt), eval points by their exact time; Athena execution parameters the app
+    # formatted from parsed datetimes, never user text
+    days = [f"'{d.date().isoformat()}'" for d in (start, end)]
+    times = [f"'{d.isoformat(timespec='seconds')}'" for d in (start, end)]
+    evals, production = athena([(EVALS_SQL, days + times), (PRODUCTION_SQL, days)])
     production = [{"day": r["day"], "measure": MEASURES[r["suite"]], "value": r["value"], "n": r["n"]} for r in production]
-    return {"days": days, "evals": evals, "production": [p for p in production if p["value"] is not None]}
+    return {
+        "from": start.isoformat(timespec="seconds"),
+        "to": end.isoformat(timespec="seconds"),
+        "evals": evals,
+        "production": [p for p in production if p["value"] is not None],
+    }
 
 
 # ---------------------------------------------------------------- runs (CodeBuild)
@@ -248,11 +278,12 @@ def api(method, path, data, query):
             200, {"suites": suites, "models": allowed("QA_MODELS"), "judges": allowed("QA_JUDGES"), "prompts": agents.prompts()}
         )
     if path == "/api/history" and method == "GET":
-        days = query.get("days", "90")
-        if not days.isdigit() or not 1 <= int(days) <= 730:
-            return web.respond(400, {"error": "days must be a whole number from 1 to 730."})
         try:
-            return web.respond(200, history(int(days)))
+            start, end = period(query)
+        except ValueError as e:
+            return web.respond(400, {"error": str(e)})
+        try:
+            return web.respond(200, history(start, end))
         except (RuntimeError, ClientError) as e:
             return web.respond(502, {"error": f"The quality ledger could not be read: {e}"[:300]})
     if path == "/api/runs" and method == "GET":

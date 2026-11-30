@@ -4,7 +4,7 @@ import json
 import os
 import shutil
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import boto3
@@ -302,11 +302,16 @@ def test_unknown_or_malformed_run_is_404(cookie, qa_env, rid):
 
 
 def test_history_shapes_ledger_rows(cookie, qa_env):
-    data = body(req("GET", "/api/history", cookie=cookie, query={"days": "30"}))
-    started = qa_env["athena"].started
-    assert len(started) == 2 and all(s[1] == "quickread" and s[2] == {"Database": "quickread_quality"} for s in started)
-    assert all(len(s[3]) == 1 and s[3][0].startswith("'20") for s in started)  # only the start day, app-computed
-    assert data["days"] == 30
+    data = body(
+        req("GET", "/api/history", cookie=cookie, query={"from": "2026-11-27T09:00:00+01:00", "to": "2026-11-28T00:30:00.5Z"})
+    )
+    (evals_sql, *_, evals_params), (prod_sql, *_, prod_params) = qa_env["athena"].started
+    assert all(s[1] == "quickread" and s[2] == {"Database": "quickread_quality"} for s in qa_env["athena"].started)
+    # days for partitions, exact UTC times for eval points; all re-formatted by the app (research.md R2)
+    assert evals_params == ["'2026-11-27'", "'2026-11-28'", "'2026-11-27T08:00:00+00:00'", "'2026-11-28T00:30:00+00:00'"]
+    assert prod_params == ["'2026-11-27'", "'2026-11-28'"] and "from_iso8601_timestamp" not in prod_sql
+    assert evals_sql.count("?") == 4 and prod_sql.count("?") == 2
+    assert (data["from"], data["to"]) == ("2026-11-27T08:00:00+00:00", "2026-11-28T00:30:00+00:00")
     assert data["evals"][0] == {"suite": "golden_live", "metric": "digest pick precision", "at": "2026-11-27T10:00:00+00:00",
                                 "value": 0.9, "passed": True, "git_sha": "abc", "model": MODELS[0], "judge": JUDGES[0], "source": "ci"}  # fmt: skip
     assert data["evals"][1]["metric"] == "golden integrity" and data["evals"][1]["model"] is None  # second page, no header
@@ -316,9 +321,29 @@ def test_history_shapes_ledger_rows(cookie, qa_env):
     ]  # kappa undefined (null) leaves no point
 
 
-@pytest.mark.parametrize("days", ["0", "731", "abc", "-5"])
-def test_history_period_is_validated(cookie, qa_env, days):
-    assert req("GET", "/api/history", cookie=cookie, query={"days": days})["statusCode"] == 400
+def test_history_defaults_to_the_last_30_days(cookie, qa_env):
+    data = body(req("GET", "/api/history", cookie=cookie))
+    start, end = (datetime.fromisoformat(data[k]) for k in ("from", "to"))
+    assert end - start == timedelta(days=30) and abs(datetime.now(UTC) - end) < timedelta(minutes=1)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"from": "2026-11-27T09:00:00Z"},  # to missing
+        {"to": "2026-11-27T09:00:00Z"},
+        {"from": "yesterday", "to": "2026-11-27T09:00:00Z"},
+        {"from": "2026-11-27T09:00:00", "to": "2026-11-27T10:00:00"},  # no offset
+        {"from": "2026-11-27T10:00:00Z", "to": "2026-11-27T10:00:00Z"},  # empty
+        {"from": "2026-11-27T11:00:00Z", "to": "2026-11-27T10:00:00Z"},  # reversed
+        {"from": "2024-11-26T10:00:00Z", "to": "2026-11-27T10:00:00Z"},  # over 730 days
+        {"from": "2026-11-27T09:00:00Z'; DROP TABLE checks; --", "to": "2026-11-27T10:00:00Z"},
+        {"from": "0001-01-01T00:00:00+14:00", "to": "0001-01-02T00:00:00+14:00"},  # no UTC equivalent
+    ],
+)
+def test_history_range_is_validated(cookie, qa_env, query):
+    resp = req("GET", "/api/history", cookie=cookie, query=query)
+    assert resp["statusCode"] == 400 and body(resp)["error"]
     assert qa_env["athena"].started == []
 
 
