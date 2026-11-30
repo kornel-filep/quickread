@@ -141,13 +141,6 @@ def test_api_key_from_env_else_secret(aws, monkeypatch):
     assert claude.api_key() == "sk-secret"
 
 
-def test_live_evals_refuse_the_same_model_and_judge():
-    from evals import live
-
-    with pytest.raises(SystemExit, match="must differ"):
-        live.main(["--model", "claude-sonnet-5-5", "--judge", "claude-sonnet-5-5"])
-
-
 def test_a_prose_answer_from_the_judge_gives_no_verdicts(fake, monkeypatch):
     fake([[{"type": "text", "text": "All supported."}]])
     monkeypatch.setattr(judge, "JUDGE_MODEL", "claude-sonnet-5-5")

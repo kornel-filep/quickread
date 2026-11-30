@@ -93,12 +93,13 @@ describe("QA dashboard", () => {
     expect(await screen.findByText("This page refreshes on its own until the run finishes.")).toBeInTheDocument()
   })
 
-  it("will not start a run judged by its own model, and the guardrail suite forces the guardrail on", async () => {
+  it("lets a model judge itself, and the guardrail suite forces the guardrail on", async () => {
     at("/runs")
     mockApi({ "GET config": { body: config }, "GET runs?n=0": { body: { runs: [] } } })
     render(<App />)
     await userEvent.selectOptions(await screen.findByLabelText("Judge"), config.judges[1])
-    expect(screen.getByRole("button", { name: "Start run" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Start run" })).toBeEnabled()
+    expect(screen.queryByText(/must be a different model/)).not.toBeInTheDocument()
     await userEvent.click(screen.getByLabelText("Guardrail scores"))
     expect(screen.getByLabelText("Run the agents behind the Bedrock guardrail")).toBeChecked()
   })
@@ -127,5 +128,91 @@ describe("QA dashboard", () => {
     mockApi({ [`GET runs/${ID}`]: { body: { run: run({ status: "errored" }), reports: {} } } })
     render(<App />)
     expect(await screen.findByText("This run wrote no results. The log says what went wrong.")).toBeInTheDocument()
+  })
+
+  describe("comparing runs", () => {
+    const A = "aaaaaaaa-0000-0000-0000-000000000000"
+    const B = "bbbbbbbb-0000-0000-0000-000000000000"
+    const C = "cccccccc-0000-0000-0000-000000000000"
+    const m = (name: string, value: number, passed = true, op = ">=", bar = 0.8) => ({ name, value, op, bar, passed })
+    const detail = (id: string, started: string, metrics: object[], extra = {}) => ({
+      run: run({ id, started, ended: null, ...extra }),
+      reports: { live: { passed: true, metrics, failures: [] } },
+    })
+    // B is listed first but started later: letters follow start time, not the address
+    const routes = {
+      [`GET runs/${A}`]: { body: detail(A, "2026-11-27T10:00:00+00:00", [m("digest pick precision", 0.9), m("podcasts produced", 0.96), m("eval cost usd (info)", 0.0064, true, ">=", 0)]) },
+      [`GET runs/${B}`]: {
+        body: detail(B, "2026-11-28T10:00:00+00:00", [m("digest pick precision", 0.85), m("podcasts produced", 0.26, false), m("summary faithfulness (judge)", 1, true, ">=", 0.95)], {
+          model: "claude-haiku-5-5", suites: ["ranking", "podcasts", "summaries"],
+        }),
+      },
+      [`GET runs/${C}`]: { body: detail(C, "2026-11-29T10:00:00+00:00", [m("digest pick precision", 0.7, false)], { judge: config.models[0] }) },
+    }
+
+    it("picks runs on the list and opens the comparison", async () => {
+      at("/runs")
+      const runs = [run({ id: B }), run({ id: A })]
+      const calls = mockApi({ "GET config": { body: config }, "GET runs?n=0": { body: { runs } }, ...routes })
+      render(<App />)
+      const compare = await screen.findByRole("button", { name: /Compare \(0\)/ })
+      await userEvent.click(screen.getByLabelText("Select run bbbbbbbb"))
+      expect(compare).toBeDisabled()
+      await userEvent.click(screen.getByLabelText("Select run aaaaaaaa"))
+      await userEvent.click(screen.getByRole("button", { name: "Compare (2)" }))
+      expect(location.pathname).toBe(`/compare/${B},${A}`)
+      expect(await screen.findByRole("heading", { name: "Compare runs" })).toBeInTheDocument()
+      expect(calls.filter((c) => c.route.startsWith("GET runs/")).length).toBe(2)
+    })
+
+    it("lines metrics up per run, with bars, deltas, changes and what differs", async () => {
+      at(`/compare/${B},${A}`)
+      mockApi(routes)
+      render(<App />)
+      const precision = await screen.findByLabelText("B · claude-haiku-5-5 · 0.850 · bar >= 0.8 met · −0.050 vs A")
+      expect(screen.getByLabelText(`A · ${config.models[0]} · 0.900 · bar >= 0.8 met`)).toBeInTheDocument()
+      await userEvent.hover(precision)
+      expect(screen.getByRole("tooltip")).toHaveTextContent("−0.050 vs A")
+      // set-up: model and evals differ, judge does not
+      const rowOf = (name: string) => screen.getByRole("rowheader", { name: new RegExp(`^${name}`) })
+      expect(within(rowOf("Model")).getByText("differs")).toBeInTheDocument()
+      expect(within(rowOf("Evals")).getByText("differs")).toBeInTheDocument()
+      expect(within(rowOf("Judge")).queryByText("differs")).not.toBeInTheDocument()
+      // changes against A: podcasts produced went from met to missed
+      const changes = screen.getByRole("list", { name: "Changes against A" })
+      expect(changes).toHaveTextContent("1 newly missed")
+      expect(changes).toHaveTextContent("missed: podcasts produced")
+      expect(changes).toHaveTextContent("2 shared metrics with a bar")
+      // a metric only B ran shows "not run" for A; info metrics have no met / missed mark
+      expect(screen.getByLabelText("A · not run")).toBeInTheDocument()
+      expect(screen.getByLabelText(`A · ${config.models[0]} · 0.006`)).toBeInTheDocument()
+      expect(screen.getByText(/ran different evals/)).toBeInTheDocument()
+    })
+
+    it("flags self-grading and differing judges, and filters the metrics", async () => {
+      at(`/compare/${A},${B},${C}`)
+      mockApi(routes)
+      render(<App />)
+      expect(await screen.findByText("Run C graded itself: its judge is the model under test.")).toBeInTheDocument()
+      expect(screen.getByText(/The judges differ/)).toBeInTheDocument()
+      const metrics = () => within(screen.getByRole("list", { name: "Metrics" })).getAllByRole("listitem").map((li) => li.querySelector("p")!.textContent)
+      expect(metrics()).toEqual(["digest pick precision", "podcasts produced", "summary faithfulness (judge)", "eval cost usd (info)"])
+      await userEvent.click(screen.getByRole("radio", { name: "Shared by every run" }))
+      expect(metrics()).toEqual(["digest pick precision"])
+      await userEvent.click(screen.getByRole("radio", { name: "Met / missed differs" }))
+      expect(metrics()).toEqual(["digest pick precision", "podcasts produced"])
+    })
+
+    it("still compares when a run cannot be read, and refuses a bad address", async () => {
+      at(`/compare/${A},${C}`)
+      mockApi({ [`GET runs/${A}`]: routes[`GET runs/${A}`], [`GET runs/${C}`]: { status: 404, body: { error: "No such run." } } })
+      const { unmount } = render(<App />)
+      expect(await screen.findByText("Run cccccccc: No such run.")).toBeInTheDocument()
+      expect(screen.getByText("digest pick precision")).toBeInTheDocument()
+      unmount()
+      at(`/compare/${A}`)
+      render(<App />)
+      expect(screen.getByText(/Pick two to four runs to compare/)).toBeInTheDocument()
+    })
   })
 })

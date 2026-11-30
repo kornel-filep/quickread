@@ -164,8 +164,6 @@ def check_run(data):
         return "That model is not on the allowed list."
     if judge not in allowed("QA_JUDGES"):
         return "That judge is not on the allowed list."
-    if judge == model:
-        return "The judge must be a different model from the one it judges."
     if not isinstance(guardrail, bool):
         return "guardrail must be true or false."
     return None

@@ -82,7 +82,9 @@ QA dashboard (spec: [`specs/016-qa-dashboard`](specs/016-qa-dashboard/spec.md)):
 per commit and model, and the daily production measures (live judge, judge agreement, owner approval, first-try pass rates),
 straight from the quality ledger with Athena. It also starts eval runs of the deployed commit in AWS CodeBuild: pick the
 evals, the model under test, the judge and the guardrail; the run's scores against the bars land on its page and, tagged
-`source=qa`, in the ledger. One run at a time. Code: [`qa/app.py`](qa/app.py), UI in [`web/qa/`](web/qa/), runner
+`source=qa`, in the ledger. One run at a time. The judge may be the model under test, to measure self-grading. Tick two to
+four runs to compare them side by side ([`specs/018-compare-runs`](specs/018-compare-runs/spec.md)): what differs in their
+set-up, which bars newly missed or met since the oldest run, and every metric as one bar per run. Code: [`qa/app.py`](qa/app.py), UI in [`web/qa/`](web/qa/), runner
 [`scripts/qa_run.sh`](scripts/qa_run.sh).
 
 ## Commands
