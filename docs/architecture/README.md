@@ -20,8 +20,8 @@ They are sized to be read on a projector: large text, few arrows, high contrast.
 ## Editing
 
 Open the `.excalidraw` file at [excalidraw.com](https://excalidraw.com) (menu, Open) or with the Excalidraw extension for
-VS Code, then export the SVG again with the same name. Each box and its text are one group, and arrows are bound to
-their boxes, so moving a box keeps the picture together.
+VS Code, then export the SVG again with the same name. Each box, its icons and its text are one group, and arrows are
+bound to their boxes, so moving a box keeps the picture together.
 
 Keep the diagrams true to the deployed system: when a change adds, removes or rewires an AWS resource, update C2 in the same
 pull request.
@@ -41,3 +41,6 @@ pull request.
   agents and QA dashboard), Route 53 and ACM behind both CloudFront distributions, the daily run's Titan embedding calls,
   the agents' topic-catalogue reads, Polly writing each MP3 straight into the media bucket, the QA bucket (run reports and
   prompt versions), AWS Budgets, and the eval gate's results in the quality ledger (`golden_pr`, `redteam`).
+
+AWS service icons are from the official [AWS Architecture Icons](https://aws.amazon.com/architecture/icons/) set
+(release 01/30/2026), used as AWS allows for architecture diagrams.
