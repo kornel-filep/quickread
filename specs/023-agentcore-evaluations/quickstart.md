@@ -18,6 +18,7 @@ setting; `tofu test` in `infra/qa` plans the evaluator and the new permissions.
 
 ```sh
 export AGENTCORE_EVALUATOR_ID=$(tofu -chdir=infra/qa output -raw agentcore_evaluator_id)
+export AGENTCORE_EVALUATOR_ARN=$(tofu -chdir=infra/qa output -raw agentcore_evaluator_arn)  # specs/024 recommendations
 AWS_PROFILE=... uv run python evals/live.py --only summaries,chats --agentcore --report build/live.json
 jq '.agentcore.pairs[] | {name, agreement, both_pass, both_fail, only_agentcore_fails, only_quickread_fails}' build/live.json
 jq '.metrics[] | select(.name | startswith("agentcore") or startswith("judge "))' build/live.json
@@ -55,5 +56,6 @@ First PR: the deploy on merge gives the QA build role `bedrock-agentcore:Evaluat
 the QuickRead-rubric rows say "not available". Second PR (after the owner applies its `infra/ci` grant,
 `bedrock-agentcore:CreateEvaluator` on `*` for the `App=quickread-qa` tag): the deploy adds
 `aws_bedrockagentcore_evaluator.quickread_faithfulness` (level TRACE, judge `eu.amazon.nova-pro-v1:0`, instructions
-from `infra/qa/judge_rubric.txt`), the CodeBuild variable `AGENTCORE_EVALUATOR_ID` and the build role's
-`bedrock:InvokeModelWithResponseStream`. No change in `infra/` or production roles.
+from `infra/qa/judge_rubric.txt`), the CodeBuild variables `AGENTCORE_EVALUATOR_ID` and `AGENTCORE_EVALUATOR_ARN`
+(specs/024's recommendations) and the build role's `bedrock:InvokeModelWithResponseStream`. No change in `infra/` or
+production roles.

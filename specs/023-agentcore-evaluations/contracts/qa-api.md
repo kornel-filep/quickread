@@ -28,5 +28,6 @@
 ## Run executor (`scripts/qa_run.sh`)
 
 New build environment `AGENTCORE` (`on` or `off`), passed by the QA Lambda for every new run. `on` adds `--agentcore`
-to the live evals; the log line prints it. The CodeBuild project gains `AGENTCORE_EVALUATOR_ID` (the QuickRead-rubric
-evaluator, set by `infra/qa` in the second PR, research R8; until then the rubric rows say "not available").
+to the live evals; the log line prints it. The CodeBuild project gains `AGENTCORE_EVALUATOR_ID` and
+`AGENTCORE_EVALUATOR_ARN` (the QuickRead-rubric evaluator's id and ARN, set by `infra/qa` in the second PR, research
+R8; until then the rubric rows say "not available").

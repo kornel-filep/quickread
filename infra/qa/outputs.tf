@@ -10,3 +10,12 @@ output "secret_id" {
 output "project" {
   value = aws_codebuild_project.evals.name
 }
+
+output "agentcore_evaluator_id" {
+  description = "AGENTCORE_EVALUATOR_ID for a local evals/live.py --agentcore run (specs/023-agentcore-evaluations)"
+  value       = aws_bedrockagentcore_evaluator.quickread_faithfulness.evaluator_id
+}
+
+output "agentcore_evaluator_arn" {
+  value = aws_bedrockagentcore_evaluator.quickread_faithfulness.evaluator_arn
+}
