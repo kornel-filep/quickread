@@ -7,5 +7,5 @@ import { defineConfig } from "vite"
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
-  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"] },
+  test: { environment: "jsdom", setupFiles: ["src/test-setup.ts"], env: { TZ: "Europe/Budapest" } }, // local-time assertions (specs/020)
 })

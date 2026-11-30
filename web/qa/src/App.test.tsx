@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { at, mockApi } from "@/test-utils"
 
@@ -22,8 +22,14 @@ const run = (extra = {}) => ({
   id: ID, status: "passed", suites: ["ranking"], model: config.models[0], judge: config.judges[0], guardrail: false,
   git_sha: "abc1234def", label: null, edited_prompts: [], started: "2026-11-27T10:00:00+00:00", ended: "2026-11-27T10:09:00+00:00", log_url: "https://logs.example/x", ...extra,
 })
+// History requests are computed from the clock: tests pin it to 30 Nov 2026 12:00 UTC (13:00 in Budapest, vite.config.ts)
+const NOW = Date.parse("2026-11-30T12:00:00Z")
+const pinClock = () => vi.useFakeTimers({ toFake: ["Date"], now: NOW })
+const range = (from: string, to: string) => `GET history?from=${from}&to=${to}`
+const LAST30 = range("2026-10-31T12:00:00.000Z", "2026-11-30T12:00:00.000Z")
 const history = {
-  days: 90,
+  from: "2026-10-31T12:00:00+00:00",
+  to: "2026-11-30T12:00:00+00:00",
   evals: [
     { suite: "golden_live", metric: "digest pick precision", at: "2026-11-20T10:00:00+00:00", value: 0.7, passed: false, git_sha: "aaa", model: config.models[0], judge: config.judges[0], source: "ci" },
     { suite: "golden_live", metric: "digest pick precision", at: "2026-11-27T10:00:00+00:00", value: 0.9, passed: true, git_sha: "bbb", model: config.models[1], judge: config.judges[0], source: "qa" },
@@ -33,9 +39,12 @@ const history = {
 }
 
 describe("QA dashboard", () => {
+  afterEach(() => vi.useRealTimers())
+
   it("asks to sign in when the session is missing", async () => {
     at("/")
-    const calls = mockApi({ "GET config": { status: 401, body: { error: "sign in" } }, "GET history?days=90": { status: 401 }, "POST login": { status: 204 } })
+    pinClock()
+    const calls = mockApi({ "GET config": { status: 401, body: { error: "sign in" } }, [LAST30]: { status: 401 }, "POST login": { status: 204 } })
     render(<App />)
     await userEvent.type(await screen.findByLabelText("Password"), "pw")
     expect(screen.getByText("Quality dashboard. Sign in to see it.")).toBeInTheDocument()
@@ -45,7 +54,8 @@ describe("QA dashboard", () => {
 
   it("charts eval metrics per model and production measures", async () => {
     at("/")
-    mockApi({ "GET config": { body: config }, "GET history?days=90": { body: history } })
+    pinClock()
+    mockApi({ "GET config": { body: config }, [LAST30]: { body: history } })
     render(<App />)
     expect(await screen.findByRole("img", { name: "digest pick precision: 2 points" })).toBeInTheDocument()
     expect(screen.getByRole("img", { name: "Live judge faithfulness: 1 points" })).toBeInTheDocument()
@@ -54,14 +64,60 @@ describe("QA dashboard", () => {
     const missed = screen.getByLabelText(/digest pick precision: 0.7 missed the bar/)
     await userEvent.hover(missed)
     expect(screen.getByRole("tooltip")).toHaveTextContent("aaa")
+    expect(screen.getByRole("tooltip")).toHaveTextContent("20 Nov 2026, 11:00") // 10:00 UTC in Budapest
+    expect(screen.getAllByRole("cell", { name: "20 Nov 2026, 11:00" })).toHaveLength(1)
+  })
+
+  it("defaults to the last 30 days and switches presets in one click", async () => {
+    at("/")
+    pinClock()
+    const calls = mockApi({
+      "GET config": { body: config },
+      [LAST30]: { body: history },
+      [range("2026-11-30T11:00:00.000Z", "2026-11-30T12:00:00.000Z")]: { body: { ...history, evals: [], production: [] } },
+    })
+    render(<App />)
+    expect(await screen.findByRole("img", { name: "digest pick precision: 2 points" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Last 30 days" })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByLabelText("Shown period")).toHaveTextContent("31 Oct 2026, 13:00 – 30 Nov 2026, 13:00Europe/Budapest, CET")
+    await userEvent.click(screen.getByRole("button", { name: "Last hour" }))
+    expect(await screen.findByText("No quality records from 30 Nov 2026, 12:00 – 30 Nov 2026, 13:00.")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Last hour" })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByRole("button", { name: "Last 30 days" })).toHaveAttribute("aria-pressed", "false")
+    expect(calls.filter((c) => c.route.startsWith("GET history"))).toHaveLength(2)
+  })
+
+  it("applies a custom range in local time and refuses a reversed one", async () => {
+    at("/")
+    pinClock()
+    const custom = range("2026-11-27T08:00:00.000Z", "2026-11-27T11:00:00.000Z") // 09:00-12:00 in Budapest
+    const calls = mockApi({ "GET config": { body: config }, [LAST30]: { body: history }, [custom]: { body: history } })
+    render(<App />)
+    await userEvent.click(await screen.findByRole("button", { name: "Custom" }))
+    const [from, to] = [screen.getByLabelText("From"), screen.getByLabelText("To")]
+    expect(from).toHaveValue("2026-10-31T13:00") // pre-filled with the period shown
+    expect(to).toHaveValue("2026-11-30T13:00")
+    fireEvent.change(from, { target: { value: "2026-11-27T12:00" } })
+    fireEvent.change(to, { target: { value: "2026-11-27T09:00" } })
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+    expect(screen.getByRole("alert")).toHaveTextContent("The start must be before the end.")
+    expect(calls.filter((c) => c.route.startsWith("GET history"))).toHaveLength(1)
+    fireEvent.change(from, { target: { value: "2026-11-27T09:00" } })
+    fireEvent.change(to, { target: { value: "2026-11-27T12:00" } })
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+    await waitFor(() => expect(calls.some((c) => c.route === custom)).toBe(true))
+    expect(screen.getByRole("button", { name: "Custom" })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByLabelText("Shown period")).toHaveTextContent("27 Nov 2026, 09:00 – 27 Nov 2026, 12:00")
+    expect(screen.queryByLabelText("From")).not.toBeInTheDocument()
   })
 
   it("offers a retry when the ledger cannot be read", async () => {
     at("/")
+    pinClock()
     mockApi({
       "GET config": { body: config },
-      "GET history?days=90": { status: 502, body: { error: "The quality ledger could not be read: slow" } },
-      "GET history?days=90&retry=1": { body: history },
+      [LAST30]: { status: 502, body: { error: "The quality ledger could not be read: slow" } },
+      [`${LAST30}&retry=1`]: { body: history },
     })
     render(<App />)
     await userEvent.click(await screen.findByRole("button", { name: "Try again" }))
@@ -70,9 +126,10 @@ describe("QA dashboard", () => {
 
   it("says so when the ledger has nothing for the period", async () => {
     at("/")
-    mockApi({ "GET config": { body: config }, "GET history?days=90": { body: { days: 90, evals: [], production: [] } } })
+    pinClock()
+    mockApi({ "GET config": { body: config }, [LAST30]: { body: { ...history, evals: [], production: [] } } })
     render(<App />)
-    expect(await screen.findByText("No quality records in the last 90 days.")).toBeInTheDocument()
+    expect(await screen.findByText("No quality records from 31 Oct 2026, 13:00 – 30 Nov 2026, 13:00.")).toBeInTheDocument()
   })
 
   it("starts a run with the chosen evals and models, then opens it", async () => {

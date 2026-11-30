@@ -11,7 +11,7 @@ objects (else 415/400); every route but `login` needs the `session` cookie (else
 | `POST /api/login` | `{"password": str}` | 204 + `session` cookie, or 401 |
 | `POST /api/logout` | `{}` | 204, cookie cleared |
 | `GET /api/config` | | `{"suites": [{"id", "label", "live": bool}], "models": [str], "judges": [str]}` |
-| `GET /api/history?days=N` | `N` integer 1..730, default 90 | `{"days": N, "evals": [EvalPoint], "production": [ProductionPoint]}` (data-model.md); 502 when Athena fails or times out |
+| `GET /api/history?from=&to=` | ISO 8601 times with an offset, default the last 30 days (specs/020-history-time-ranges/contracts/qa-api.md) | `{"from", "to", "evals": [EvalPoint], "production": [ProductionPoint]}` (data-model.md); 400 bad range; 502 when Athena fails or times out |
 | `GET /api/runs` | | `{"runs": [Run]}` newest first, up to 20 |
 | `POST /api/runs` | `{"suites": [str], "model": str, "judge": str, "guardrail": bool}` | 201 `{"run": Run}`; 400 unknown/empty suites, model or judge not allowed, guardrail not boolean; 409 a run is queued or running |
 | `GET /api/runs/<id>` | `<id>` UUID | `{"run": Run, "reports": {"live"?: Report, "offline"?: Report}}`; 404 unknown run |
