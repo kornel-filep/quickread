@@ -2,6 +2,10 @@ output "web_url" {
   value = local.web_url
 }
 
+output "demo_url" {
+  value = "https://${local.demo_host}/"
+}
+
 output "web_secret_id" {
   description = "aws secretsmanager get-secret-value --secret-id <this> --query SecretString"
   value       = aws_secretsmanager_secret.web.id

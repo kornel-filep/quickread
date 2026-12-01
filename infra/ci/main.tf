@@ -61,11 +61,11 @@ resource "aws_iam_role_policy" "deploy" {
       },
       {
         # code bucket, audio digest bucket (specs/007-polly-audio-digest), canary results (specs/007-live-quality-evals),
-        # quality ledger (specs/010-quality-ledger; CI also writes eval records there)
+        # quality ledger (specs/010-quality-ledger; CI also writes eval records there), talk deck (specs/025-demo-site)
         Sid      = "Buckets"
         Effect   = "Allow"
         Action   = "s3:*"
-        Resource = flatten([for b in ["code", "audio", "canary", "quality", "qa"] : ["arn:aws:s3:::quickread-${b}-*", "arn:aws:s3:::quickread-${b}-*/*"]])
+        Resource = flatten([for b in ["code", "audio", "canary", "quality", "qa", "demo"] : ["arn:aws:s3:::quickread-${b}-*", "arn:aws:s3:::quickread-${b}-*/*"]])
       },
       {
         Sid    = "LedgerCatalog" # specs/010-quality-ledger: the Glue database and table Athena queries
@@ -298,7 +298,7 @@ resource "aws_iam_role_policy" "deploy" {
         Sid      = "DomainDistribution"
         Effect   = "Allow"
         Action   = "cloudfront:*"
-        Resource = "arn:aws:cloudfront::${local.account}:distribution/*"
+        Resource = ["arn:aws:cloudfront::${local.account}:distribution/*", "arn:aws:cloudfront::${local.account}:origin-access-control/*"] # OAC: specs/025-demo-site
       },
       {
         Sid      = "DomainRecords" # only the registrar-created zone of var.domain

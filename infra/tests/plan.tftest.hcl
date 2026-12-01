@@ -198,6 +198,12 @@ run "plan" {
     condition     = random_password.web.length >= 32
     error_message = "web password must be long"
   }
+  assert {
+    condition = (aws_s3_bucket_public_access_block.demo.block_public_policy && aws_s3_bucket_public_access_block.demo.restrict_public_buckets
+      && aws_cloudfront_distribution.demo.default_cache_behavior[0].viewer_protocol_policy == "redirect-to-https"
+    && aws_cloudfront_distribution.demo.aliases == toset(["demo.example.com"]))
+    error_message = "the talk deck (specs/025-demo-site) is served only through CloudFront over HTTPS at demo.<domain>"
+  }
 }
 
 run "rejects_bad_feeds" {
