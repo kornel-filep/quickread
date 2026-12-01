@@ -82,7 +82,7 @@ def marked(request):
     return [i for i, m in enumerate(request["messages"]) if m["content"][-1] == CP]
 
 
-def test_cache_points_mark_the_system_prompt_and_the_last_two_user_messages(monkeypatch):
+def test_cache_points_mark_the_system_prompt_and_the_brief_never_tool_results_on_nova(monkeypatch):
     monkeypatch.setattr(agents, "CACHE", True)
     llm = FakeLLM([[tool("t")], [tool("t", _id="t2")], [text("done")]])
     msgs = [{"role": "user", "content": [text("brief")]}]
@@ -91,9 +91,21 @@ def test_cache_points_mark_the_system_prompt_and_the_last_two_user_messages(monk
 
     first, last = llm.requests[0], llm.requests[2]
     assert first["system"] == [{"text": "sys"}, CP] and first["messages"] == [{"role": "user", "content": [text("brief"), CP]}]
-    assert marked(last) == [2, 4]  # where the previous call ended, and the latest tool results; the brief is not marked
+    assert marked(last) == [0]  # every call reads the brief's cache (.specify/bugs/nova-cachepoint-tool-loop)
     assert all(json.dumps(r).count("cachePoint") <= 3 for r in llm.requests)  # the providers allow 4
+    for r in llm.requests:  # Nova refuses a point in a message with tool results
+        assert not [m for m in r["messages"] if CP in m["content"] and any("toolResult" in b for b in m["content"])]
     assert "cachePoint" not in json.dumps(msgs)  # the conversation itself never holds a mark
+
+
+def test_claude_keeps_its_marks_on_the_last_two_user_messages(monkeypatch):  # research R1; Claude takes them
+    loop = [{"role": "user", "content": [text("brief")]}, {"role": "assistant", "content": [{"toolUse": {"toolUseId": "t"}}]},
+            {"role": "user", "content": [{"toolResult": {"toolUseId": "t", "content": [text("ok")]}}]}]  # fmt: skip
+    for model, want in ((agents.MODEL, [0]), ("claude-opus-5-5", [0, 2])):
+        monkeypatch.setattr(agents, "MODEL", model)
+        system, sent = agents.cached("sys", loop)
+        assert system == [{"text": "sys"}, CP] and marked({"messages": sent}) == want, model
+    assert "cachePoint" not in json.dumps(loop)
 
 
 def test_marks_are_the_only_change_caching_makes_to_a_request(monkeypatch):  # spec US1 scenario 2
@@ -251,6 +263,20 @@ def test_short_digest_is_sent_back_until_the_last_try():  # .specify/bugs/digest
 
     out = agents.run_digest_agent(six[:3], TOPICS, FakeLLM([[tool("submit_digest", **picks(3))], [text("ok")]]))
     assert len(out["digest"]["items"]) == 3 and out["attempts"] == [[]]  # fewer candidates than MIN_PICKS: all of them do
+
+
+def test_too_many_picks_are_sent_back_with_the_count_and_cut_on_the_last_try():  # .specify/bugs/digest-over-limit-picks
+    many = [{**CANDS[0], "url": f"https://a.example/{i}", "title": f"Rust 2.{i}"} for i in range(20)]
+    llm = FakeLLM([[tool("submit_digest", **picks(16))], [tool("submit_digest", **picks(15))], [text("ok")]])
+    out = agents.run_digest_agent(many, TOPICS, llm)
+    assert len(out["digest"]["items"]) == 15
+    told = result_text(llm.requests[1]["messages"][-1]["content"][0])
+    assert "16 picks: the digest takes at most 15, so drop the 1 weakest and submit again" in told
+    assert ledger.codes(out["attempts"][0]) == ["too_many"]
+
+    out = agents.run_digest_agent(many, TOPICS, FakeLLM([[tool("submit_digest", **picks(16))]] * 3 + [[text("ok")]]))
+    assert "error" not in out and len(out["attempts"]) == 3  # the last try keeps the first 15, not the keyword fallback
+    assert [i["url"] for i in out["digest"]["items"]] == [f"https://a.example/{i}" for i in range(15)]
 
 
 def test_read_article_only_reads_candidates(monkeypatch):
