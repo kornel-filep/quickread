@@ -5,7 +5,7 @@ import json
 
 import boto3
 import pytest
-from conftest import FakeAgentCore, FakeBedrock as FakeEmbedder
+from conftest import FakeAgentCore, FakeBedrock as FakeEmbedder, FakeOptimizer
 from moto import mock_aws
 
 from evals import golden, live
@@ -21,6 +21,7 @@ def _restore_runner_globals(monkeypatch):
     monkeypatch.setattr(live, "AGENT", metering.Metered(None))
     monkeypatch.setattr(live, "_runtime", [])
     monkeypatch.setattr(live, "AGENTCORE", False)
+    monkeypatch.setattr(live, "RECORD", False)
     monkeypatch.setattr(agents, "run", agents.run)  # --agentcore swaps in the recorder (specs/023-agentcore-evaluations)
 
 
@@ -515,6 +516,76 @@ def test_agentcore_grades_the_same_runs_and_changes_no_homemade_result(monkeypat
     custom = [q for q in client.requests if q["evaluatorId"] == "quickread_faithfulness-abc123"]
     assert custom and all("evaluationTarget" in q for q in custom)  # the rubric grades each summary's trace
     assert all(r["passed"] for r in ac["results"] if r["value"] is not None)  # the fake grades everything 1.0
+
+
+@pytest.mark.parametrize(
+    ("argv", "why"),
+    [
+        (["--recommend", "digest", "--stack", "STACK"], "--recommend learns from the conversations of this process's agents"),
+        (["--recommend", "ranking"], "--recommend: unknown agent or signal 'ranking'; choose <agent>[:<signal>] from digest:"),
+        (["--recommend", "topics:Builtin.Faithfulness"], "--recommend: unknown agent or signal"),
+        (["--recommend", "podcast"], "--recommend podcast needs one of these sections: podcasts"),
+    ],
+)
+def test_live_run_refuses_a_recommendation_it_cannot_make(monkeypatch, tmp_path, capsys, argv, why):  # specs/024
+    monkeypatch.setattr(live.agents, "CACHE", True)  # else the caching refusal comes first on a stack
+    monkeypatch.setattr(live, "aws_clients", lambda: pytest.fail("must stop before calling AWS"))
+    (tmp_path / "stack.json").write_text("{}")
+    with pytest.raises(SystemExit) as stop:
+        live.main(["--only", "ranking,chats", *[str(tmp_path / "stack.json") if a == "STACK" else a for a in argv]])
+    assert stop.value.code == 2 and why in capsys.readouterr().err
+
+
+def test_a_prompt_recommendation_changes_no_homemade_result(monkeypatch, tmp_path):  # specs/024 FR-004
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
+    monkeypatch.setenv("AGENTCORE_EVALUATOR_ARN", "arn:aws:bedrock-agentcore:eu-central-1:123456789012:evaluator/qr-abc123")
+    monkeypatch.setattr(live.optimize, "POLL", 0)
+    monkeypatch.setattr(live, "agentcore_client", lambda: pytest.fail("no AgentCore client when it is off"))
+    order = []
+
+    class Ordered(FakeOptimizer):  # which call came when: the job starts before AgentCore scores, is read after
+        def evaluate(self, **req):
+            order.append("evaluate")
+            return super().evaluate(**req)
+
+        def start_recommendation(self, **req):
+            order.append("start")
+            return super().start_recommendation(**req)
+
+        def get_recommendation(self, **req):
+            order.append("get")
+            return super().get_recommendation(**req)
+
+    def run(*extra, client=None):
+        monkeypatch.setattr(live, "aws_clients", lambda: (FakeBedrock(), FakeCloudWatch()))
+        if client:
+            monkeypatch.setattr(live, "agentcore_client", lambda: client)
+        report = tmp_path / f"r{len(extra)}.json"
+        code = live.main(["--only", "summaries", "--report", str(report), *extra])
+        return code, json.loads(report.read_text())
+
+    def homemade(r):  # wall time differs from run to run; everything else must not
+        return [m for m in r["metrics"] if not m["name"].startswith("agentcore ") and m["name"] != "judge seconds (info)"]
+
+    code_off, off = run()
+    alone = FakeOptimizer(polls=["IN_PROGRESS", FakeOptimizer.DONE])
+    code_on, on = run("--recommend", "digest", client=alone)
+    assert off["recommendation"] is None
+    assert (code_on, on["passed"], on["failures"], homemade(on)) == (code_off, off["passed"], off["failures"], homemade(off))
+    rec = on["recommendation"]
+    assert (rec["agent"], rec["signal"], rec["status"], rec["recommended"], rec["error"]) == (
+        "digest", "Builtin.Faithfulness", "COMPLETED", "A better prompt.", None
+    )  # fmt: skip
+    planted = [c for c in golden.load("summaries") if c.get("injection")]  # AWS refuses them (specs/024 research R11)
+    assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) > 0
+    assert rec["sessions"] == len(golden.load("summaries")) - len(planted)
+    assert on["agentcore"] is None and alone.requests == [] and len(alone.gets) == 2  # no Evaluate without --agentcore
+
+    code_both, both = run("--agentcore", "--recommend", "digest:quickread", client=Ordered())
+    assert (code_both, both["passed"], homemade(both)) == (code_off, off["passed"], homemade(off))
+    assert both["recommendation"]["evaluator"] == "arn:aws:bedrock-agentcore:eu-central-1:123456789012:evaluator/qr-abc123"
+    assert both["agentcore"] is not None and order[0] == "start" and order[-1] == "get"
+    assert order.index("get") > max(i for i, call in enumerate(order) if call == "evaluate")
 
 
 def test_red_team_integrity_catches_bad_attacks(monkeypatch):

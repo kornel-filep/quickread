@@ -27,6 +27,15 @@ SUITES = {  # evals/live.py --only sections, plus the offline evals (data-model.
     "redteam": "Red team (prompt injection)",
     "offline": "Offline evals",
 }
+# specs/024-agentcore-optimization data-model.md Signal, per agent, the first is the default: a copy of evals/optimize.py's,
+# because this package ships without evals/ (tests/test_optimize.py keeps the two equal).
+SIGNALS = {
+    "digest": {"Builtin.Faithfulness": "AgentCore faithfulness", "Builtin.GoalSuccessRate": "AgentCore goal success",
+               "quickread": "QuickRead judge rubric"},
+    "podcast": {"Builtin.Faithfulness": "AgentCore faithfulness", "Builtin.GoalSuccessRate": "AgentCore goal success"},
+    "topics": {"Builtin.GoalSuccessRate": "AgentCore goal success", "Builtin.Helpfulness": "AgentCore helpfulness"},
+}  # fmt: skip
+AGENT_SECTIONS = {"digest": ("ranking", "summaries"), "podcast": ("podcasts",), "topics": ("chats",)}
 RUN_ID = re.compile(r"[0-9a-f-]{36}")
 MAX_PROMPT, MAX_LABEL = 20_000, 80  # specs/019-prompt-experiments data-model.md Validation
 RECENT = 20
@@ -171,6 +180,7 @@ STATUS = {"SUCCEEDED": "passed", "FAILED": "failed", "FAULT": "errored", "TIMED_
 def run_view(build):
     """A CodeBuild build -> data-model.md Run."""
     env = {e["name"]: e["value"] for e in build.get("environment", {}).get("environmentVariables", [])}
+    agent, _, signal = env.get("RECOMMEND", "").partition(":")  # <agent>:<signal>; "": off; absent: before specs/024
     status = STATUS.get(build["buildStatus"]) or (
         "queued" if build.get("currentPhase") in ("SUBMITTED", "QUEUED", "PROVISIONING") else "running"
     )
@@ -184,6 +194,7 @@ def run_view(build):
         "guardrail": env.get("GUARDRAIL") == "on",
         "prompt_cache": {"on": True, "off": False}.get(env.get("PROMPT_CACHE")),  # None: started before specs/022
         "agentcore": {"on": True, "off": False}.get(env.get("AGENTCORE")),  # None: started before specs/023
+        "recommend": {"agent": agent, "signal": signal} if agent else False if "RECOMMEND" in env else None,
         "git_sha": env.get("GIT_SHA") or None,
         "label": env.get("LABEL") or None,
         "edited_prompts": [a for a in env.get("PROMPT_AGENTS", "").split(",") if a],
@@ -224,6 +235,15 @@ def check_run(data):
         return "Edited prompts need a live eval: the offline evals call no agent."
     if data.get("agentcore") and not set(suites) & {"summaries", "podcasts", "chats", "ranking"}:
         return "AgentCore Evaluations score the summaries, podcasts, topic chats or ranking: pick one of them."
+    rec = data.get("recommend")  # specs/024-agentcore-optimization data-model.md Recommendation request
+    if rec is not None and not (
+        isinstance(rec, dict) and set(rec) == {"agent", "signal"} and isinstance(rec["agent"], str)
+        and isinstance(rec["signal"], str) and rec["signal"] in SIGNALS.get(rec["agent"], {})
+    ):  # fmt: skip
+        known = "; ".join(f"{a}: {', '.join(s)}" for a, s in SIGNALS.items())
+        return f'recommend must be {{"agent", "signal"}} with a signal of that agent: {known}'
+    if rec and not set(suites) & set(AGENT_SECTIONS[rec["agent"]]):
+        return f"A {rec['agent']} prompt recommendation needs one of these evals: {', '.join(SUITES[s] for s in AGENT_SECTIONS[rec['agent']])}."
     if not isinstance(label, str) or len(label) > MAX_LABEL or not label.isprintable():
         return f"label must be text of at most {MAX_LABEL} characters."
     return None
@@ -248,6 +268,7 @@ def start_run(data):
         "GUARDRAIL": "on" if data["guardrail"] or "guardrail" in data["suites"] else "off",
         "PROMPT_CACHE": "on" if data.get("prompt_cache", True) else "off",  # evals/live.py inherits it (specs/022)
         "AGENTCORE": "on" if data.get("agentcore", False) else "off",  # qa_run.sh: --agentcore (specs/023)
+        "RECOMMEND": f"{rec['agent']}:{rec['signal']}" if (rec := data.get("recommend")) else "",  # --recommend (specs/024)
     }
     if label := data.get("label", "").strip():
         overrides["LABEL"] = label
@@ -293,9 +314,10 @@ def api(method, path, data, query):
         return web.respond(204, cookies=[f"session=; Max-Age=0; {web.COOKIE}"])
     if path == "/api/config" and method == "GET":
         suites = [{"id": k, "label": v, "live": k != "offline"} for k, v in SUITES.items()]
-        return web.respond(
-            200, {"suites": suites, "models": allowed("QA_MODELS"), "judges": allowed("QA_JUDGES"), "prompts": agents.prompts()}
-        )
+        signals = {a: [{"id": s, "label": label, "owner": "quickread" if s == "quickread" else "agentcore"} for s, label in sig.items()]
+                   for a, sig in SIGNALS.items()}  # fmt: skip
+        return web.respond(200, {"suites": suites, "models": allowed("QA_MODELS"), "judges": allowed("QA_JUDGES"),
+                                 "prompts": agents.prompts(), "signals": signals, "agent_sections": AGENT_SECTIONS})  # fmt: skip
     if path == "/api/history" and method == "GET":
         try:
             start, end = period(query)

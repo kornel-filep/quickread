@@ -30,7 +30,8 @@ role to call `Evaluate`.
 - **Where content comes from**: the eval process's own conversations; production code, spans and logs do not change
   (FR-010). `quickread/judge.py` only moves its faithfulness rule into a constant; the prompt it sends is unchanged.
 - **Switches**: `--agentcore` (flag); `AGENTCORE=on|off` (QA build override, turned into the flag by `qa_run.sh`);
-  `AGENTCORE_EVALUATOR_ID` (CodeBuild project variable from `infra/qa`; the same variable for local runs).
+  `AGENTCORE_EVALUATOR_ID` (CodeBuild project variable from `infra/qa`; the same variable for local runs), and
+  `AGENTCORE_EVALUATOR_ARN` next to it for specs/024-agentcore-optimization's recommendations.
 - **Constraints**: informational only (FR-003); no new dependency; no change to golden cases, bars, the gate, the
   ledger schema or production roles; at most 10 targets per request; 8 requests at a time; 10-minute limit for the
   AgentCore part. The deploy role cannot create the evaluator yet (research R8): the evaluator ships in a second PR with
@@ -86,7 +87,7 @@ evals/live.py               --agentcore (refused with --stack), captures per cas
 quickread/judge.py          RULE constant (the prompt text stays byte-identical)
 qa/app.py                   agentcore on run start (validate, AGENTCORE override) and in the run view
 scripts/qa_run.sh           AGENTCORE=on -> --agentcore; log line
-infra/qa/main.tf            Evaluate on *; second PR: evaluator resource, AGENTCORE_EVALUATOR_ID, InvokeModelWithResponseStream
+infra/qa/main.tf            Evaluate on *; second PR: evaluator resource, AGENTCORE_EVALUATOR_ID and _ARN, InvokeModelWithResponseStream
 infra/qa/judge_rubric.txt   new: the evaluator's instructions ({context}, {assistant_turn}, judge.RULE)
 infra/qa/outputs.tf         second PR: agentcore_evaluator_id, agentcore_evaluator_arn
 infra/qa/tests/plan.tftest.hcl  permission assertion; second PR: evaluator and variable assertions

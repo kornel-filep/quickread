@@ -203,7 +203,10 @@ def ledger_bucket(aws, monkeypatch):
 
 # ---- fake AgentCore Evaluate (specs/023-agentcore-evaluations)
 
-EVALUATE = boto3.client("bedrock-agentcore", region_name="eu-central-1").meta.service_model.operation_model("Evaluate")
+AGENTCORE_MODEL = boto3.client("bedrock-agentcore", region_name="eu-central-1").meta.service_model
+EVALUATE, START_REC, GET_REC = (
+    AGENTCORE_MODEL.operation_model(op) for op in ("Evaluate", "StartRecommendation", "GetRecommendation")
+)
 
 
 class FakeAgentCore:
@@ -233,4 +236,43 @@ class FakeAgentCore:
                    for k, v in ids]  # fmt: skip
         answer = {"evaluationResults": [{k: v for k, v in r.items() if k not in self.omit} for r in results]}
         validate_parameters(answer, EVALUATE.output_shape)
+        return answer
+
+
+class FakeOptimizer(FakeAgentCore):
+    """FakeAgentCore plus StartRecommendation and GetRecommendation (specs/024-agentcore-optimization), requests and
+    answers validated against the service model. Each poll answers the next entry of `polls` (the last one repeats): a
+    status, a (status, systemPromptRecommendationResult) pair, or an exception to raise."""
+
+    DONE = ("COMPLETED", {"recommendedSystemPrompt": "A better prompt.", "explanation": "Summaries added context."})
+
+    def __init__(self, polls=(DONE,), start_fail=None, **kw):
+        super().__init__(**kw)
+        self.polls, self.start_fail, self.started, self.gets = list(polls), start_fail, [], []
+
+    def _answer(self, status, result=None):
+        when = datetime(2026, 11, 30, tzinfo=UTC)
+        req = self.started[-1]
+        return {"recommendationId": "rec-0123456789", "name": req["name"], "type": req["type"], "status": status,
+                "recommendationArn": "arn:aws:bedrock-agentcore:eu-central-1:123456789012:recommendation/rec-0123456789",
+                "recommendationConfig": req["recommendationConfig"], "createdAt": when, "updatedAt": when,
+                **({"recommendationResult": {"systemPromptRecommendationResult": result}} if result else {})}  # fmt: skip
+
+    def start_recommendation(self, **req):
+        validate_parameters(req, START_REC.input_shape)
+        self.started.append(req)
+        if self.start_fail:
+            raise self.start_fail
+        answer = self._answer("PENDING")
+        validate_parameters(answer, START_REC.output_shape)
+        return answer
+
+    def get_recommendation(self, **req):
+        validate_parameters(req, GET_REC.input_shape)
+        self.gets.append(req)
+        poll = self.polls[min(len(self.gets), len(self.polls)) - 1]
+        if isinstance(poll, Exception):
+            raise poll
+        answer = self._answer(*poll) if isinstance(poll, tuple) else self._answer(poll)
+        validate_parameters(answer, GET_REC.output_shape)
         return answer

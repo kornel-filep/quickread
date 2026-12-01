@@ -86,6 +86,14 @@ run "plan" {
     error_message = "the deploy role must be able to read the Synthetics runtime library"
   }
   assert {
+    # CreateEvaluator is authorized on * only (specs/023-agentcore-evaluations); the QA stack's tag scopes it
+    condition = anytrue([
+      for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
+      s.Action == "bedrock-agentcore:CreateEvaluator" && s.Resource == "*" && s.Condition.StringEquals["aws:RequestTag/App"] == "quickread-qa"
+    ])
+    error_message = "the deploy role must be able to create the QA stack's AgentCore evaluator, and only with its tag"
+  }
+  assert {
     condition = alltrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
       try(s.Condition.StringLike["kms:ViaService"], "") == "s3.eu-central-1.amazonaws.com"

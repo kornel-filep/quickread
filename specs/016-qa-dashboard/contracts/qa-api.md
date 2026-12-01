@@ -4,7 +4,9 @@ Edited agent prompts, run labels and recorded prompts: see specs/019-prompt-expe
 The prompt caching switch (`prompt_cache`) and the "Digest agent cost (USD)" production measure: see
 specs/022-prompt-caching/contracts/qa-api.md.
 The AgentCore Evaluations switch (`agentcore`) and the run page's "AgentCore vs QuickRead" section: see
-specs/023-agentcore-evaluations/contracts/qa-api.md.
+specs/023-agentcore-evaluations/contracts/qa-api.md. The prompt recommendation (`recommend`, config `signals` and
+`agent_sections`, the run page's "AgentCore recommendation" section and its follow-up run): see
+specs/024-agentcore-optimization/contracts/qa-api.md.
 
 Same rules as the web view (specs/004-web-ui-shadcn/contracts/web-api.md): POST bodies must be `application/json`
 objects (else 415/400); every route but `login` needs the `session` cookie (else 401 `{"error": "sign in"}`); errors are

@@ -1,11 +1,13 @@
-import { CheckCircle2, ExternalLink, XCircle } from "lucide-react"
-import { useEffect, useState } from "react"
+import { CheckCircle2, ExternalLink, Play, XCircle } from "lucide-react"
+import { useContext, useEffect, useState } from "react"
 
-import { useData } from "@/api"
+import { api, SignedOut, SignedOutContext, useData } from "@/api"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
 
 import type { AgentCore, Metric, Report, Run as RunT, RunDetail, Status } from "./types"
 
@@ -23,6 +25,72 @@ export function promptsSummary(report?: Report) {
 
 /** A run switch as "on", "off" or "not recorded" (a run from before the switch: specs/022 caching, specs/023 AgentCore). */
 export const switchText = (on: boolean | null | undefined) => (on === true ? "on" : on === false ? "off" : "not recorded")
+
+/** "Digest agent, AgentCore faithfulness", "off" or "not recorded" (specs/024-agentcore-optimization). */
+export function recommendText(r: RunT, report?: Report) {
+  if (!r.recommend) return r.recommend === false ? "off" : "not recorded"
+  return `${agentName(r.recommend.agent)}, ${report?.recommendation?.label ?? r.recommend.signal}`
+}
+
+export type DiffLine = { op: " " | "-" | "+"; text: string }
+
+/** Line diff of b against a (longest common subsequence); removals come before additions at a change. */
+export function lineDiff(a: string, b: string): DiffLine[] {
+  const x = a.split("\n")
+  const y = b.split("\n")
+  const lcs = Array.from({ length: x.length + 1 }, () => Array.from({ length: y.length + 1 }, () => 0))
+  for (let i = x.length - 1; i >= 0; i--)
+    for (let j = y.length - 1; j >= 0; j--) lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1])
+  const out: DiffLine[] = []
+  let i = 0
+  let j = 0
+  while (i < x.length || j < y.length) {
+    if (i < x.length && j < y.length && x[i] === y[j]) {
+      out.push({ op: " ", text: x[i++] })
+      j++
+    } else if (i < x.length && (j >= y.length || lcs[i + 1][j] >= lcs[i][j + 1])) out.push({ op: "-", text: x[i++] })
+    else out.push({ op: "+", text: y[j++] })
+  }
+  return out
+}
+
+/** Changed lines with `context` unchanged lines around them; longer unchanged stretches become one "⋯ N" line. */
+export function fold(diff: DiffLine[], context = 1): (DiffLine | { op: "⋯"; text: string })[] {
+  const near = (k: number) => diff.slice(Math.max(0, k - context), k + context + 1).some((d) => d.op !== " ")
+  const out: (DiffLine | { op: "⋯"; text: string })[] = []
+  let skipped = 0
+  const gap = () => skipped && out.push({ op: "⋯", text: `${skipped} unchanged line${skipped > 1 ? "s" : ""}` })
+  diff.forEach((d, k) => {
+    if (near(k)) {
+      gap()
+      skipped = 0
+      out.push(d)
+    } else skipped++
+  })
+  gap()
+  return out
+}
+
+/** A prompt's line difference against another, long unchanged stretches folded (the comparison; specs/024's run page). */
+export function PromptDiff({ before, after }: { before: string; after: string }) {
+  return (
+    <pre className="overflow-x-auto rounded-lg border font-mono text-xs leading-relaxed">
+      {fold(lineDiff(before, after)).map((d, k) => (
+        <div
+          key={k}
+          className={`px-3 whitespace-pre-wrap ${d.op === "-" ? "bg-destructive/10" : d.op === "⋯" ? "text-muted-foreground italic" : ""}`}
+          style={d.op === "+" ? { background: "color-mix(in oklab, var(--series-3) 16%, transparent)" } : undefined}
+        >
+          <span aria-hidden="true" className="mr-2 inline-block w-3 font-semibold">
+            {d.op === "-" ? "−" : d.op === "+" ? "+" : ""}
+          </span>
+          <span className="sr-only">{d.op === "-" ? "removed: " : d.op === "+" ? "added: " : ""}</span>
+          {d.text}
+        </div>
+      ))}
+    </pre>
+  )
+}
 
 export function StatusBadge({ status }: { status: Status }) {
   return <Badge variant={VARIANT[status]}>{LABEL[status]}</Badge>
@@ -185,6 +253,85 @@ function AgentCoreCard({ ac }: { ac: AgentCore }) {
   )
 }
 
+/** specs/024-agentcore-optimization data-model.md Follow-up run: this run's settings and edited prompts, the recommended
+ * prompt for its agent, AgentCore Evaluations on, so the comparison isolates the candidate. */
+export function followUp(run: RunT, report: Report) {
+  const rec = report.recommendation!
+  const kept = run.edited_prompts.filter((a) => report.prompts?.[a]).map((a) => [a, report.prompts![a]])
+  return {
+    suites: run.suites,
+    model: run.model,
+    judge: run.judge,
+    guardrail: run.guardrail,
+    prompt_cache: run.prompt_cache ?? true,
+    agentcore: true,
+    prompts: { ...Object.fromEntries(kept), [rec.agent]: rec.recommended },
+    label: `${rec.agent[0].toUpperCase()}${rec.agent.slice(1)} prompt from AgentCore (${rec.label}), run ${run.id.slice(0, 8)}`.slice(0, 80),
+  }
+}
+
+/** specs/024-agentcore-optimization: the prompt AgentCore proposes for one agent, and the run that verifies it. */
+function RecommendationCard({ run, report, go }: { run: RunT; report: Report; go: (path: string) => void }) {
+  const signedOut = useContext(SignedOutContext)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const rec = report.recommendation!
+  const whose = rec.owner === "quickread" ? "QuickRead's judge rubric in AgentCore" : "AWS's evaluator"
+
+  async function verify() {
+    setBusy(true)
+    setError("")
+    try {
+      const { run: next } = await api<{ run: RunT }>("runs", followUp(run, report))
+      go(`/runs/${next.id}`)
+    } catch (err) {
+      if (err instanceof SignedOut) signedOut()
+      else setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>AgentCore recommendation</CardTitle>
+        <CardDescription>
+          A new {agentName(rec.agent)} prompt aimed at {rec.label} ({whose}), learned from {rec.sessions} conversations of this run in{" "}
+          {rec.seconds} s.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        {rec.recommended === null && <p className="text-sm">No recommendation: {rec.error}</p>}
+        {rec.recommended !== null && rec.explanation && <p className="text-sm whitespace-pre-wrap">{rec.explanation}</p>}
+        {rec.recommended !== null && rec.recommended === rec.prompt && <p className="text-sm">AgentCore proposed no change.</p>}
+        {rec.recommended !== null && rec.recommended !== rec.prompt && (
+          <>
+            <PromptDiff before={rec.prompt} after={rec.recommended} />
+            <details className="rounded-lg border">
+              <summary className="cursor-pointer p-3 text-sm font-medium">Recommended prompt</summary>
+              <pre className="max-h-96 overflow-auto border-t p-3 font-mono text-xs whitespace-pre-wrap">{rec.recommended}</pre>
+            </details>
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <Button className="w-fit" disabled={busy} onClick={verify}>
+              {busy ? <Spinner /> : <Play />}
+              Run the evals with this prompt
+            </Button>
+          </>
+        )}
+        <p className="text-xs text-muted-foreground">
+          Recommendations are free; AWS bills the evaluations they run at the grader's price. The prompt is applied only to runs started
+          from here; production prompts change only through a pull request.
+        </p>
+      </CardContent>
+    </Card>
+  )
+}
+
 function PromptsCard({ report }: { report?: Report }) {
   const edited = new Set(report?.edited_prompts)
   return (
@@ -208,7 +355,7 @@ function PromptsCard({ report }: { report?: Report }) {
   )
 }
 
-export default function Run({ id }: { id: string }) {
+export default function Run({ id, go }: { id: string; go: (path: string) => void }) {
   const [tick, setTick] = useState(0)
   const fresh = useData<RunDetail>(`runs/${id}${tick ? `?t=${tick}` : ""}`)
   const [last, setLast] = useState<RunDetail>()
@@ -261,6 +408,8 @@ export default function Run({ id }: { id: string }) {
           <dd>{switchText(run.prompt_cache)}</dd>
           <dt className="text-muted-foreground">AgentCore Evaluations</dt>
           <dd>{switchText(run.agentcore)}</dd>
+          <dt className="text-muted-foreground">Prompt recommendation</dt>
+          <dd>{recommendText(run, reports.live)}</dd>
           <dt className="text-muted-foreground">Prompts</dt>
           <dd>{run.edited_prompts.length ? `edited: ${run.edited_prompts.join(", ")}` : "production"}</dd>
           <dt className="text-muted-foreground">Commit</dt>
@@ -272,6 +421,7 @@ export default function Run({ id }: { id: string }) {
       </div>
       {reports.live && <ReportCard title="Live evals" report={reports.live} />}
       {reports.live?.agentcore && <AgentCoreCard ac={reports.live.agentcore} />}
+      {reports.live?.recommendation && <RecommendationCard run={run} report={reports.live} go={go} />}
       {reports.offline && <ReportCard title="Offline evals" report={reports.offline} />}
       {(reports.live || reports.offline) && <PromptsCard report={reports.live} />}
       {finished && !reports.live && !reports.offline && (
