@@ -573,11 +573,12 @@ def test_a_prompt_recommendation_changes_no_homemade_result(monkeypatch, tmp_pat
     assert off["recommendation"] is None
     assert (code_on, on["passed"], on["failures"], homemade(on)) == (code_off, off["passed"], off["failures"], homemade(off))
     rec = on["recommendation"]
-    assert (rec["agent"], rec["signal"], rec["status"], rec["recommended"], rec["error"]) == (
-        "digest", "Builtin.Faithfulness", "COMPLETED", "A better prompt.", None
+    assert (rec["agent"], rec["signal"], rec["status"], rec["error"], rec["held_back"]) == (
+        "digest", "Builtin.Faithfulness", "COMPLETED", None, 1
     )  # fmt: skip
     planted = [c for c in golden.load("summaries") if c.get("injection")]  # AWS refuses them (specs/024 research R11)
     assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) > 0
+    assert rec["recommended"] == live.optimize.with_rules(rec["prompt"], "A better prompt.")  # its rule back (research R12)
     assert rec["sessions"] == len(golden.load("summaries")) - len(planted)
     assert on["agentcore"] is None and alone.requests == [] and len(alone.gets) == 2  # no Evaluate without --agentcore
 

@@ -114,6 +114,8 @@ QuickRead's judge rubric, verify both, and compare the baseline with the two fol
 - A golden case with a planted prompt injection (an injected summary, a topic chat with a pasted attack, a podcast built
   on an injected summary) is left out: AWS's prompt attack protection refuses the whole recommendation when one is in
   it (seen live on 2026-11-30). The report says how many were left out; if AWS still refuses, that is the reason shown.
+- AWS's prompt attack protection also refuses the agent's own rules about untrusted text (seen live on 2026-12-01):
+  they are held back from AWS and added back unchanged at the end of the recommended prompt, and the run page says so.
 - AWS's limit on concurrent recommendations is reached, the request is throttled or refused: reported as the reason.
 - A run asks for a recommendation and AgentCore Evaluations is off: the recommendation still runs; the follow-up run
   turns AgentCore Evaluations on.

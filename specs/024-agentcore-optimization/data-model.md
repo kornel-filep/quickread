@@ -39,8 +39,9 @@ topics `chats`.
 | spans | int | span documents sent (≤ 20,000) |
 | bytes | int | size of the request's span documents as JSON |
 | status | str | `COMPLETED`, `FAILED`, `PENDING`, `IN_PROGRESS` (time limit) or `NOT_STARTED` |
-| prompt | str | the system prompt sent (the run's prompt for the agent) |
-| recommended | str or None | `recommendedSystemPrompt` when `COMPLETED` |
+| prompt | str | the run's prompt for the agent; AWS gets it without the held-back rules (research R12) |
+| held_back | int | the prompt's bullets that mention instructions (its rules about untrusted text), held back from AWS in the system prompt and in every span's system instructions (research R12) |
+| recommended | str or None | `recommendedSystemPrompt` with the held-back rules appended unchanged when `COMPLETED`; `prompt` itself when AWS answered with the prompt it was sent |
 | explanation | str | AWS's `explanation`, at most 4,096 characters as AWS sends it; empty when none |
 | seconds | float | from the start request to the last poll, one decimal |
 | error | str or None | why there is no recommendation: `not available (AGENTCORE_EVALUATOR_ARN unset)`, `no conversations of the <agent> agent` (with ` without a planted injection` when every one was left out), `<Code>: <message>` of a failed call, `<errorCode>: <errorMessage>` of a failed job, `failed without a reason`, `deleted before it finished` (`DELETING`, reported as `FAILED`), `no recommended prompt`, `time limit` |

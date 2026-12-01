@@ -60,22 +60,55 @@ def sessions(recorded, agent):
     return kept[:MAX_SESSIONS], len(mine) - len(kept)
 
 
+def held_back(prompt):
+    """(the prompt without its rules about untrusted text, those rules): AWS's prompt attack protection refuses a system
+    prompt that describes injected instructions (research R12), so a bullet that mentions instructions never goes to AWS
+    and comes back unchanged at the end of the recommended prompt."""
+    bullets: list[list[str]] = []
+    for line in prompt.split("\n"):
+        if bullets and line.startswith("  ") and bullets[-1][0].startswith("- "):
+            bullets[-1].append(line)  # a bullet's continuation line
+        else:
+            bullets.append([line])
+    held = ["\n".join(b) for b in bullets if b[0].startswith("- ") and "instruction" in " ".join(b).lower()]
+    return "\n".join("\n".join(b) for b in bullets if "\n".join(b) not in held), held
+
+
+def with_rules(prompt, recommended):
+    """AWS's answer with the rules held back from `prompt` added back at its end; `prompt` itself when AWS answered with
+    what it was sent (no change)."""
+    sent, held = held_back(prompt)
+    if recommended.strip() == sent.strip():
+        return prompt
+    return "\n".join([recommended.rstrip(), *held])
+
+
+def _sent_span(doc):
+    """A span document whose system instructions leave out the held-back rules, like the system prompt sent."""
+    attrs = doc["attributes"]
+    if "gen_ai.system_instructions" in attrs:
+        parts = json.loads(attrs["gen_ai.system_instructions"])
+        attrs["gen_ai.system_instructions"] = agentcore._dumps([{**p, "content": held_back(p["content"])[0]} for p in parts])
+    return doc
+
+
 def start(client, recorded, agent, prompt, signal):
     """Start the recommendation (contracts/recommendation-request.md) -> data-model.md Recommendation; NOT_STARTED with
     the reason when nothing could be sent."""
     chosen, left_out = sessions(recorded, agent)
-    spans = [d for s in chosen for d in agentcore.documents(s)]
+    spans = [_sent_span(d) for s in chosen for d in agentcore.documents(s)]
+    sent, held = held_back(prompt)
     rec = {"agent": agent, "signal": signal, "label": SIGNALS[agent][signal],
            "owner": "quickread" if signal == "quickread" else "agentcore", "evaluator": evaluator(signal), "id": None,
            "sessions": len(chosen), "left_out": left_out, "spans": len(spans), "bytes": len(json.dumps(spans)),
-           "status": "NOT_STARTED", "prompt": prompt, "recommended": None, "explanation": "", "seconds": 0.0,
-           "error": None}  # fmt: skip
+           "status": "NOT_STARTED", "prompt": prompt, "held_back": len(held), "recommended": None, "explanation": "",
+           "seconds": 0.0, "error": None}  # fmt: skip
     if rec["evaluator"] is None:
         rec["error"] = "not available (AGENTCORE_EVALUATOR_ARN unset)"
     elif not spans:
         rec["error"] = f"no conversations of the {agent} agent" + (" without a planted injection" if left_out else "")
     else:
-        config = {"systemPrompt": {"text": prompt}, "agentTraces": {"sessionSpans": spans},
+        config = {"systemPrompt": {"text": sent}, "agentTraces": {"sessionSpans": spans},
                   "evaluationConfig": {"evaluators": [{"evaluatorArn": rec["evaluator"]}]}}  # fmt: skip
         try:
             got = client.start_recommendation(name=f"quickread_{agent}_{uuid.uuid4().hex[:12]}",
@@ -103,7 +136,7 @@ def finish(client, rec, started):
         if code:
             rec["error"] = f"{code}: {result.get('errorMessage', '')}"[:300]
         elif status == "COMPLETED":
-            rec["recommended"], rec["explanation"] = prompt, explanation or ""
+            rec["recommended"], rec["explanation"] = with_rules(rec["prompt"], prompt) if prompt else None, explanation or ""
             rec["error"] = None if prompt else "no recommended prompt"
         elif status == "FAILED":
             rec["error"] = "failed without a reason"
@@ -122,8 +155,10 @@ def show(rec):
     """The console lines of contracts/report.md: status, then the explanation and the size of the change, or the reason.
     Prompt text stays out of the log (.claude/rules/observability.md); the report and the run page have it."""
     left_out = f", {rec['left_out']} with planted injections left out" if rec.get("left_out") else ""
+    n = rec.get("held_back")
+    held = f", {n} rule{'s' if n > 1 else ''} about untrusted text held back from AWS" if n else ""
     print(f"AgentCore recommendation ({rec['agent']}, {rec['label']}): {rec['status']} in {rec['seconds']} s, "
-          f"{rec['sessions']} conversations{left_out}")  # fmt: skip
+          f"{rec['sessions']} conversations{left_out}{held}")  # fmt: skip
     if rec["recommended"] is None:
         print(f"  no recommendation: {rec['error']}")
         return

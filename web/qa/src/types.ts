@@ -72,6 +72,7 @@ export type Recommendation = {
   sessions: number
   status: string
   prompt: string
+  held_back?: number // rules about untrusted text AWS never saw (specs/024 research R12); absent on older runs
   recommended: string | null
   explanation: string
   seconds: number
