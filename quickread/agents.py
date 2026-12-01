@@ -62,8 +62,13 @@ def caches(model):
 def cached(system, messages):
     """(system, messages) for one marked model call: a cache point after the system prompt and at the end of the last two
     user messages. The earlier one sits where the previous call wrote the cache, the last one writes it for the next
-    call (research R1); three points, under the providers' limit of four. Copies: `messages` itself never holds one."""
-    marked = [i for i, m in enumerate(messages) if m["role"] == "user"][-2:]
+    call (research R1); three points, under the providers' limit of four. Copies: `messages` itself never holds one.
+    Nova refuses a point in a message with tool results (.specify/bugs/nova-cachepoint-tool-loop), so on Nova only the
+    reader's own messages are marked: in a tool loop, the brief."""
+    nova = not claude.is_claude(MODEL)
+    marked = [
+        i for i, m in enumerate(messages) if m["role"] == "user" and not (nova and any("toolResult" in b for b in m["content"]))
+    ][-2:]
     return [{"text": system}, CACHE_POINT], [
         {**m, "content": [*m["content"], CACHE_POINT]} if i in marked else m for i, m in enumerate(messages)
     ]
@@ -302,7 +307,15 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
         return wrap(url, text)
 
     def submit_digest(intro, items):
+        extra = len(items) - dg.MAX_ITEMS if isinstance(items, list) else 0
+        if extra > 0 and state["submits"] + 1 >= MAX_SUBMITS:  # the last attempt keeps the first 15, not no digest
+            log.warning("cut the digest from %d to %d picks on the last attempt", len(items), dg.MAX_ITEMS)
+            items, extra = items[: dg.MAX_ITEMS], 0
         clean, errors = dg.validate({"intro": intro, "items": items}, candidates, topics)
+        if extra > 0:  # name the fix: the bare limit got the same 16 picks back (.specify/bugs/digest-over-limit-picks)
+            errors = [
+                f"{len(items)} picks: the digest takes at most {dg.MAX_ITEMS}, so drop the {extra} weakest and submit again"
+            ]
         if clean:
             sources = [
                 "\n".join(

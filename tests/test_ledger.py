@@ -16,6 +16,7 @@ from quickread import ledger
         ("segment 1: another segment already covers this story", "duplicate"),
         ("item 3: matches non-interest 'Crypto'", "non_interest"),
         ("only 2 picks: pick at least 5 of today's 40 candidates (aim for 8-12, …)", "too_few"),
+        ("16 picks: the digest takes at most 15, so drop the 1 weakest and submit again", "too_many"),
         ("do not read links aloud: remove every URL", "link"),
         ("segment 0: script must be 150-3000 characters", "length"),
         ("segments must be a list of 2-3 entries, one story each", "shape"),
