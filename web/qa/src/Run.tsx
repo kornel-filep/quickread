@@ -304,6 +304,13 @@ function RecommendationCard({ run, report, go }: { run: RunT; report: Report; go
       <CardContent className="grid gap-4">
         {rec.recommended === null && <p className="text-sm">No recommendation: {rec.error}</p>}
         {rec.recommended !== null && rec.explanation && <p className="text-sm whitespace-pre-wrap">{rec.explanation}</p>}
+        {rec.recommended !== null && !!rec.held_back && (
+          <p className="text-xs text-muted-foreground">
+            {rec.held_back === 1
+              ? "AWS never saw this prompt's rule about untrusted text: its prompt attack protection refuses it. It is added back unchanged at the end."
+              : `AWS never saw this prompt's ${rec.held_back} rules about untrusted text: its prompt attack protection refuses them. They are added back unchanged at the end.`}
+          </p>
+        )}
         {rec.recommended !== null && rec.recommended === rec.prompt && <p className="text-sm">AgentCore proposed no change.</p>}
         {rec.recommended !== null && rec.recommended !== rec.prompt && (
           <>

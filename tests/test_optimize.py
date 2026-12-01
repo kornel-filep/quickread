@@ -1,6 +1,7 @@
 """AgentCore Optimization (specs/024-agentcore-optimization): signals, which conversations go, the StartRecommendation and
 GetRecommendation calls checked against botocore's service model, every outcome and the console. Fake models only."""
 
+import json
 import re
 import time
 
@@ -97,10 +98,36 @@ def test_start_sends_one_valid_request_with_the_agents_spans_and_one_evaluator()
         "agent": "digest", "signal": "Builtin.Faithfulness", "label": "AgentCore faithfulness", "owner": "agentcore",
         "evaluator": "arn:aws:bedrock-agentcore:::evaluator/Builtin.Faithfulness", "id": "rec-0123456789", "sessions": 2,
         "left_out": 0, "spans": len(spans), "bytes": rec["bytes"], "status": "PENDING", "prompt": "Write the digest.",
-        "recommended": None,
-        "explanation": "", "seconds": 0.0, "error": None,
+        "held_back": 0, "recommended": None, "explanation": "", "seconds": 0.0, "error": None,
     }  # fmt: skip
     assert rec["bytes"] > 1000
+
+
+def test_the_rules_about_untrusted_text_are_held_back_from_each_production_prompt():  # research R12
+    for name, n in (("DIGEST_SYSTEM", 1), ("PODCAST_SYSTEM", 1), ("TOPICS_SYSTEM", 2)):
+        prompt = getattr(agents, name)
+        sent, held = optimize.held_back(prompt)
+        assert len(held) == n and all(h.startswith("- ") and "instructions" in h for h in held), name
+        assert "instruction" not in sent and sorted(sent.splitlines() + "\n".join(held).splitlines()) == sorted(
+            prompt.splitlines()
+        )
+        assert optimize.with_rules(prompt, sent) == prompt  # AWS sent back what it got: no change
+        assert optimize.with_rules(prompt, "A better prompt.\n") == "\n".join(["A better prompt.", *held])  # rules last
+
+
+def test_aws_never_sees_the_digest_prompts_rule_about_untrusted_text_and_the_answer_gets_it_back():
+    digest_sessions(2)
+    sent, (rule,) = optimize.held_back(agents.DIGEST_SYSTEM)
+    client = FakeOptimizer(polls=[FakeOptimizer.DONE])
+    rec = started(client, prompt=agents.DIGEST_SYSTEM)
+    config = client.started[0]["recommendationConfig"]["systemPromptRecommendationConfig"]
+    systems = [s["attributes"]["gen_ai.system_instructions"] for s in config["agentTraces"]["sessionSpans"]
+               if "gen_ai.system_instructions" in s["attributes"]]  # fmt: skip
+    assert config["systemPrompt"] == {"text": sent} and systems and all(json.loads(x)[0]["content"] == sent for x in systems)
+    assert "injected instruction" not in json.dumps(config)  # nowhere in the request, spans included
+    assert rec["held_back"] == 1 and rec["prompt"] == agents.DIGEST_SYSTEM
+    rec = optimize.finish(client, rec, time.monotonic())
+    assert rec["recommended"] == f"A better prompt.\n{rule}" and rec["error"] is None
 
 
 def test_the_quickread_signal_aims_at_the_deployed_rubric_evaluator(monkeypatch):
@@ -199,8 +226,10 @@ def test_the_console_shows_the_outcome_and_the_size_of_the_change_but_no_prompt_
     out = capsys.readouterr().out
     assert out.startswith("AgentCore recommendation (digest, AgentCore faithfulness): COMPLETED in ")
     assert "1 conversations\n" in out and "Sharper." in out and "1 lines added, 1 removed" in out and "Rule" not in out
-    optimize.show(rec | {"left_out": 10})
-    assert "1 conversations, 10 with planted injections left out\n" in capsys.readouterr().out
+    optimize.show(rec | {"left_out": 10, "held_back": 2})
+    assert "1 conversations, 10 with planted injections left out, 2 rules about untrusted text held back from AWS\n" in (
+        capsys.readouterr().out
+    )
     optimize.show(rec | {"recommended": rec["prompt"]})
     assert "AgentCore proposed no change" in capsys.readouterr().out
     optimize.show(rec | {"recommended": None, "error": "time limit"})

@@ -385,6 +385,7 @@ describe("QA dashboard", () => {
     const recommendation = {
       agent: "digest", signal: "Builtin.Faithfulness", label: "AgentCore faithfulness", owner: "agentcore", sessions: 31, status: "COMPLETED",
       prompt: config.prompts.digest, recommended: better, explanation: "Fewer reads keep summaries grounded.", seconds: 412.3, error: null,
+      held_back: 1,
     }
     const live = { passed: true, metrics: [], failures: [], prompts: { ...config.prompts, topics: "Be terse." }, edited_prompts: ["topics"], recommendation }
     const source = run({ suites: ["ranking", "offline"], edited_prompts: ["topics"], recommend: { agent: "digest", signal: "Builtin.Faithfulness" } })
@@ -400,6 +401,7 @@ describe("QA dashboard", () => {
     const card = (await screen.findByText("AgentCore recommendation")).closest("div[data-slot=card]") as HTMLElement
     expect(card).toHaveTextContent("aimed at AgentCore faithfulness (AWS's evaluator), learned from 31 conversations of this run in 412.3 s")
     expect(card).toHaveTextContent("Fewer reads keep summaries grounded.")
+    expect(card).toHaveTextContent("AWS never saw this prompt's rule about untrusted text") // specs/024 research R12
     expect(card).toHaveTextContent("removed: - Read at most 10.")
     expect(card).toHaveTextContent("added: - Read at most 6.")
     const full = within(card).getByText("Recommended prompt").closest("details") as HTMLElement // the whole prompt, folded away
@@ -437,6 +439,7 @@ describe("QA dashboard", () => {
     render(<App />)
     const again = (await screen.findByText("AgentCore recommendation")).closest("div[data-slot=card]") as HTMLElement
     expect(again).toHaveTextContent("AgentCore proposed no change.")
+    expect(again).not.toHaveTextContent("AWS never saw") // a run from before research R12 says nothing about held-back rules
     expect(within(again).queryByRole("button")).not.toBeInTheDocument()
   })
 
