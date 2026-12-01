@@ -24,6 +24,8 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
   const [guardrail, setGuardrail] = useState(false)
   const [promptCache, setPromptCache] = useState(true) // specs/022-prompt-caching: on unless this run turns it off
   const [agentcore, setAgentcore] = useState(false) // specs/023-agentcore-evaluations: off unless this run turns it on
+  const [recommend, setRecommend] = useState("") // specs/024-agentcore-optimization: "" none, else the agent
+  const [signal, setSignal] = useState("")
   const [prompts, setPrompts] = useState<Prompts>(config.prompts)
   const [label, setLabel] = useState("")
   const [busy, setBusy] = useState(false)
@@ -44,6 +46,7 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
         guardrail: guarded,
         prompt_cache: promptCache,
         agentcore,
+        ...(recommend ? { recommend: { agent: recommend, signal } } : {}),
         ...(label.trim() ? { label: label.trim() } : {}),
         ...(edited.length ? { prompts: Object.fromEntries(edited.map((a) => [a, prompts[a]])) } : {}),
       })
@@ -124,6 +127,44 @@ function NewRun({ config, onStarted }: { config: Config; onStarted: (run: Run) =
               (AWS's evaluators grade the summaries, podcasts, topic chats and ranking a second time; adds a few dollars and minutes)
             </span>
           </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-1.5">
+              <Label htmlFor="recommend">Recommend a prompt</Label>
+              <NativeSelect
+                id="recommend"
+                value={recommend}
+                onChange={(e) => (setRecommend(e.target.value), setSignal(config.signals[e.target.value]?.[0]?.id ?? ""))}
+                className="w-full"
+              >
+                <NativeSelectOption value="">No</NativeSelectOption>
+                {Object.keys(config.signals).map((a) => (
+                  <NativeSelectOption key={a} value={a}>
+                    {agentName(a)}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </div>
+            {recommend && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="signal">Signal</Label>
+                <NativeSelect id="signal" value={signal} onChange={(e) => setSignal(e.target.value)} className="w-full">
+                  {config.signals[recommend].map((s) => (
+                    <NativeSelectOption key={s.id} value={s.id}>
+                      {s.label}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
+            )}
+          </div>
+          {recommend && (
+            <p className="-mt-3 text-xs text-muted-foreground">
+              AgentCore proposes a new system prompt for the {agentName(recommend)} from this run's golden conversations, aiming at the
+              signal's score; it needs{" "}
+              {config.agent_sections[recommend].map((s) => config.suites.find((x) => x.id === s)?.label ?? s).join(" or ")} in the evals.
+              Recommendations are free; AWS bills the evaluations they run.
+            </p>
+          )}
           <fieldset className="grid gap-2">
             <legend className="mb-1 text-sm font-medium">Agent prompts</legend>
             <p className="text-xs text-muted-foreground">
@@ -244,6 +285,7 @@ export default function Runs({ go }: { go: (path: string) => void }) {
                   {r.guardrail ? " · guardrail" : ""}
                   {typeof r.prompt_cache === "boolean" ? ` · caching ${r.prompt_cache ? "on" : "off"}` : ""}
                   {r.agentcore ? " · AgentCore on" : ""}
+                  {r.recommend ? ` · recommends ${r.recommend.agent} prompt` : ""}
                   {r.git_sha ? ` · ${r.git_sha.slice(0, 7)}` : ""}
                 </span>
                 <span className="ml-auto text-muted-foreground">{when(r)}</span>

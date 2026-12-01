@@ -151,6 +151,15 @@ resource "aws_iam_role_policy" "deploy" {
         ]
       },
       {
+        # The QA stack's QuickRead-rubric evaluator (specs/023-agentcore-evaluations): CreateEvaluator takes no resource ARN
+        # (service authorization reference), so the request tag scopes it; the evaluator's own ARN is in StackResources.
+        Sid       = "CreateEvaluator"
+        Effect    = "Allow"
+        Action    = "bedrock-agentcore:CreateEvaluator"
+        Resource  = "*"
+        Condition = { StringEquals = { "aws:RequestTag/App" = "quickread-qa" } }
+      },
+      {
         Sid      = "SyntheticsAccount" # specs/007-live-quality-evals; from AWS's CloudWatchSyntheticsFullAccess
         Effect   = "Allow"
         Action   = ["synthetics:DescribeRuntimeVersions", "s3:ListAllMyBuckets", "s3:GetBucketLocation"]

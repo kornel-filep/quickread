@@ -181,6 +181,13 @@ def test_config_lists_suites_and_allowed_models(cookie):
     assert {s["id"] for s in data["suites"] if not s["live"]} == {"offline"}
     assert data["models"] == MODELS and data["judges"] == JUDGES
     assert data["prompts"] == agents.prompts()  # the production prompts the form starts from (specs/019)
+    assert list(data["signals"]) == list(agents.PROMPT_AGENTS)  # specs/024-agentcore-optimization
+    assert data["signals"]["digest"] == [
+        {"id": "Builtin.Faithfulness", "label": "AgentCore faithfulness", "owner": "agentcore"},
+        {"id": "Builtin.GoalSuccessRate", "label": "AgentCore goal success", "owner": "agentcore"},
+        {"id": "quickread", "label": "QuickRead judge rubric", "owner": "quickread"},
+    ]
+    assert data["agent_sections"] == {"digest": ["ranking", "summaries"], "podcast": ["podcasts"], "topics": ["chats"]}
 
 
 def test_start_run_passes_the_choice_to_codebuild(cookie, qa_env):
@@ -188,12 +195,13 @@ def test_start_run_passes_the_choice_to_codebuild(cookie, qa_env):
     assert resp["statusCode"] == 201
     assert qa_env["codebuild"].started == [
         {"SUITES": "ranking,offline", "MODEL_ID": MODELS[1], "JUDGE_MODEL_ID": JUDGES[0], "GUARDRAIL": "on", "PROMPT_CACHE": "on",
-         "AGENTCORE": "off"}
+         "AGENTCORE": "off", "RECOMMEND": ""}
     ]  # fmt: skip
     run = body(resp)["run"]
     assert run["status"] == "queued" and run["suites"] == ["ranking", "offline"] and run["guardrail"] is True
     assert run["prompt_cache"] is True  # on unless the request turns it off (specs/022-prompt-caching)
     assert run["agentcore"] is False  # off unless the request turns it on (specs/023-agentcore-evaluations)
+    assert run["recommend"] is False  # none unless the request asks (specs/024-agentcore-optimization)
 
 
 def test_a_run_without_prompt_caching(cookie, qa_env):
@@ -210,6 +218,22 @@ def test_a_run_with_agentcore_evaluations(cookie, qa_env):  # specs/023-agentcor
     assert resp["statusCode"] == 400 and "pick one of them" in body(resp)["error"]  # nothing for AgentCore to score
 
 
+def test_a_run_that_asks_for_a_prompt_recommendation(cookie, qa_env):  # specs/024-agentcore-optimization
+    resp = req("POST", "/api/runs", {**GOOD, "recommend": {"agent": "digest", "signal": "quickread"}}, cookie=cookie)
+    assert resp["statusCode"] == 201 and qa_env["codebuild"].started[0]["RECOMMEND"] == "digest:quickread"
+    assert body(resp)["run"]["recommend"] == {"agent": "digest", "signal": "quickread"}
+    podcast = {"agent": "podcast", "signal": "Builtin.Faithfulness"}
+    resp = req("POST", "/api/runs", {**GOOD, "recommend": podcast}, cookie=cookie)
+    assert resp["statusCode"] == 400
+    assert body(resp)["error"] == "A podcast prompt recommendation needs one of these evals: Podcasts."
+    resp = req("POST", "/api/runs", {**GOOD, "recommend": {"agent": "digest", "signal": "Builtin.Helpfulness"}}, cookie=cookie)
+    assert body(resp)["error"].startswith(
+        'recommend must be {"agent", "signal"} with a signal of that agent: digest: Builtin.Faithfulness, '
+        "Builtin.GoalSuccessRate, quickread; podcast: "
+    )
+    assert len(qa_env["codebuild"].started) == 1
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -224,6 +248,13 @@ def test_a_run_with_agentcore_evaluations(cookie, qa_env):  # specs/023-agentcor
         {"agentcore": "on"},
         {"agentcore": None},
         {"agentcore": True, "suites": ["offline"]},
+        {"recommend": "digest"},
+        {"recommend": False},
+        {"recommend": {"agent": "digest"}},
+        {"recommend": {"agent": "digest", "signal": "quickread", "extra": 1}},
+        {"recommend": {"agent": ["digest"], "signal": "quickread"}},
+        {"recommend": {"agent": "ranking", "signal": "Builtin.Faithfulness"}},
+        {"recommend": {"agent": "topics", "signal": "Builtin.Helpfulness"}},  # no topic chats in the suites
     ],
 )
 def test_bad_run_requests_start_nothing(cookie, qa_env, change):
@@ -257,6 +288,7 @@ def test_production_prompts_and_blank_label_add_nothing(cookie, qa_env):
         "GUARDRAIL",
         "PROMPT_CACHE",
         "AGENTCORE",
+        "RECOMMEND",
     }
 
 
@@ -302,16 +334,25 @@ def test_one_run_at_a_time(cookie, qa_env):
 def test_run_list_maps_builds(cookie, qa_env):
     qa_env["codebuild"].builds = [
         build("a" * 36, status="IN_PROGRESS", phase="PROVISIONING"),
-        build("b" * 36, status="IN_PROGRESS", phase="BUILD", GUARDRAIL="on", PROMPT_CACHE="off", AGENTCORE="on"),
-        build("c" * 36, status="FAILED"),
+        build(
+            "b" * 36,
+            status="IN_PROGRESS",
+            phase="BUILD",
+            GUARDRAIL="on",
+            PROMPT_CACHE="off",
+            AGENTCORE="on",
+            RECOMMEND="topics:Builtin.Helpfulness",
+        ),
+        build("c" * 36, status="FAILED", RECOMMEND=""),
         build("d" * 36, status="TIMED_OUT"),
         build("e" * 36),
     ]
     runs = body(req("GET", "/api/runs", cookie=cookie))["runs"]
     assert [r["status"] for r in runs] == ["queued", "running", "failed", "errored", "passed"]
+    assert runs[1]["recommend"] == {"agent": "topics", "signal": "Builtin.Helpfulness"} and runs[2]["recommend"] is False
     assert runs[1]["guardrail"] is True and runs[1]["prompt_cache"] is False and runs[1]["agentcore"] is True and runs[4] == {
         "id": "e" * 36, "status": "passed", "suites": ["ranking", "offline"], "model": MODELS[0], "judge": JUDGES[0],
-        "guardrail": False, "prompt_cache": None, "agentcore": None,  # None: started before specs/022, specs/023
+        "guardrail": False, "prompt_cache": None, "agentcore": None, "recommend": None,  # None: started before specs/022-024
         "git_sha": "abc1234", "label": None, "edited_prompts": [],
         "started": "2026-11-27T10:00:00+00:00", "ended": "2026-11-27T10:09:00+00:00",
         "log_url": "https://console.aws.amazon.com/cloudwatch/home#logsV2:x",
@@ -455,6 +496,14 @@ def test_run_script_turns_agentcore_on_for_the_live_evals(tmp_path):  # specs/02
     assert code == 0
     assert "uv run python evals/live.py --only summaries --report build/live.json --prompts build/prompts.json --agentcore" in log
     code, log = qa_run(tmp_path / "a", "summaries", AGENTCORE="off")
+    assert code == 0 and "uv run python evals/live.py --only summaries --report build/live.json" in log
+
+
+def test_run_script_asks_for_a_prompt_recommendation(tmp_path):  # specs/024-agentcore-optimization
+    code, log = qa_run(tmp_path, "summaries,offline", AGENTCORE="on", RECOMMEND="digest:quickread")
+    assert code == 0
+    assert "uv run python evals/live.py --only summaries --report build/live.json --agentcore --recommend digest:quickread" in log
+    code, log = qa_run(tmp_path / "a", "summaries", RECOMMEND="")
     assert code == 0 and "uv run python evals/live.py --only summaries --report build/live.json" in log
 
 
