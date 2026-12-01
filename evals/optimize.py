@@ -12,7 +12,7 @@ import os
 import time
 import uuid
 
-from evals import agentcore
+from evals import agentcore, golden
 
 # data-model.md Signal: per agent, the first is the default. qa/app.py keeps a copy (tests/test_optimize.py: equal).
 SIGNALS = {
@@ -44,24 +44,36 @@ def evaluator(signal):
     return f"arn:aws:bedrock-agentcore:::evaluator/{signal}"
 
 
+def planted():
+    """Ids of the golden cases whose conversation carries a planted injection: AWS's prompt attack protection refuses a
+    whole recommendation with one in it (research R11). The red team is never recorded."""
+    sums = {c["id"] for c in golden.load("summaries") if c.get("injection")}
+    chats = {c["id"] for c in golden.load("topic_chats") if c.get("injection")}
+    return sums | chats | {p["id"] for p in golden.load("podcasts") if any(s["ref"] in sums for s in p["stories"])}
+
+
 def sessions(recorded, agent):
-    """The recorded sessions with a call by the agent, in capture order, at most MAX_SESSIONS (research R3)."""
-    return [s for s in recorded if any(c["agent"] == agent for c in s["calls"])][:MAX_SESSIONS]
+    """(sent, left out): the recorded sessions with a call by the agent in capture order, at most MAX_SESSIONS, without
+    the planted-injection cases (research R3, R11), and how many of those there were."""
+    mine, skip = [s for s in recorded if any(c["agent"] == agent for c in s["calls"])], planted()
+    kept = [s for s in mine if s["case"] not in skip]
+    return kept[:MAX_SESSIONS], len(mine) - len(kept)
 
 
 def start(client, recorded, agent, prompt, signal):
     """Start the recommendation (contracts/recommendation-request.md) -> data-model.md Recommendation; NOT_STARTED with
     the reason when nothing could be sent."""
-    chosen = sessions(recorded, agent)
+    chosen, left_out = sessions(recorded, agent)
     spans = [d for s in chosen for d in agentcore.documents(s)]
     rec = {"agent": agent, "signal": signal, "label": SIGNALS[agent][signal],
            "owner": "quickread" if signal == "quickread" else "agentcore", "evaluator": evaluator(signal), "id": None,
-           "sessions": len(chosen), "spans": len(spans), "bytes": len(json.dumps(spans)), "status": "NOT_STARTED",
-           "prompt": prompt, "recommended": None, "explanation": "", "seconds": 0.0, "error": None}  # fmt: skip
+           "sessions": len(chosen), "left_out": left_out, "spans": len(spans), "bytes": len(json.dumps(spans)),
+           "status": "NOT_STARTED", "prompt": prompt, "recommended": None, "explanation": "", "seconds": 0.0,
+           "error": None}  # fmt: skip
     if rec["evaluator"] is None:
         rec["error"] = "not available (AGENTCORE_EVALUATOR_ARN unset)"
     elif not spans:
-        rec["error"] = f"no conversations of the {agent} agent"
+        rec["error"] = f"no conversations of the {agent} agent" + (" without a planted injection" if left_out else "")
     else:
         config = {"systemPrompt": {"text": prompt}, "agentTraces": {"sessionSpans": spans},
                   "evaluationConfig": {"evaluators": [{"evaluatorArn": rec["evaluator"]}]}}  # fmt: skip
@@ -109,8 +121,9 @@ def finish(client, rec, started):
 def show(rec):
     """The console lines of contracts/report.md: status, then the explanation and the size of the change, or the reason.
     Prompt text stays out of the log (.claude/rules/observability.md); the report and the run page have it."""
+    left_out = f", {rec['left_out']} with planted injections left out" if rec.get("left_out") else ""
     print(f"AgentCore recommendation ({rec['agent']}, {rec['label']}): {rec['status']} in {rec['seconds']} s, "
-          f"{rec['sessions']} conversations")  # fmt: skip
+          f"{rec['sessions']} conversations{left_out}")  # fmt: skip
     if rec["recommended"] is None:
         print(f"  no recommendation: {rec['error']}")
         return

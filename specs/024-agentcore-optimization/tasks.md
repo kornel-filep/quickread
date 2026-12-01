@@ -103,3 +103,8 @@ that the recommendation is unverified live until the first QA run with one, that
 
 - [X] T012 Show the full recommended prompt on the run page (a collapsible "Recommended prompt" block next to the difference) in `web/qa/src/Run.tsx`, with its test in `web/qa/src/App.test.tsx`, per FR-007 / US1/AC1 (partial)
 - [X] T013 Parse each GetRecommendation answer inside `finish`'s exception guard in `evals/optimize.py`, so a malformed answer becomes the block's error instead of ending the run, with a test in `tests/test_optimize.py`, per FR-005 (partial)
+
+## Phase 8: Live findings (spike of 2026-11-30, research R11)
+
+- [X] T014 Leave out the golden cases with a planted injection (summaries and topic chats with an `injection`, podcasts on such a summary) from the sessions `start` sends, and record their number as `left_out` (data-model.md Recommendation.left_out, Recommendation.error) in `evals/optimize.py`, with tests in `tests/test_optimize.py`, per FR-002 and the edge case on planted injections
+- [X] T015 Print the left-out count on the console line (contracts/report.md Console) in `evals/optimize.py`, with its test in `tests/test_optimize.py`

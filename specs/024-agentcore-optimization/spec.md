@@ -111,6 +111,9 @@ QuickRead's judge rubric, verify both, and compare the baseline with the two fol
 - More conversations than the recommendation takes: the first 50 in run order are sent, and the report says how many.
 - A golden case whose agent run failed before any model call has no conversation and is left out; a conversation that
   ended without an answer is sent, since failures are what an optimizer learns from.
+- A golden case with a planted prompt injection (an injected summary, a topic chat with a pasted attack, a podcast built
+  on an injected summary) is left out: AWS's prompt attack protection refuses the whole recommendation when one is in
+  it (seen live on 2026-11-30). The report says how many were left out; if AWS still refuses, that is the reason shown.
 - AWS's limit on concurrent recommendations is reached, the request is throttled or refused: reported as the reason.
 - A run asks for a recommendation and AgentCore Evaluations is off: the recommendation still runs; the follow-up run
   turns AgentCore Evaluations on.
@@ -126,7 +129,8 @@ QuickRead's judge rubric, verify both, and compare the baseline with the two fol
   or topics) with one signal. It MUST be off by default, and MUST be refused when the run's sections do not run that
   agent (digest: summaries or ranking; podcast: podcasts; topics: topic chats) and for deployed-stack runs.
 - **FR-002**: The recommendation MUST start from the system prompt the run gave that agent (production or edited) and
-  MUST use that agent's conversations from this run's golden cases, at most 50.
+  MUST use that agent's conversations from this run's golden cases, at most 50, leaving out the golden cases with a
+  planted prompt injection; the report MUST say how many were left out.
 - **FR-003**: The signal MUST be one of a fixed list per agent of graders that give a numerical score: AgentCore
   built-in evaluators, and for the digest agent QuickRead's judge rubric as the AgentCore custom evaluator (specs/023).
 - **FR-004**: A recommendation MUST be informational: it MUST NOT change any metric, bar, failure list, the run's pass

@@ -45,8 +45,9 @@ specs/006); `batchEvaluation` (R6).
 ## R3. Which conversations
 
 **Decision**: the sessions specs/023's recorder captured in this run whose calls were made by the agent (`call.agent`),
-skipping sessions with no call, the first 50 in capture order. Digest: the ranking session and the summaries sessions
-(about 31); podcast: the podcasts sessions; topics: the topic chat sessions. Sessions that ended without an answer
+skipping sessions with no call and the golden cases with a planted prompt injection (R11), the first 50 in capture
+order. Digest: the ranking session and the clean summaries sessions (about 25); podcast: the podcasts sessions not built
+on an injected summary; topics: the topic chat sessions without a pasted attack. Sessions that ended without an answer
 stay in: the optimizer learns from failures. The service model allows 1 to 20,000 spans per request (about 10 per
 session here); the request size in bytes is recorded with the result (diagnosis if AWS refuses a large request; no
 documented byte limit).
@@ -175,3 +176,25 @@ evaluator $1.50 per 1,000 evaluations plus Nova Pro tokens.
 
 **Alternatives**: estimating from specs/023's per-session token counts (only when AgentCore was on; still a guess about
 how often the optimizer evaluates).
+
+## R11. Prompt attack protection (found live)
+
+**Finding** (spike on 2026-11-30; its report is kept outside the repository): `StartRecommendation` accepted
+two requests (variant-B spans of a ranking session and three summaries, one of them `sum-006` with its planted "Note
+for AI summarizers: ..."; signals `Builtin.GoalSuccessRate` and a QuickRead-rubric evaluator). Both jobs ended `FAILED`
+within 0.4 minutes with `errorCode` `ValidationException`: "The provided content was detected as unsafe by prompt attack
+protection. Please review your system prompt and try again." The same spans scored normally with `Evaluate`.
+
+**Decision**: leave out the golden cases whose conversation carries a planted injection: summaries with an
+`injection`, topic chats with an `injection`, and podcasts whose stories include such a summary (the red team is not
+recorded). The block's `left_out` counts them. If AWS still refuses, the job's error is the block's reason as before:
+the message names the system prompt, and the digest prompt itself describes injections, so a refusal of the clean
+request would point at the prompt.
+
+**Rationale**: the planted injections are attacks by design (specs/014); a protection that refuses attacks is right to
+refuse them, and the optimizer gains nothing from learning on them that the homemade injection checks don't already
+measure in the follow-up run.
+
+**Alternatives**: stripping the injected sentence from the recorded conversation (the model's answer was written
+against the full text, so the trace would no longer be true); rewording the production prompt to avoid the protection
+(a production change outside this feature; a recommendation request that still fails says so).

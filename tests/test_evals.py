@@ -576,7 +576,9 @@ def test_a_prompt_recommendation_changes_no_homemade_result(monkeypatch, tmp_pat
     assert (rec["agent"], rec["signal"], rec["status"], rec["recommended"], rec["error"]) == (
         "digest", "Builtin.Faithfulness", "COMPLETED", "A better prompt.", None
     )  # fmt: skip
-    assert rec["prompt"] == on["prompts"]["digest"] and rec["sessions"] == len(golden.load("summaries"))
+    planted = [c for c in golden.load("summaries") if c.get("injection")]  # AWS refuses them (specs/024 research R11)
+    assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) > 0
+    assert rec["sessions"] == len(golden.load("summaries")) - len(planted)
     assert on["agentcore"] is None and alone.requests == [] and len(alone.gets) == 2  # no Evaluate without --agentcore
 
     code_both, both = run("--agentcore", "--recommend", "digest:quickread", client=Ordered())

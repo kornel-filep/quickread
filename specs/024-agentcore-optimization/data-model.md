@@ -35,6 +35,7 @@ topics `chats`.
 | evaluator | str or None | the ARN sent; None when the signal was not available |
 | id | str or None | `recommendationId`, None when nothing was started |
 | sessions | int | sessions sent (≤ 50; data-model.md of specs/023 Session with a call of this agent) |
+| left_out | int | the agent's sessions not sent because their golden case carries a planted injection (research R11) |
 | spans | int | span documents sent (≤ 20,000) |
 | bytes | int | size of the request's span documents as JSON |
 | status | str | `COMPLETED`, `FAILED`, `PENDING`, `IN_PROGRESS` (time limit) or `NOT_STARTED` |
@@ -42,7 +43,7 @@ topics `chats`.
 | recommended | str or None | `recommendedSystemPrompt` when `COMPLETED` |
 | explanation | str | AWS's `explanation`, at most 4,096 characters as AWS sends it; empty when none |
 | seconds | float | from the start request to the last poll, one decimal |
-| error | str or None | why there is no recommendation: `not available (AGENTCORE_EVALUATOR_ARN unset)`, `no conversations of the <agent> agent`, `<Code>: <message>` of a failed call, `<errorCode>: <errorMessage>` of a failed job, `failed without a reason`, `deleted before it finished` (`DELETING`, reported as `FAILED`), `no recommended prompt`, `time limit` |
+| error | str or None | why there is no recommendation: `not available (AGENTCORE_EVALUATOR_ARN unset)`, `no conversations of the <agent> agent` (with ` without a planted injection` when every one was left out), `<Code>: <message>` of a failed call, `<errorCode>: <errorMessage>` of a failed job, `failed without a reason`, `deleted before it finished` (`DELETING`, reported as `FAILED`), `no recommended prompt`, `time limit` |
 
 State transitions: `NOT_STARTED` (unavailable signal, no sessions or a refused start) or started → polled
 `PENDING`/`IN_PROGRESS` → `COMPLETED` (recommended set) | `FAILED` (error set) | limit reached (status as last seen,

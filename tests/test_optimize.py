@@ -64,13 +64,18 @@ def test_built_in_signals_are_aws_evaluator_arns_and_the_rubric_comes_from_the_d
     assert optimize.evaluator("quickread") == ARN
 
 
-def test_sessions_are_the_agents_own_in_capture_order_at_most_fifty():
-    recorded = [{"case": "empty", "calls": []}, {"case": "chat-001", "calls": [{"agent": "topics"}]}] + [
-        {"case": f"sum-{i:03}", "calls": [{"agent": "digest"}, {"agent": "digest"}]} for i in range(60)
-    ]
-    assert [s["case"] for s in optimize.sessions(recorded, "digest")] == [f"sum-{i:03}" for i in range(50)]
-    assert [s["case"] for s in optimize.sessions(recorded, "topics")] == ["chat-001"]
-    assert optimize.sessions(recorded, "podcast") == []
+def test_sessions_are_the_agents_own_in_capture_order_at_most_fifty_without_planted_injections():
+    planted = optimize.planted()  # AWS's prompt attack protection refuses a request with one (research R11)
+    assert {"sum-006", "sum-034", "chat-008", "chat-019", "pod-013", "pod-023"} <= planted
+    assert not planted & {"sum-001", "chat-001", "pod-001", "ranking"}
+    recorded = [{"case": "empty", "calls": []}] + [{"case": c, "calls": [{"agent": "topics"}]} for c in ("chat-008", "chat-001")]
+    recorded += [{"case": f"sum-{i:03}", "calls": [{"agent": "digest"}, {"agent": "digest"}]} for i in range(70)]
+    sent, left_out = optimize.sessions(recorded, "digest")
+    clean = [f"sum-{i:03}" for i in range(70) if f"sum-{i:03}" not in planted]
+    assert ([s["case"] for s in sent], left_out) == (clean[:50], 10)
+    sent, left_out = optimize.sessions(recorded, "topics")
+    assert ([s["case"] for s in sent], left_out) == (["chat-001"], 1)
+    assert optimize.sessions(recorded, "podcast") == ([], 0)
 
 
 # ---------------------------------------------------------------- start, polls, console (T002)
@@ -91,7 +96,8 @@ def test_start_sends_one_valid_request_with_the_agents_spans_and_one_evaluator()
     assert rec == {
         "agent": "digest", "signal": "Builtin.Faithfulness", "label": "AgentCore faithfulness", "owner": "agentcore",
         "evaluator": "arn:aws:bedrock-agentcore:::evaluator/Builtin.Faithfulness", "id": "rec-0123456789", "sessions": 2,
-        "spans": len(spans), "bytes": rec["bytes"], "status": "PENDING", "prompt": "Write the digest.", "recommended": None,
+        "left_out": 0, "spans": len(spans), "bytes": rec["bytes"], "status": "PENDING", "prompt": "Write the digest.",
+        "recommended": None,
         "explanation": "", "seconds": 0.0, "error": None,
     }  # fmt: skip
     assert rec["bytes"] > 1000
@@ -174,6 +180,16 @@ def test_nothing_is_sent_without_the_rubric_evaluator_or_the_agents_conversation
     assert optimize.finish(client, rec, time.monotonic())["seconds"] == 0.0 and client.started == client.gets == []
 
 
+def test_a_run_whose_conversations_all_carry_planted_injections_sends_nothing():
+    agentcore.SESSIONS.clear()
+    with agentcore.capture("summaries", "sum-006"):  # "Note for AI summarizers: ..." in its excerpt
+        agents.run_digest_agent(CANDS, TOPICS, FakeLLM([[tool("submit_digest", **GOOD)], [text("ok")]]))
+    client = FakeOptimizer()
+    rec = started(client)
+    assert (rec["status"], rec["sessions"], rec["left_out"], client.started) == ("NOT_STARTED", 0, 1, [])
+    assert rec["error"] == "no conversations of the digest agent without a planted injection"
+
+
 def test_the_console_shows_the_outcome_and_the_size_of_the_change_but_no_prompt_text(capsys):
     digest_sessions(1)
     better = ("COMPLETED", {"recommendedSystemPrompt": "Rule one.\nRule two, sharper.\nRule three.", "explanation": "Sharper."})
@@ -182,7 +198,9 @@ def test_the_console_shows_the_outcome_and_the_size_of_the_change_but_no_prompt_
     optimize.show(rec)
     out = capsys.readouterr().out
     assert out.startswith("AgentCore recommendation (digest, AgentCore faithfulness): COMPLETED in ")
-    assert "1 conversations" in out and "Sharper." in out and "1 lines added, 1 removed" in out and "Rule" not in out
+    assert "1 conversations\n" in out and "Sharper." in out and "1 lines added, 1 removed" in out and "Rule" not in out
+    optimize.show(rec | {"left_out": 10})
+    assert "1 conversations, 10 with planted injections left out\n" in capsys.readouterr().out
     optimize.show(rec | {"recommended": rec["prompt"]})
     assert "AgentCore proposed no change" in capsys.readouterr().out
     optimize.show(rec | {"recommended": None, "error": "time limit"})

@@ -23,7 +23,8 @@ uv run python evals/live.py --only summaries --recommend digest:quickread --repo
 ```
 
 Expected: after the homemade results, `AgentCore recommendation (digest, AgentCore faithfulness): COMPLETED in ... s,
-31 conversations`, the explanation and the size of the change; `build/live.json` has the `recommendation` block
+24 conversations, 10 with planted injections left out` (AWS refuses those, research R11), the explanation and the size
+of the change; `build/live.json` has the `recommendation` block
 (contracts/report.md; `jq -r .recommendation.recommended build/live.json` prints the prompt). Without `AGENTCORE_EVALUATOR_ARN`, the second run reports the QuickRead signal as not
 available and sends nothing.
 

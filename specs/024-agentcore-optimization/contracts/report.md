@@ -14,7 +14,7 @@ when the run asked for none (the default), otherwise:
 "recommendation": {
   "agent": "digest", "signal": "Builtin.Faithfulness", "label": "AgentCore faithfulness", "owner": "agentcore",
   "evaluator": "arn:aws:bedrock-agentcore:::evaluator/Builtin.Faithfulness",
-  "id": "rec-0123456789", "sessions": 31, "spans": 318, "bytes": 884213, "status": "COMPLETED",
+  "id": "rec-0123456789", "sessions": 25, "left_out": 10, "spans": 256, "bytes": 712604, "status": "COMPLETED",
   "prompt": "You write QuickRead, a personal daily news digest for one reader. ...",
   "recommended": "You write QuickRead, a personal daily news digest for one reader. ...",
   "explanation": "Several summaries added context the source did not state ...",
@@ -27,7 +27,7 @@ and when there is none, for example:
 ```json
 "recommendation": {
   "agent": "digest", "signal": "quickread", "label": "QuickRead judge rubric", "owner": "quickread", "evaluator": null,
-  "id": null, "sessions": 0, "spans": 0, "bytes": 0, "status": "NOT_STARTED", "prompt": "...", "recommended": null,
+  "id": null, "sessions": 0, "left_out": 0, "spans": 0, "bytes": 0, "status": "NOT_STARTED", "prompt": "...", "recommended": null,
   "explanation": "", "seconds": 0.0, "error": "not available (AGENTCORE_EVALUATOR_ARN unset)"
 }
 ```
@@ -41,7 +41,8 @@ and when there is none, for example:
 ## Console
 
 After AgentCore's results (or after the sections when AgentCore is off), the runner prints
-`AgentCore recommendation (<agent>, <label>): <status> in <seconds> s, <sessions> conversations` and then either the
+`AgentCore recommendation (<agent>, <label>): <status> in <seconds> s, <sessions> conversations` (plus
+`, <left_out> with planted injections left out` when there are any) and then either the
 explanation and the size of the change (`recommended prompt: <n> characters (was <m>), <a> lines added, <r> removed`,
 or `AgentCore proposed no change`), or `no recommendation: <error>`. Prompt text stays out of the log
 (.claude/rules/observability.md; AWS marks `recommendedSystemPrompt` sensitive): the report and the run page show it.
