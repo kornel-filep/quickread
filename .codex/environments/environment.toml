@@ -1,0 +1,12 @@
+version = 1
+name = "QuickRead"
+
+[setup]
+script = """
+uv sync --locked && npm ci --prefix web --no-audit --no-fund
+"""
+
+[[actions]]
+name = "Check"
+icon = "test"
+command = "make check"

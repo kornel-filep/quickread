@@ -18,8 +18,8 @@ pack() { # pack <dir> <zip> <uv export args...>: install the locked wheels, add 
   uv export --locked --no-dev --no-emit-project --no-hashes --quiet "$@" -o "build/$zip.txt"
   uv pip install --quiet --target "$dir" --python-platform aarch64-manylinux2014 --python-version 3.13 \
     --only-binary=:all: -r "build/$zip.txt"
-  cp -r quickread main.py "$dir/"
-  cp -r web/dist "$dir/quickread/static" # served by quickread/web.py
+  cp -R quickread main.py "$dir/"
+  cp -R web/dist "$dir/quickread/static" # served by quickread/web.py
   find "$dir" -name '__pycache__' -prune -exec rm -rf {} +
   # AgentCore needs 644 files and 755 directories; console scripts (opentelemetry-instrument) stay executable
   find "$dir" -type d -exec chmod 755 {} + && find "$dir" -type f -exec chmod 644 {} +
@@ -32,7 +32,7 @@ pack() { # pack <dir> <zip> <uv export args...>: install the locked wheels, add 
 pack build/pkg quickread.zip
 pack build/agent agent.zip --group agent
 mkdir -p build/canary/python && cp quickread/canary.py build/canary/python/ && (cd build/canary && zip -qrX ../canary.zip python)
-cp -r build/pkg build/qa && rm -rf build/qa/quickread/static && cp -r web/dist-qa build/qa/quickread/static && cp -r qa build/qa/
+cp -R build/pkg build/qa && rm -rf build/qa/quickread/static && cp -R web/dist-qa build/qa/quickread/static && cp -R qa build/qa/
 find build/qa -name '__pycache__' -prune -exec rm -rf {} + && (cd build/qa && zip -qrX ../qa.zip .)
 git archive --format=zip -o build/qa-src.zip HEAD
 ls -lh build/*.zip
