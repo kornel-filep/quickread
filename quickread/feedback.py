@@ -9,7 +9,10 @@ from datetime import UTC, datetime
 from quickread import digest as dg, ledger, obs
 from quickread.topics import table
 
-RATINGS = ("up", "down")
+REASONS = {
+    "up": ("interested", "learned_something", "good_depth", "practical", "trustworthy_source"),
+    "down": ("not_interested", "already_knew", "too_shallow", "irrelevant", "poor_source", "too_much_coverage", "inaccurate"),
+}
 METRIC = {"up": "FeedbackUseful", "down": "FeedbackNotUseful"}
 
 
@@ -30,44 +33,60 @@ def valid(key, day, item, rating, signature):
     return isinstance(signature, str) and hmac.compare_digest(sig(key, day, item, rating), signature)
 
 
-def check(day, item, rating):
-    """Validate the request's shape (data-model.md Rating.day, Rating.item, Rating.rating)."""
+def _key(day, item):
     if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
         raise FeedbackError(400, "day must be YYYY-MM-DD")
     if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item < dg.MAX_ITEMS:
         raise FeedbackError(400, "item must be a story number")
-    if rating not in RATINGS:
-        raise FeedbackError(400, "rating must be 'up' or 'down'")
+    return {"pk": "FEEDBACK", "sk": f"{day}#{item:02d}"}
 
 
-def record(day, item, rating, channel):
+def clear(day, item):
+    """Remove a signed-in reader's rating and reason. Retrying has no effect."""
+    old = table().delete_item(Key=_key(day, item), ReturnValues="ALL_OLD").get("Attributes")
+    if old:
+        obs.emf({m: -int(r == old["rating"]) for r, m in METRIC.items()}, day=day, channel="web", topic=old["topic"])
+
+
+def record(day, item, rating, channel, reason=None):
     """Save one rating (last one wins) and print the change as metric deltas. Returns the stored story."""
-    check(day, item, rating)
+    key = _key(day, item)
+    if not isinstance(rating, str) or rating not in REASONS:
+        raise FeedbackError(400, "rating must be 'up' or 'down'")
+    if reason is not None and (channel != "web" or reason not in REASONS[rating]):
+        raise FeedbackError(400, "Invalid reason for this rating.")
     digest = dg.get(day)
     if not digest or item >= len(digest["items"]):
         raise FeedbackError(404, "No such story in that digest.")
     story = digest["items"][item]
-    old = (
-        table()
-        .put_item(
-            Item={
-                "pk": "FEEDBACK",
-                "sk": f"{day}#{item:02d}",
-                "day": day,
-                "item": item,
-                "rating": rating,
-                "channel": channel,
-                "url": story["url"],
-                "title": story["title"],
-                "topic": story.get("topic", ""),
-                "fallback": bool(digest.get("fallback")),
-                "updated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            },
-            ReturnValues="ALL_OLD",
-        )
-        .get("Attributes", {})
-        .get("rating")
-    )
+    entry = {
+        **key,
+        "day": day,
+        "item": item,
+        "rating": rating,
+        "channel": channel,
+        "url": story["url"],
+        "title": story["title"],
+        "topic": story.get("topic", ""),
+        "fallback": bool(digest.get("fallback")),
+        "updated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    condition = {}
+    if reason is not None:
+        entry["reason"] = reason
+    else:
+        # A retry or reopened email link must not erase a reason for the same rating.
+        condition = {
+            "ConditionExpression": "attribute_not_exists(pk) OR #rating <> :rating",
+            "ExpressionAttributeNames": {"#rating": "rating"},
+            "ExpressionAttributeValues": {":rating": rating},
+        }
+    db = table()
+    try:
+        result = db.put_item(Item=entry, ReturnValues="ALL_OLD", **condition)
+    except db.meta.client.exceptions.ConditionalCheckFailedException:
+        return story
+    old = result.get("Attributes", {}).get("rating")
     if old != rating:  # deltas keep CloudWatch's running totals equal to the stored ratings (research R5)
         obs.emf(
             {m: int(r == rating) - int(r == old) for r, m in METRIC.items()},
