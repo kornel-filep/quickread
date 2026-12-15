@@ -49,6 +49,10 @@ resource "aws_secretsmanager_secret" "anthropic" {
   name = "quickread/anthropic"
 }
 
+resource "aws_secretsmanager_secret" "openai" {
+  name = "quickread/openai"
+}
+
 resource "aws_secretsmanager_secret_version" "web" {
   secret_id     = aws_secretsmanager_secret.web.id
   secret_string = jsonencode({ password = random_password.web.result, cookie_key = random_password.cookie_key.result })
@@ -138,16 +142,16 @@ resource "aws_s3_bucket_public_access_block" "audio" {
 
 # The digest, podcast and topics agents (main.py). Pull-request stacks deploy the same module (specs/017-pr-agent-stacks).
 module "agents" {
-  source               = "./modules/agents"
-  runtime_name         = "quickread_agents"
-  role_name            = "quickread-agent"
-  guardrail_name       = "quickread"
-  model_id             = var.model_id
-  bedrock_region       = var.bedrock_region
-  table                = { name = aws_dynamodb_table.main.name, arn = aws_dynamodb_table.main.arn }
-  memory               = { bucket = aws_s3vectors_vector_bucket.memory.vector_bucket_name, index_arn = aws_s3vectors_index.stories.index_arn }
-  code                 = { bucket = aws_s3_bucket.code.id, bucket_arn = aws_s3_bucket.code.arn, key = aws_s3_object.agent_code.key, version_id = aws_s3_object.agent_code.version_id }
-  anthropic_secret_arn = aws_secretsmanager_secret.anthropic.arn
+  source            = "./modules/agents"
+  runtime_name      = "quickread_agents"
+  role_name         = "quickread-agent"
+  guardrail_name    = "quickread"
+  model_id          = var.model_id
+  bedrock_region    = var.bedrock_region
+  table             = { name = aws_dynamodb_table.main.name, arn = aws_dynamodb_table.main.arn }
+  memory            = { bucket = aws_s3vectors_vector_bucket.memory.vector_bucket_name, index_arn = aws_s3vectors_index.stories.index_arn }
+  code              = { bucket = aws_s3_bucket.code.id, bucket_arn = aws_s3_bucket.code.arn, key = aws_s3_object.agent_code.key, version_id = aws_s3_object.agent_code.version_id }
+  model_secret_arns = [aws_secretsmanager_secret.anthropic.arn, aws_secretsmanager_secret.openai.arn]
 }
 
 moved {

@@ -51,6 +51,23 @@ the agents stay on Nova until `model_id` (or `make eval-live ARGS="--judge claud
 read -rs KEY && aws secretsmanager put-secret-value --secret-id quickread/anthropic --secret-string "$KEY"; unset KEY
 ```
 
+### Optional OpenAI model
+
+For GPT-6 Luna, check that the OpenAI API account has billing access. After the infrastructure
+apply, set the value of the Secrets Manager secret `quickread/openai` to the API key as plain text.
+For local runs, use `OPENAI_API_KEY` or set `OPENAI_SECRET_ID` to the secret name.
+Restart the process after a key change. Pull request stacks have no access to the key.
+
+Select `gpt-6-luna` in QA for the agent, the judge, or both. Local evaluations accept the same ID
+with `--model` or `--judge`. Set `model_id` for the production agents. The daily judge stays on Nova Pro.
+A caller can use `agents.run(..., model="gpt-6-luna")` for one run. The defaults do not change.
+
+The selected calls send their messages and tool data to OpenAI. API charges can apply.
+QuickRead sets `store=false` and uses no provider fallback. AWS still supplies embeddings and guardrails.
+Cost estimates use [standard Luna prices](https://developers.openai.com/api/docs/models/gpt-6-luna)
+for input, cache reads, cache writes and output. They exclude premiums for inputs above 272,000 tokens.
+OpenAI can cache prompts automatically even when QuickRead cache points are off.
+
 ## Deploy from GitHub (every merge to main)
 
 The `deploy` job in `.github/workflows/check.yml` runs after `check` passes on a push to `main` (or a

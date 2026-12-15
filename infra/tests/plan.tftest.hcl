@@ -191,7 +191,7 @@ run "plan" {
     error_message = "the daily run must store article pictures and the web view sign them, under images/ only (specs/012-article-pictures)"
   }
   assert {
-    condition     = aws_secretsmanager_secret.anthropic.name == "quickread/anthropic" && var.model_id == "eu.amazon.nova-2-lite-v1:0"
+    condition     = aws_secretsmanager_secret.openai.name == "quickread/openai" && aws_secretsmanager_secret.anthropic.name == "quickread/anthropic" && var.model_id == "eu.amazon.nova-2-lite-v1:0"
     error_message = "the Anthropic key secret exists (specs/013-claude-provider; the runtime's grant: modules/agents tests), and the agents stay on Nova by default"
   }
   assert {

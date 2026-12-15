@@ -107,8 +107,7 @@ data "aws_iam_policy_document" "agent" {
     ]
   }
   dynamic "statement" {
-    # the Anthropic API key, read only when MODEL_ID is a claude- id (specs/013-claude-provider)
-    for_each = var.anthropic_secret_arn == null ? [] : [var.anthropic_secret_arn]
+    for_each = var.model_secret_arns
     content {
       actions   = ["secretsmanager:GetSecretValue"]
       resources = [statement.value]

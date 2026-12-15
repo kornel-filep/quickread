@@ -18,15 +18,15 @@ mock_provider "aws" {
 }
 
 variables {
-  runtime_name         = "quickread_agents"
-  role_name            = "quickread-agent"
-  guardrail_name       = "quickread"
-  model_id             = "eu.amazon.nova-2-lite-v1:0"
-  bedrock_region       = "eu-central-1"
-  table                = { name = "quickread", arn = "arn:aws:dynamodb:eu-central-1:123456789012:table/quickread" }
-  memory               = { bucket = "quickread-memory", index_arn = "arn:aws:s3vectors:eu-central-1:123456789012:bucket/quickread-memory/index/stories" }
-  code                 = { bucket = "quickread-code-x", bucket_arn = "arn:aws:s3:::quickread-code-x", key = "agent.zip", version_id = "v123" }
-  anthropic_secret_arn = "arn:aws:secretsmanager:eu-central-1:123456789012:secret:quickread/anthropic-abc"
+  runtime_name      = "quickread_agents"
+  role_name         = "quickread-agent"
+  guardrail_name    = "quickread"
+  model_id          = "eu.amazon.nova-2-lite-v1:0"
+  bedrock_region    = "eu-central-1"
+  table             = { name = "quickread", arn = "arn:aws:dynamodb:eu-central-1:123456789012:table/quickread" }
+  memory            = { bucket = "quickread-memory", index_arn = "arn:aws:s3vectors:eu-central-1:123456789012:bucket/quickread-memory/index/stories" }
+  code              = { bucket = "quickread-code-x", bucket_arn = "arn:aws:s3:::quickread-code-x", key = "agent.zip", version_id = "v123" }
+  model_secret_arns = [for name in ["anthropic", "openai"] : "arn:aws:secretsmanager:eu-central-1:123456789012:secret:quickread/${name}-abc"]
 }
 
 run "production" {
@@ -54,8 +54,8 @@ run "production" {
     error_message = "guardrail: prompt attacks (STANDARD tier) and grounding (specs/007-bedrock-guardrails)"
   }
   assert {
-    condition     = anytrue([for st in data.aws_iam_policy_document.agent.statement : contains(st.actions, "secretsmanager:GetSecretValue") && st.resources == toset([var.anthropic_secret_arn])])
-    error_message = "the runtime can read the Anthropic key secret (specs/013-claude-provider)"
+    condition     = toset(flatten([for st in data.aws_iam_policy_document.agent.statement : tolist(st.resources) if contains(st.actions, "secretsmanager:GetSecretValue")])) == toset(var.model_secret_arns)
+    error_message = "the runtime can read only the model keys"
   }
   assert {
     condition     = aws_iam_role.agent.permissions_boundary == null
@@ -69,7 +69,7 @@ run "pull_request" {
     runtime_name         = "quickread_pr_7_agents"
     role_name            = "quickread-pr-7-agent"
     guardrail_name       = "quickread-pr-7"
-    anthropic_secret_arn = null
+    model_secret_arns    = []
     permissions_boundary = "arn:aws:iam::123456789012:policy/github-pr-boundary-quickread"
   }
 

@@ -197,9 +197,9 @@ data "aws_iam_policy_document" "codebuild" {
     resources = ["${format(local.arn_pfx, "bedrock-agentcore")}:recommendation/*"]
   }
   statement {
-    # Claude through the Anthropic API (specs/013-claude-provider): the key, never in the run's settings
+    # Direct model keys, never in the run's settings
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = ["${format(local.arn_pfx, "secretsmanager")}:secret:quickread/anthropic-*"]
+    resources = [for name in ["anthropic", "openai"] : "${format(local.arn_pfx, "secretsmanager")}:secret:quickread/${name}-??????"]
   }
 }
 

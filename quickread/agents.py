@@ -8,7 +8,7 @@ import re
 import boto3
 from botocore.config import Config
 
-from quickread import claude, collect, digest as dg, guard, memory, metering, podcast, topics as store
+from quickread import claude, collect, digest as dg, guard, memory, metering, openai, podcast, topics as store
 
 MODEL = os.environ.get("MODEL_ID", "eu.amazon.nova-2-lite-v1:0")
 MAX_READS = 10
@@ -42,12 +42,17 @@ def client():
     )
 
 
+def provider(model):
+    if model == openai.MODEL:
+        return "openai"
+    return "anthropic" if claude.is_claude(model) else "aws.bedrock"
+
+
 def converse(llm, **kw):
-    """Bedrock Converse call, or the same call on the Anthropic API for a `claude-` model id (specs/013). A metered
-    client counts the Claude tokens too (specs/019-prompt-experiments)."""
-    if not claude.is_claude(kw["modelId"]):
+    source = provider(kw["modelId"])
+    if source == "aws.bedrock":
         return llm.converse(**kw)
-    resp = claude.converse(**kw)
+    resp = (openai if source == "openai" else claude).converse(**kw)
     if isinstance(llm, metering.Metered):
         llm.add({kw["modelId"]: metering.counts(resp)})
     return resp
@@ -59,13 +64,13 @@ def caches(model):
     return "amazon.nova-" in model or claude.is_claude(model)
 
 
-def cached(system, messages):
+def cached(system, messages, model=None):
     """(system, messages) for one marked model call: a cache point after the system prompt and at the end of the last two
     user messages. The earlier one sits where the previous call wrote the cache, the last one writes it for the next
     call (research R1); three points, under the providers' limit of four. Copies: `messages` itself never holds one.
     Nova refuses a point in a message with tool results (docs/bugs/nova-cachepoint-tool-loop), so on Nova only the
     reader's own messages are marked: in a tool loop, the brief."""
-    nova = not claude.is_claude(MODEL)
+    nova = not claude.is_claude(model or MODEL)
     marked = [
         i for i, m in enumerate(messages) if m["role"] == "user" and not (nova and any("toolResult" in b for b in m["content"]))
     ][-2:]
@@ -94,7 +99,7 @@ def invoke_runtime(payload, session_id, timeout=900):
     return json.loads(resp["response"].read())
 
 
-def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=None):
+def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=None, *, model=None):
     """Converse tool-use loop. `tools` maps name -> (description, input_schema, fn).
 
     Appends every turn to `messages` (Converse shapes) and returns the final text. Each call carries cache points (on a
@@ -119,23 +124,24 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
         if tools
         else {}
     )
-    provider = "anthropic" if claude.is_claude(MODEL) else "aws.bedrock"
+    model = model or MODEL
+    source = provider(model)
     attrs = {
         "gen_ai.operation.name": "invoke_agent",
         "gen_ai.agent.name": agent,
-        "gen_ai.system": provider,
-        "gen_ai.provider.name": provider,
-        "gen_ai.request.model": MODEL,
+        "gen_ai.system": source,
+        "gen_ai.provider.name": source,
+        "gen_ai.request.model": model,
     }
     if session_id:
         attrs["session.id"] = session_id
-    cache = CACHE and caches(MODEL)
+    cache = CACHE and caches(model)
 
     def call(marked):
-        system_blocks, sent = cached(system, messages) if marked else ([{"text": system}], messages)
+        system_blocks, sent = cached(system, messages, model) if marked else ([{"text": system}], messages)
         return converse(
             llm,
-            modelId=MODEL,
+            modelId=model,
             system=system_blocks,
             messages=sent,
             inferenceConfig={"maxTokens": 10000, "temperature": 0},  # greedy: AWS's advice for Nova tool use (Claude drops it)
@@ -188,6 +194,8 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
                         "gen_ai.tool.call.id": u["toolUseId"],
                         "gen_ai.tool.type": "function",
                     }
+                    if source == "openai":
+                        del tool_attrs["gen_ai.tool.call.id"]  # Keep provider-supplied values out of traces.
                     with tracer.start_as_current_span(f"execute_tool {u['name']}", attributes=tool_attrs) as tool_span:
                         try:
                             if u["name"] not in tools:
@@ -196,7 +204,9 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
                             text = out if isinstance(out, str) else json.dumps(out, default=str)
                             results.append({"toolResult": {"toolUseId": u["toolUseId"], "content": [{"text": text}]}})
                         except (ToolFail, store.TopicError, TypeError) as e:
-                            tool_span.set_status(Status(StatusCode.ERROR, str(e)[:200]))
+                            tool_span.set_status(
+                                Status(StatusCode.ERROR, type(e).__name__ if source == "openai" else str(e)[:200])
+                            )
                             tool_span.set_attribute("error.type", type(e).__name__)
                             results.append(
                                 {
