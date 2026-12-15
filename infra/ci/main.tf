@@ -166,7 +166,7 @@ resource "aws_iam_role_policy" "deploy" {
         Resource = "*"
       },
       {
-        # CreateCanary has Lambda read AWS's runtime library with the caller's rights (.specify/bugs/synthetics-library-access)
+        # CreateCanary has Lambda read AWS's runtime library with the caller's rights (docs/bugs/synthetics-library-access)
         Sid      = "SyntheticsLibrary"
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:GetObjectVersion"]

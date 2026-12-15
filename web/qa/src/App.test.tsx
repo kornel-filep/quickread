@@ -104,7 +104,7 @@ describe("QA dashboard", () => {
     expect(domain([0.99, 1.5]).hi).toBeGreaterThan(1) // not all in 0..1: no clamp
   })
 
-  it("abbreviates large y-axis values so they fit the gutter (.specify/bugs/qa-history-axis-labels-clipped)", () => {
+  it("abbreviates large y-axis values so they fit the gutter (docs/bugs/qa-history-axis-labels-clipped)", () => {
     const point = (t: number, y: number) => ({ t, y, series: "m", source: "qa" as const, note: `${y}` })
     render(<Trend title="eval tokens in (info)" colors={{ m: "red" }} points={[point(1, 0), point(2, 579387)]} byRun />)
     const labels = [...document.querySelectorAll("svg text")].map((t) => t.textContent)

@@ -1,6 +1,6 @@
 # Local Markdown issues
 
-Use `.scratch/<feature>/spec.md` for a draft. Keep approved Spec Kit files in `specs/`.
+Use `.scratch/<feature>/` for drafts and tickets.
 Git ignores these local tickets. Save any work you need before you remove a worktree.
 To publish a ticket, create `.scratch/<feature>/issues/NN-<slug>.md`. Start at 01.
 To read a ticket, use its path or number within the feature.

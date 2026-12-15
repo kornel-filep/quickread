@@ -78,7 +78,7 @@ run "plan" {
     error_message = "enabling Transaction Search needs application-signals:StartDiscovery"
   }
   assert {
-    # CreateCanary reads AWS's Synthetics runtime library with the caller's rights (.specify/bugs/synthetics-library-access)
+    # CreateCanary reads AWS's Synthetics runtime library with the caller's rights (docs/bugs/synthetics-library-access)
     condition = anytrue([
       for s in jsondecode(aws_iam_role_policy.deploy.policy).Statement :
       contains(flatten([s.Action]), "s3:GetObjectVersion") && contains(flatten([s.Resource]), "arn:aws:s3:::aws-synthetics-library-*")

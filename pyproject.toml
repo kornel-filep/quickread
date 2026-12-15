@@ -28,7 +28,7 @@ pythonpath = ["."]
 [tool.ruff]
 line-length = 130
 target-version = "py313"
-extend-exclude = ["web", ".specify", ".agents"]
+extend-exclude = ["web", ".agents"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S"]

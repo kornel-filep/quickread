@@ -29,10 +29,8 @@ if extra > 0 and state["submits"] + 1 >= MAX_SUBMITS:  # the last attempt keeps 
     log.warning("cut the digest from %d to %d picks on the last attempt", len(items), dg.MAX_ITEMS)
     items, extra = items[: dg.MAX_ITEMS], 0
 clean, errors = dg.validate({"intro": intro, "items": items}, candidates, topics)
-if extra > 0:  # name the fix: the bare limit got the same 16 picks back (.specify/bugs/digest-over-limit-picks)
-    errors = [
-        f"{len(items)} picks: the digest takes at most {dg.MAX_ITEMS}, so drop the {extra} weakest and submit again"
-    ]
+if extra > 0:  # name the fix: the bare limit got the same 16 picks back (docs/bugs/digest-over-limit-picks)
+    errors = [f"{len(items)} picks: the digest takes at most {dg.MAX_ITEMS}, so drop the {extra} weakest and submit again"]
 ```
 
 ## Tests Added or Updated
@@ -52,7 +50,7 @@ if extra > 0:  # name the fix: the bare limit got the same 16 picks back (.speci
 ## Deviations from Assessment
 
 - Added the ledger code `too_many` (`quickread/ledger.py`, `specs/010-quality-ledger/contracts/ledger.md`,
-  `tests/test_ledger.py`), as `.specify/bugs/digest-too-few-picks` did for `too_few`: otherwise the quality ledger would
+  `tests/test_ledger.py`), as `docs/bugs/digest-too-few-picks` did for `too_few`: otherwise the quality ledger would
   file the new message as `other`.
 - No golden case: the golden ranking set is the case that failed live, and the pick count is nondeterministic, so no
   golden case fails before and passes after on every run. The fake-model test is the deterministic check.

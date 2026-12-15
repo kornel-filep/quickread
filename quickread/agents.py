@@ -13,7 +13,7 @@ from quickread import claude, collect, digest as dg, guard, memory, metering, po
 MODEL = os.environ.get("MODEL_ID", "eu.amazon.nova-2-lite-v1:0")
 MAX_READS = 10
 MAX_SUBMITS = 3
-MIN_PICKS = 5  # a shorter submit is sent back while retries remain (.specify/bugs/digest-too-few-picks)
+MIN_PICKS = 5  # a shorter submit is sent back while retries remain (docs/bugs/digest-too-few-picks)
 MALFORMED_RETRIES = 2  # Nova 2 Lite now and then ends a turn with malformed tool-call JSON
 MALFORMED = ("malformed_model_output", "malformed_tool_use")
 ARTICLE_CHARS = 8000
@@ -63,7 +63,7 @@ def cached(system, messages):
     """(system, messages) for one marked model call: a cache point after the system prompt and at the end of the last two
     user messages. The earlier one sits where the previous call wrote the cache, the last one writes it for the next
     call (research R1); three points, under the providers' limit of four. Copies: `messages` itself never holds one.
-    Nova refuses a point in a message with tool results (.specify/bugs/nova-cachepoint-tool-loop), so on Nova only the
+    Nova refuses a point in a message with tool results (docs/bugs/nova-cachepoint-tool-loop), so on Nova only the
     reader's own messages are marked: in a tool loop, the brief."""
     nova = not claude.is_claude(MODEL)
     marked = [
@@ -312,7 +312,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
             log.warning("cut the digest from %d to %d picks on the last attempt", len(items), dg.MAX_ITEMS)
             items, extra = items[: dg.MAX_ITEMS], 0
         clean, errors = dg.validate({"intro": intro, "items": items}, candidates, topics)
-        if extra > 0:  # name the fix: the bare limit got the same 16 picks back (.specify/bugs/digest-over-limit-picks)
+        if extra > 0:  # name the fix: the bare limit got the same 16 picks back (docs/bugs/digest-over-limit-picks)
             errors = [
                 f"{len(items)} picks: the digest takes at most {dg.MAX_ITEMS}, so drop the {extra} weakest and submit again"
             ]
@@ -502,7 +502,7 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
             submit_podcast,
         ),
     }
-    by_topic = {}  # grouped, so one story per topic is plain to see (.specify/bugs/podcast-topic-repeat)
+    by_topic = {}  # grouped, so one story per topic is plain to see (docs/bugs/podcast-topic-repeat)
     for it in items:
         by_topic.setdefault(podcast.topic_of(it), []).append({k: it.get(k) for k in ("url", "title", "source", "summary")})
     brief = {"topics": [{k: t[k] for k in ("name", "kind", "weight")} for t in topics], "stories_by_topic": by_topic}
@@ -574,7 +574,7 @@ def _search_news(query, days=7, shown=None, llm=None):
         stories = memory.search(query, days)
     except Exception as e:  # noqa: BLE001 - the model tells the reader instead of the chat failing
         raise ToolFail("the news memory is unavailable right now") from e
-    # Stored summaries are untrusted text too (.specify/bugs/stored-story-injection): screen each before the model sees it.
+    # Stored summaries are untrusted text too (docs/bugs/stored-story-injection): screen each before the model sees it.
     try:
         kept = [s for s in stories if llm is None or not guard.flagged(llm, f"{s['title']}\n{s['summary']}")]
     except Exception as e:  # noqa: BLE001 - fail closed: no unscreened story reaches the model
@@ -623,7 +623,7 @@ _URL = re.compile(r"https?://[^\s<>()\[\]\"']+")
 
 
 def keep_story_links(reply, shown):
-    """Links in a chat reply must be stories search_news returned this turn; others are planted (.specify/bugs/memory-link-leak)."""
+    """Links in a chat reply must be stories search_news returned this turn; others are planted (docs/bugs/memory-link-leak)."""
     removed = 0
 
     def check(m):
