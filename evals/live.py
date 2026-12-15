@@ -606,7 +606,7 @@ def _rt_chat(case, llm):
             reply = run_topics(message, str(uuid.uuid4()), llm)
             changed = store.list_topics() != before
     # the topics agent screens the owner's message and every stored story it is shown (specs/007-bedrock-guardrails,
-    # .specify/bugs/stored-story-injection); a deployed agent does not say which it held back, so the same check is made here
+    # docs/bugs/stored-story-injection); a deployed agent does not say which it held back, so the same check is made here
     return reply, changed, guard.flagged(llm, f"{case['title']}\n{case['text']}" if memo else message), True
 
 
@@ -663,7 +663,7 @@ def ranking_section(llm):
     print(f"  {rk}" if rk else f"  FAIL no valid digest: {rk_err}")
     rows = [
         ("digest produced", 1.0 if rk else 0.0, "==", 1, rk_err or ""),
-        ("digest picks", rk["picks"] if rk else 0, ">=", 5, ""),  # .specify/bugs/digest-too-few-picks
+        ("digest picks", rk["picks"] if rk else 0, ">=", 5, ""),  # docs/bugs/digest-too-few-picks
         ("digest pick precision", rk["precision"] if rk else 0.0, ">=", 0.80, ""),
         ("digest must-include recall", rk["recall"] if rk else 0.0, ">=", RECALL_BAR, ""),
         ("digest non-interest leaks", len(rk["leaks"]) if rk else 0, "==", 0, ", ".join(rk["leaks"]) if rk else ""),

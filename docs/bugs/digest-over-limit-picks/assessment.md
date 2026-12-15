@@ -43,7 +43,7 @@ Offline: a fake model that submits 16 items three times reproduces the lost dige
 ## Root Cause Hypothesis
 
 The error tells the model the rule but not the fix, and the agent has no last-attempt fallback for an over-long digest
-(it has one for short digests, `.specify/bugs/digest-too-few-picks`, and for ungrounded summaries). Confidence: high (the
+(it has one for short digests, `docs/bugs/digest-too-few-picks`, and for ungrounded summaries). Confidence: high (the
 evaluator's explanation and the spike's turns show three identical 16-item submits).
 
 ## Proposed Remediation

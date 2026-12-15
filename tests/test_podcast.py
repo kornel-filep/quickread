@@ -95,7 +95,7 @@ def test_a_topic_repeats_only_when_the_day_has_fewer_topics():
 
 
 def test_topic_error_names_the_clash_and_the_unused_topics():
-    # .specify/bugs/podcast-topic-repeat: "must cover 3 different topics" alone made Nova resubmit the same picks
+    # docs/bugs/podcast-topic-repeat: "must cover 3 different topics" alone made Nova resubmit the same picks
     urls = ("https://a.example/rust", "https://a.example/rust2", "https://a.example/space")
     _, errors = podcast.validate(script(*(seg(u) for u in urls)), ITEMS, TOPICS)
     assert any(

@@ -3,7 +3,7 @@
 Usage: python evals/feedback.py [--out build/feedback-drafts.jsonl]   (needs AWS read access to the quickread table)
 
 Drafts are written outside evals/golden/: review them, rewrite as synthetic where needed, and append the ones you
-want to evals/golden/ranking.jsonl (the golden set stays synthetic and reviewed, constitution VI).
+want to evals/golden/ranking.jsonl (the golden set stays synthetic and reviewed).
 """
 
 import argparse

@@ -6,7 +6,7 @@
 "If it fails the quality check, I want this failure to historically be available to me in the future so I can derive
 the speed of improvement. Think like an AWS architect here." He approved the proposal
 (https://claude.ai/artifact/SjgfqvDyLzEd7ebZQEuSif) with its recommended options: S3 + Glue + Athena, the ledger ships
-with the podcast fix (`.specify/bugs/podcast-topic-repeat`), charts from the Athena console and saved queries for now.
+with the podcast fix (`docs/bugs/podcast-topic-repeat`), charts from the Athena console and saved queries for now.
 
 ## User Scenarios & Testing *(mandatory)*
 

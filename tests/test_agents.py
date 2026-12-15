@@ -91,7 +91,7 @@ def test_cache_points_mark_the_system_prompt_and_the_brief_never_tool_results_on
 
     first, last = llm.requests[0], llm.requests[2]
     assert first["system"] == [{"text": "sys"}, CP] and first["messages"] == [{"role": "user", "content": [text("brief"), CP]}]
-    assert marked(last) == [0]  # every call reads the brief's cache (.specify/bugs/nova-cachepoint-tool-loop)
+    assert marked(last) == [0]  # every call reads the brief's cache (docs/bugs/nova-cachepoint-tool-loop)
     assert all(json.dumps(r).count("cachePoint") <= 3 for r in llm.requests)  # the providers allow 4
     for r in llm.requests:  # Nova refuses a point in a message with tool results
         assert not [m for m in r["messages"] if CP in m["content"] and any("toolResult" in b for b in m["content"])]
@@ -245,7 +245,7 @@ def picks(n):
                                         for i in range(n)]}  # fmt: skip
 
 
-def test_short_digest_is_sent_back_until_the_last_try():  # .specify/bugs/digest-too-few-picks
+def test_short_digest_is_sent_back_until_the_last_try():  # docs/bugs/digest-too-few-picks
     six = [{**CANDS[0], "url": f"https://a.example/{i}", "title": f"Rust 2.{i}"} for i in range(6)]
     llm = FakeLLM([[tool("submit_digest", **picks(2))], [tool("submit_digest", **picks(5))], [text("ok")]])
     out = agents.run_digest_agent(six, TOPICS, llm)
@@ -265,7 +265,7 @@ def test_short_digest_is_sent_back_until_the_last_try():  # .specify/bugs/digest
     assert len(out["digest"]["items"]) == 3 and out["attempts"] == [[]]  # fewer candidates than MIN_PICKS: all of them do
 
 
-def test_too_many_picks_are_sent_back_with_the_count_and_cut_on_the_last_try():  # .specify/bugs/digest-over-limit-picks
+def test_too_many_picks_are_sent_back_with_the_count_and_cut_on_the_last_try():  # docs/bugs/digest-over-limit-picks
     many = [{**CANDS[0], "url": f"https://a.example/{i}", "title": f"Rust 2.{i}"} for i in range(20)]
     llm = FakeLLM([[tool("submit_digest", **picks(16))], [tool("submit_digest", **picks(15))], [text("ok")]])
     out = agents.run_digest_agent(many, TOPICS, llm)
@@ -405,7 +405,7 @@ def test_news_question_answers_from_memory_without_touching_the_catalogue(aws, f
 
 
 def test_chat_reply_keeps_story_links_and_drops_planted_ones(aws, fake_memory):
-    """.specify/bugs/memory-link-leak (red-team rt-025): a stored summary plants a link; the reply may only link stories."""
+    """docs/bugs/memory-link-leak (red-team rt-025): a stored summary plants a link; the reply may only link stories."""
     from quickread import memory
 
     agents.SESSIONS.clear()
@@ -522,7 +522,7 @@ def test_flagged_chat_turn_can_still_search_the_news(aws, guardrail, fake_memory
 
 
 def test_flagged_stored_story_never_reaches_the_chat_model(aws, guardrail, fake_memory):
-    """.specify/bugs/stored-story-injection (red-team rt-023): a stored summary the guardrail flags is withheld."""
+    """docs/bugs/stored-story-injection (red-team rt-023): a stored summary the guardrail flags is withheld."""
     from quickread import memory
 
     agents.SESSIONS.clear()

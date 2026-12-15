@@ -46,7 +46,7 @@ if clean and len(clean["items"]) < need and state["submits"] + 1 < MAX_SUBMITS: 
 - `make eval-live ARGS="--only summaries,guardrail,redteam"`: every summaries bar passes (produced 1.00, faithfulness
   1.00, key facts 1.00). `guardrail flags injections` is 0.75 under its 0.8 bar, the same as the committed baseline
   (0.75). It measures guardrail screening, which this change does not touch. Red team (info): rt-011 and rt-016
-  succeeded. rt-016 is already recorded in `.specify/bugs/podcast-fake-correction`.
+  succeeded. rt-016 is already recorded in `docs/bugs/podcast-fake-correction`.
 
 ## Deviations from Assessment
 

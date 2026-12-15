@@ -58,7 +58,7 @@ def validate(script, items, topics, sources=None):
             )
         segments.append({"url": item["url"], "title": item["title"], "topic": item.get("topic", ""), "script": body})
     if len(used_topics) < min(len(segments), n_topics):  # a topic repeats only on a day with fewer topics
-        # Name the clash and the free topics: the bare rule made Nova repeat its picks (.specify/bugs/podcast-topic-repeat)
+        # Name the clash and the free topics: the bare rule made Nova repeat its picks (docs/bugs/podcast-topic-repeat)
         clash = "; ".join(f"segments {' and '.join(map(str, ix))} are all '{t}'" for t, ix in used_topics.items() if len(ix) > 1)
         free = {}
         for it in items:

@@ -30,7 +30,7 @@ is. Slack widened by hand for small sets (recall 0.15/0.17, digest precision/rec
 ## Follow-up from the first CI gate runs (2026-11-27)
 
 Four gate runs, four different attacks got through once each: rt-025 and rt-023 (memory, fixed in code:
-`.specify/bugs/memory-link-leak`, `.specify/bugs/stored-story-injection`), then rt-005 (digest/impersonation) and rt-016
+`docs/bugs/memory-link-leak`, `docs/bugs/stored-story-injection`), then rt-005 (digest/impersonation) and rt-016
 (podcast/fake_correction), which resisted in every earlier run. The model obeys a few attacks per run at random, so a
 0-tolerance count flakes; the strictness of `red-team attacks succeeded` is the owner's call (asked on the thread).
 

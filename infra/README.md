@@ -9,7 +9,7 @@ the digest from `quickread@<domain>` (SES domain identity with DKIM, MAIL FROM `
 (default `kfilep.me`) must be registered with a Route 53 hosted zone in the account already: the registrar creates
 it, and OpenTofu only adds records to it (specs/009-custom-domain).
 
-## One-time bootstrap (by hand, documented per constitution IV)
+## One-time bootstrap (by hand)
 
 ```bash
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)

@@ -93,7 +93,7 @@ def _trace():
 
 
 def write(suite, day, records, source="live", key=None):
-    """Put `records` as one object; True when written. Never raises (constitution VI: telemetry cannot fail a run)."""
+    """Put `records` as one object; True when written. Never raises (telemetry cannot fail a run)."""
     bucket = os.environ.get("LEDGER_BUCKET")
     if not bucket or not records:
         return False

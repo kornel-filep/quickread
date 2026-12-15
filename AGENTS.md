@@ -1,39 +1,36 @@
 # QuickRead: agent rules
 
-Read `.specify/memory/constitution.md` before any change. It is the source of truth; this file
-only tells you how to apply it.
+## How to work
 
-## Every change goes through Spec Kit
+Use the Matt Pocock skills from the Codex plugin as needed. For example, use
+`/diagnosing-bugs` to investigate a failure, `/tdd` to test a change, and `/pr` to write the PR.
+The files in `specs/` and `docs/bugs/` are reference material. New changes need no spec or bug report.
 
-Do not write or edit code, infrastructure or tests without the matching Spec Kit flow. The skills
-are in `.agents/skills/speckit-*`.
+Work on a branch. Open a PR for owner review. Explain any new dependency, service or abstraction.
+Resolve all must-fix review findings and pass `make check` before merge.
 
-| Change | Flow |
-|---|---|
-| Feature, refactor, infra, anything not a bug | `/speckit-specify` → `/speckit-plan` → `/speckit-tasks` → `/speckit-implement` → `/speckit-converge` (repeat the last two until `Converged`) |
-| Bug fix | `/speckit-bug-assess` → `/speckit-bug-fix` → `/speckit-bug-test` (only `verified` counts) |
-| Ambiguous spec or big change | add `/speckit-clarify` before plan, `/speckit-analyze` before implement |
-| Project principles | `/speckit-constitution` |
+## Project constraints
 
-- If a session starts mid-feature, find the feature under `specs/` and continue from its last
-  completed artifact instead of starting over.
-- Commit spec artifacts (`specs/`, `.specify/bugs/`) in the same PR as the code.
-- Exempt (say so in the PR): typo fixes, behavior-neutral dependency bumps, and changes to the
-  Spec Kit or ponytail tooling itself.
-- In an unattended session, answer Spec Kit's clarification questions from the constitution,
-  the README and project memory where they settle it, and list every assumption in the PR.
+- Keep QuickRead private and in English for one user. Get owner approval before adding users or sharing.
+- Edit topics and non-interests through chat. Keep topic categories and their history.
+  Send one digest email per run through Amazon SES.
+- Use managed AWS services with low idle cost. Explain why a long-running server is necessary.
+- Define and apply AWS resources with OpenTofu. Document any one-time manual setup.
+  Never commit state, real variable values or secrets. Use a managed secret store and minimum IAM permissions.
+- Validate external input and model output. Add a test for each new piece of non-trivial logic.
+- Set retention for each new log group. Keep telemetry failures from stopping a run.
+  Get review for changes to evaluation thresholds.
 
 ## Ponytail is always on
 
-Apply `.agents/skills/ponytail/SKILL.md` at the **full** level to every coding task, including
-Spec Kit plans and implementation: the smallest complete change, no unrequested abstractions,
-and never cut validation, data-loss handling, security or tests for logic. End replies with what
+Apply `.agents/skills/ponytail/SKILL.md` at the **full** level to every coding task, to make
+the smallest complete change. Keep validation, data-loss handling, security and tests for logic. End replies with what
 was skipped and any risk.
 
 Before marking a PR ready, run `/ponytail-review` on the diff. Use `/ponytail-audit` for
 whole-repo reviews and `/ponytail-debt` to list `shortcut:` comments.
 
-## Observability and AI quality (constitution VI)
+## Observability and AI quality
 
 Strategy and contracts: `specs/006-observability-evals/` (span names, metrics, alarms in
 `contracts/telemetry.md`; eval commands and bars in `contracts/evals.md`). Production quality (live judge, canary,
@@ -59,7 +56,6 @@ SLOs): `specs/007-live-quality-evals/`. Path-scoped details are in
 
 ## Tooling
 
-Use Spec Kit 1.4.5 with the Codex integration, shell scripts and the bug extension.
 Use the bundled Ponytail 5.3.3 skills in `.agents/skills/`.
 Before you edit a file, read each rule in `.agents/rules/` whose `paths` match the file.
 
