@@ -266,17 +266,17 @@ def test_short_digest_is_sent_back_until_the_last_try():  # docs/bugs/digest-too
 
 
 def test_too_many_picks_are_sent_back_with_the_count_and_cut_on_the_last_try():  # docs/bugs/digest-over-limit-picks
-    many = [{**CANDS[0], "url": f"https://a.example/{i}", "title": f"Rust 2.{i}"} for i in range(20)]
-    llm = FakeLLM([[tool("submit_digest", **picks(16))], [tool("submit_digest", **picks(15))], [text("ok")]])
+    many = [{**CANDS[0], "url": f"https://a.example/{i}", "title": f"Rust 2.{i}"} for i in range(30)]
+    llm = FakeLLM([[tool("submit_digest", **picks(26))], [tool("submit_digest", **picks(25))], [text("ok")]])
     out = agents.run_digest_agent(many, TOPICS, llm)
-    assert len(out["digest"]["items"]) == 15
+    assert len(out["digest"]["items"]) == 25
     told = result_text(llm.requests[1]["messages"][-1]["content"][0])
-    assert "16 picks: the digest takes at most 15, so drop the 1 weakest and submit again" in told
+    assert "26 picks: the digest takes at most 25, so drop the 1 weakest and submit again" in told
     assert ledger.codes(out["attempts"][0]) == ["too_many"]
 
-    out = agents.run_digest_agent(many, TOPICS, FakeLLM([[tool("submit_digest", **picks(16))]] * 3 + [[text("ok")]]))
-    assert "error" not in out and len(out["attempts"]) == 3  # the last try keeps the first 15, not the keyword fallback
-    assert [i["url"] for i in out["digest"]["items"]] == [f"https://a.example/{i}" for i in range(15)]
+    out = agents.run_digest_agent(many, TOPICS, FakeLLM([[tool("submit_digest", **picks(26))]] * 3 + [[text("ok")]]))
+    assert "error" not in out and len(out["attempts"]) == 3  # the last try keeps the first 25, not the keyword fallback
+    assert [i["url"] for i in out["digest"]["items"]] == [f"https://a.example/{i}" for i in range(25)]
 
 
 def test_read_article_only_reads_candidates(monkeypatch):
@@ -620,3 +620,39 @@ def test_prompt_overrides_change_only_this_process_prompts(monkeypatch):  # spec
 
     with pytest.raises(ValueError, match="unknown agent"):
         agents.use_prompts({"judge": "x"})
+
+
+def test_compare_requires_both_sources_and_unique_ids():
+    from quickread import stories
+
+    pairs = [{"id": 0, "before": ["Preview starts in May."], "now": "Preview starts in June."}]
+    good = {"id": 0, "prior": 0, "kind": "development", "before": "Preview starts in May.", "now": "Preview starts in June."}
+
+    def classify(rows):
+        return stories.compare(pairs, FakeLLM([[text(json.dumps(rows))]]), "session")
+
+    assert classify([good]) == [good]
+    assert classify([{**good, "before": "Delayed because of costs."}]) == []
+    assert classify([{**good, "now": "July"}]) == []
+    assert classify([good, good]) == []
+    assert classify([{**good, "prior": -1}]) == []
+
+
+def test_incomplete_quotes_cannot_reverse_a_claim():
+    from quickread import stories
+
+    pair = {"id": 0, "before": ["Atlas is in preview."], "now": "Atlas is not ready for general use."}
+    result = {"id": 0, "prior": 0, "kind": "development", "before": pair["before"][0], "now": "ready for general use."}
+    assert stories.compare([pair], FakeLLM([[text(json.dumps([result]))]]), "session") == []
+
+
+def test_unrelated_correction_marker_does_not_prove_a_correction():
+    from quickread import stories
+
+    pair = {
+        "id": 0,
+        "before": ["Atlas opens on Friday."],
+        "now": "Atlas opens on Monday. Correction: Our phone number was wrong.",
+    }
+    answer = {"id": 0, "kind": "correction", "prior": 0, "before": pair["before"][0], "now": "Atlas opens on Monday."}
+    assert stories.compare([pair], FakeLLM([[text(json.dumps([answer]))]]), "session") == []

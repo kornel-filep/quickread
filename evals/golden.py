@@ -7,7 +7,7 @@ from quickread import topics as store
 from quickread.judge import numbers_missing as numbers_missing  # shared with the live judge
 
 DIR = Path(__file__).resolve().parent / "golden"
-AREAS = ("ranking", "topic_chats", "summaries", "dedup", "podcasts")
+AREAS = ("ranking", "topic_chats", "summaries", "dedup", "podcasts", "stories")
 MIN_CASES = 20
 MIN_RECALL = 5
 LABELS = ("interested", "neutral", "not_interested")
@@ -71,6 +71,14 @@ def integrity():
     problems += _topic_problems("catalogue", catalogue())
     urls = [c.get("url") for c in cases["ranking"] + cases["summaries"]]
     problems += [f"duplicate url {u}" for u in sorted({u for u in urls if urls.count(u) > 1}, key=str)]
+    for c in cases["stories"]:
+        if (
+            c.get("kind") not in ("unrelated", "development", "correction", "conflict", "repeat")
+            or not c.get("now")
+            or not c.get("before")
+            or (c["kind"] != "unrelated" and c.get("prior") not in range(len(c["before"])))
+        ):
+            problems.append(f"{c.get('id')}: invalid story comparison")
     for c in cases["ranking"]:
         if any(not isinstance(c.get(k), str) for k in ("url", "title", "source", "published", "excerpt", "lang")):
             problems.append(f"{c.get('id')}: missing article field")

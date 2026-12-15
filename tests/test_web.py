@@ -276,3 +276,57 @@ def test_opening_a_rating_link_only_serves_the_page(aws, built):
     resp = req("GET", f"/rate/2026-11-26/0/up/{feedback.sig('k' * 32, '2026-11-26', 0, 'up')}")
     assert resp["statusCode"] == 200 and "<title>QuickRead" in text(resp)
     assert feedback.for_day("2026-11-26") == {}
+
+
+def test_follow_and_detach_preserve_digest(cookie):
+    day = "2026-11-25"
+    item = {"title": "Rust preview", "url": "https://eval.example/a", "summary": "Preview", "source": "Rust"}
+    dg.store(day, {"items": [item]})
+    dg.store("2026-11-26", {"items": [{**item, "title": "Rust ships", "story": day + "#0", "change": "Released"}]})
+
+    def action(name, when=day):
+        return req("POST", "/api/stories", {"action": name, "day": when, "item": 0}, cookie)
+
+    assert action("follow")["statusCode"] == 200
+
+    def following():
+        return body(req("GET", "/api/following", cookie=cookie))["items"]
+
+    assert following()[0]["title"] == "Rust ships"
+    assert action("detach", "2026-11-26")["statusCode"] == 200
+    assert following()[0]["title"] == "Rust preview"
+    assert dg.get("2026-11-26")["items"][0]["title"] == "Rust ships"
+    assert action("unfollow")["statusCode"] == 200
+    assert following() == []
+
+
+def test_expiry_renewal_pause_and_invalid_actions(cookie):
+    from quickread import stories
+
+    day = "2026-01-01"
+    dg.store(day, {"items": [{"title": "Atlas", "url": "https://eval.example/1"}]})
+    item = {"day": day, "item": 0, "action": "follow"}
+    assert stories.action(item, day)["until"] == "2026-04-01"
+    assert stories.reader(dg.get(day), "2026-04-01")["items"][0]["expired"]
+    assert stories.action({**item, "action": "renew"}, "2026-04-02")["until"] == "2026-07-01"
+    store.add_topic("Atlas", "Tech", "not_interested", ["atlas"], 1)
+    assert body(req("GET", "/api/following", cookie=cookie))["items"][0]["paused"] == "Atlas"
+    for extra in ({"item": True}, {"item": 1}, {"action": "detach"}, {"action": "merge"}):
+        assert req("POST", "/api/stories", {**item, **extra}, cookie)["statusCode"] == 400
+
+
+def test_renewed_history_survives_unfollow(cookie):
+    from quickread import stories
+
+    day = "2026-01-01"
+    item = {"title": "Atlas", "url": "https://eval.example/1"}
+    dg.store(day, {"items": [item]})
+    action = {"day": day, "item": 0, "action": "follow"}
+    stories.action(action, day)
+    stories.action({**action, "action": "renew"}, "2026-04-02")
+    dg.store("2026-05-01", {"items": [{**item, "story": day + "#0", "title": "Atlas in Rome"}]})
+    store.add_topic("Rome", "Tech", "not_interested", ["rome"], 1)
+    assert body(req("GET", "/api/following", cookie=cookie))["items"][0]["paused"] == "Rome"
+    stories.action({**action, "action": "unfollow"}, "2026-05-02")
+    d = body(req("GET", "/api/digests/2026-05-01", cookie=cookie))["digest"]
+    assert d["items"][0]["earlier"][0]["day"] == day

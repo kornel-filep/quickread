@@ -5,6 +5,7 @@ import os
 import re
 import time
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 import boto3
 from botocore.exceptions import ClientError
@@ -13,9 +14,13 @@ from quickread import rank
 from quickread.collect import url_hash
 from quickread.topics import table
 
-MAX_ITEMS = 15
+MAX_ITEMS = 25
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 SEEN_DAYS = 90
+
+
+def today():
+    return datetime.now(ZoneInfo(os.environ.get("TIMEZONE", "Europe/Budapest"))).date().isoformat()
 
 
 def validate(digest, candidates, topics):
@@ -38,7 +43,7 @@ def validate(digest, candidates, topics):
             errors.append(f"item {i}: must be an object")
             continue
         url, summary, reason = it.get("url"), str(it.get("summary") or "").strip(), str(it.get("reason") or "").strip()
-        cand = by_url.get(url)
+        cand = by_url.get(url) if isinstance(url, str) else None
         if not cand:
             errors.append(f"item {i}: url is not one of the candidates")
             continue
@@ -55,8 +60,25 @@ def validate(digest, candidates, topics):
         if bad:
             errors.append(f"item {i}: matches non-interest '{bad}'")
         used.add(url)
+        links = it.get("supporting", [])
+        if (
+            not isinstance(links, list)
+            or len(links) > 3
+            or any(
+                not isinstance(u, str)
+                or u not in by_url
+                or u in used
+                or rank.blocked(f"{by_url[u]['title']} {by_url[u]['excerpt']}", topics)
+                for u in links
+            )
+            or len(set(links)) != len(links)
+        ):
+            errors.append(f"item {i}: invalid supporting URLs")
+            continue
+        used.update(links)
         items.append(
             {
+                **({"supporting": links, "sources": [{"url": u, "title": by_url[u]["title"]} for u in links]} if links else {}),
                 "title": cand["title"],
                 "url": url,
                 "source": cand.get("source", ""),
@@ -122,15 +144,25 @@ def render(digest, day, link=None, listen=None, audio_failed=False, *, page=None
     for i, it in enumerate(digest["items"]):
         title, source, url = it["title"], it["source"], it["url"]
         summary = "" if i else it["summary"]
+        change = it.get("change")
+        earlier = it.get("previous")
+        if change and earlier:
+            summary = f"{summary} {change}".strip()
         rows.append(
             '<div style="border-top:1px solid #888;padding:16px 0">'
             f'<a style="color:inherit;text-decoration:none;font-size:{20 if i else 28}px;font-weight:bold" '
             f'href="{e(url)}">{e(title)}</a>'
             f'<div style="margin-top:4px">{e(source)}</div>'
             + (f'<p style="margin:8px 0">{e(summary)}</p>' if summary else "")
+            + (f'<a href="{e(earlier)}">Earlier coverage</a>' if change and earlier else "")
             + f"{rate_html(i)}</div>"
         )
-        lines.append(f"{i + 1}. {title} — {source}\n{url}" + (f"\n{summary}" if summary else "") + rate_text(i))
+        lines.append(
+            f"{i + 1}. {title} — {source}\n{url}"
+            + (f"\n{summary}" if summary else "")
+            + (f"\nEarlier coverage: {earlier}" if change and earlier else "")
+            + rate_text(i)
+        )
 
     open_html = open_text = ""
     if page:
@@ -175,12 +207,12 @@ def notice(subject, message):
     return subject, f"<html><body><p>{html.escape(message)}</p></body></html>", message
 
 
-def store(day, digest):
-    """Save the day's digest once. Returns False if one already exists for that day (FR-001)."""
+def store(day, digest, *, confirm=False):
+    """Reserve the day before sending. Only a pending digest can be confirmed after SES accepts it."""
     try:
         table().put_item(
             Item={"pk": "DIGEST", "sk": day, **digest, "created_at": datetime.now(UTC).isoformat(timespec="seconds")},
-            ConditionExpression="attribute_not_exists(sk)",
+            ConditionExpression="attribute_exists(pending)" if confirm else "attribute_not_exists(sk)",
         )
         return True
     except ClientError as e:

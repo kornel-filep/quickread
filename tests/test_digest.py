@@ -36,7 +36,7 @@ def test_rejections():
         d, errors = dg.validate({"intro": "", "items": items}, CANDS, TOPICS)
         assert d is None and errors, name
     assert dg.validate({"items": []}, CANDS, TOPICS)[0] is None
-    assert dg.validate({"items": [item()] * 16}, CANDS, TOPICS)[0] is None
+    assert dg.validate({"items": [item()] * 26}, CANDS, TOPICS)[0] is None
     assert dg.validate("not a dict", CANDS, TOPICS)[0] is None
 
 
@@ -107,3 +107,17 @@ def test_briefing_only_includes_the_lead_summary():
         assert "Full lead" in part and "Other story" in part and "Source B" in part
         assert "Other summary" not in part and "Private reason" not in part
         assert "https://w.example/1/up" in part
+
+
+def test_supporting_links_come_only_from_eligible_candidates():
+    other = CANDS[1]["url"]
+
+    def validate(links):
+        return dg.validate({"items": [item(supporting=links)]}, CANDS, TOPICS)[0]
+
+    assert validate(["https://invented.example"]) is None
+    assert validate([CANDS[0]["url"]]) is None
+    assert validate([{}]) is None
+    d = validate([other])
+    assert d["items"][0]["sources"] == [{"url": other, "title": "Rust in the kernel"}]
+    assert dg.validate(d, CANDS, TOPICS)[0] == d

@@ -48,6 +48,14 @@ MEASURES = {
     "feedback": "Owner approval",
     "digest_check": "Digest first-try pass",
     "podcast_check": "Podcast first-try pass",
+    "Update": "Story developments",
+    "Correction": "Story corrections",
+    "Conflicting reports": "Conflicting reports",
+    "Repeats": "Story repeats",
+    "StoryErrors": "Story comparison failures",
+    "StoryCostUsd": "Story model cost (USD)",
+    "StoryTokens": "Story model tokens",
+    "StorySeconds": "Story processing seconds",
     "run": "Digest agent cost (USD)",  # specs/022-prompt-caching
 }
 # the live-quality alarm in infra/observability.tf; other measures have no bar (specs/021-history-chart-clarity)
@@ -61,12 +69,16 @@ WHERE suite IN ('golden_live', 'golden_offline') AND score IS NOT NULL AND dt BE
 ORDER BY ts
 """
 PRODUCTION_SQL = """
-SELECT day, suite,
+SELECT day, measure AS suite,
        avg(CASE WHEN suite IN ('live_judge', 'judge_agreement') THEN score
+                WHEN measure <> suite THEN element_at(metrics, measure)
                 WHEN suite = 'run' THEN element_at(metrics, 'DigestCostUsd')
                 WHEN passed THEN 1.0 WHEN NOT passed THEN 0.0 END) AS value,
        count(*) AS n
 FROM checks
+CROSS JOIN UNNEST(IF(suite = 'run',
+    ARRAY['run','Update','Correction','Conflicting reports','Repeats','StoryErrors','StoryCostUsd','StoryTokens','StorySeconds'],
+    ARRAY[suite])) AS m(measure)
 WHERE dt BETWEEN ? AND ? AND ((suite = 'live_judge' AND subject = 'daily') OR (suite = 'judge_agreement' AND subject = 'agreement')
       OR suite = 'feedback' OR (suite IN ('digest_check', 'podcast_check') AND attempt <= 1)
       OR (suite = 'run' AND element_at(metrics, 'DigestCostUsd') IS NOT NULL))

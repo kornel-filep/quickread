@@ -143,7 +143,7 @@ def parse_feed(data, source):
         title = html_to_text(e.get("title", ""))
         if not url or not title:
             continue
-        when = e.get("published_parsed") or e.get("updated_parsed")
+        when = max(filter(None, (e.get("published_parsed"), dict.get(e, "updated_parsed"))), default=None)
         published = datetime.fromtimestamp(calendar.timegm(when), UTC) if when else None
         summary = e.get("summary") or (e.get("content") or [{}])[0].get("value", "")
         items.append(

@@ -1,6 +1,10 @@
 import { createContext, useContext, useEffect, useState } from "react"
 
-export type Item = { title: string; url: string; source?: string; summary: string; reason: string; topic?: string; image?: string }
+type Source = { title: string; url: string }
+export type Item = {
+  story?: string; change?: string; following?: boolean; expired?: boolean; corrected?: string
+  earlier?: (Source & { day: string; summary: string })[]; sources?: Source[]
+  title: string; url: string; source?: string; summary: string; reason: string; topic?: string; image?: string }
 export type Digest = { intro?: string; fallback?: boolean; items: Item[]; audio_url?: string; audio_stories?: string[] }
 export type Rating = "up" | "down"
 /** The owner's ratings for one day, by 0-based story position (specs/007-digest-feedback). */

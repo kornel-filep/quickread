@@ -24,6 +24,7 @@ Never in any span, log or metric: the web password, session cookies, the cookie 
 | namespace | metric | source |
 |---|---|---|
 | `QuickRead` | `Collected`, `AlreadySent`, `Repeats`, `Candidates`, `DigestItems`, `FeedErrors`, `DigestFallback`, `MemoryErrors`, `AgentSeconds`, `AudioFailed`, `PodcastFallback`, `ImagesStored` | EMF line, daily Lambda, once per run that reaches the agent step or finds no candidates (`Repeats`, `MemoryErrors`: specs/007-semantic-memory; `AudioFailed`: specs/007-polly-audio-digest; `PodcastFallback`: specs/008-podcast-deep-dive; `ImagesStored`: specs/012-article-pictures) |
+| `QuickRead` | `Update`, `Correction`, `Conflicting reports`, `StoryErrors`, `StoryTokens`, `StoryCostUsd`, `StorySeconds` | The daily Lambda counts comparisons, failures, tokens, cost and processing time. Story failures also increment `MemoryErrors`. |
 | `QuickRead` | `GuardrailBlocked`, `GuardrailUngrounded` | same daily EMF line: articles the guardrail held back, summaries it sent back or dropped (specs/007-bedrock-guardrails) |
 | `QuickRead` | `{Digest,Podcast}{InputTokens,CacheReadTokens,CacheWriteTokens,OutputTokens}` (Count), `DigestCostUsd`, `PodcastCostUsd` (None: USD estimate) | same daily EMF line: what each agent's runtime answer says it spent; zeros when the agent was not called or its call failed (specs/022-prompt-caching). No alarm. |
 | `QuickRead` | `ChatFailed` | EMF line, web Lambda, per failed chat |

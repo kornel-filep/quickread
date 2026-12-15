@@ -11,11 +11,11 @@ def sent(url, title, summary):
     return {"url": url, "title": title, "source": "https://feeds.example/x.xml", "summary": summary}
 
 
-def test_remember_then_repeat_is_dropped_and_new_story_kept(fake_memory):
+def test_remember_then_retrieve_related_coverage(fake_memory):
     _, vectors = fake_memory
     first = cand("https://a.example/1", "Starship reaches orbit on ninth flight", "SpaceX Starship reached orbit")
-    kept, repeats, vecs, errors = memory.drop_repeats([first])
-    assert kept == [first] and repeats == [] and errors == 0  # empty memory: nothing is a repeat
+    matches, vecs, errors = memory.related([first])
+    assert matches == {first["url"]: []} and errors == 0  # empty memory: nothing is a repeat
     memory.remember([sent(first["url"], first["title"], "Starship made orbit.")], vecs, "2026-11-25")
     stored = next(iter(vectors.items.values()))
     assert stored["metadata"]["day"] == "2026-11-25" and stored["metadata"]["summary"] == "Starship made orbit."
@@ -23,27 +23,27 @@ def test_remember_then_repeat_is_dropped_and_new_story_kept(fake_memory):
 
     reworded = cand("https://b.example/2", "Starship reaches orbit on its ninth flight", "SpaceX Starship reached orbit")
     other = cand("https://b.example/3", "Ariane 6 launches weather satellite", "Arianespace put a satellite in orbit")
-    kept, repeats, _, errors = memory.drop_repeats([reworded, other])
-    assert kept == [other] and errors == 0
-    assert repeats == [{**reworded, "repeat_of": first["url"]}]
+    matches, _, errors = memory.related([reworded, other])
+    assert not matches[other["url"]] and errors == 0
+    assert matches[reworded["url"]][0]["url"] == first["url"]
 
 
 def test_story_older_than_the_window_is_not_a_repeat(fake_memory):
     _, vectors = fake_memory
     c = cand("https://a.example/1", "Rust 2.0 roadmap published", "The Rust team published a roadmap")
-    _, _, vecs, _ = memory.drop_repeats([c])
+    _, vecs, _ = memory.related([c])
     memory.remember([sent(c["url"], c["title"], "Roadmap out.")], vecs, "2026-10-01")
-    vectors.age(memory.REPEAT_DAYS + 1)
-    kept, repeats, _, _ = memory.drop_repeats([{**c, "url": "https://b.example/1"}])
-    assert len(kept) == 1 and repeats == []
+    vectors.age(memory.MAX_DAYS + 1)
+    matches, _, _ = memory.related([{**c, "url": "https://b.example/1"}])
+    assert not matches["https://b.example/1"]
 
 
 def test_errors_keep_candidates_and_stop_after_the_cap(fake_memory):
     bedrock, _ = fake_memory
     bedrock.fail = True
     cands = [cand(f"https://a.example/{i}", f"Story {i}") for i in range(10)]
-    kept, repeats, vecs, errors = memory.drop_repeats(cands)
-    assert kept == cands and repeats == [] and vecs == {}
+    matches, vecs, errors = memory.related(cands)
+    assert matches == {} and vecs == {}
     assert errors == memory.MAX_ERRORS and bedrock.calls == memory.MAX_ERRORS  # no 40 slow timeouts in an outage
 
 

@@ -116,6 +116,8 @@ class FakeBedrock:
 
     def converse(self, **kw):
         self.calls += 1
+        if "system" in kw and kw["system"][0]["text"].startswith("Compare each news"):
+            return {"output": {"message": {"role": "assistant", "content": [{"text": "[]"}]}}, "stopReason": "end_turn"}
         if "toolChoice" in kw.get("toolConfig", {}):  # the judge
             items = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
             verdicts = [{"i": it["i"], "supported": True, "facts_kept": len(it["key_facts"]), "why": ""} for it in items]
@@ -708,3 +710,25 @@ def test_stack_story_memory_empties_the_index_then_stores_just_the_case_stories(
 
 def test_stack_report_names_its_target(monkeypatch):
     assert live.report([], [], "t", True, target=STACK["runtime_arn"])["target"] == STACK["runtime_arn"]
+
+
+def test_story_evals_detect_false_suppression_and_unsupported_corrections(monkeypatch):
+    cases = golden.load("stories")
+
+    def answers(batch, *_):
+        return [
+            {
+                "id": p["id"],
+                "kind": "repeat" if p["id"] == 0 else "correction",
+                "prior": 0,
+                "before": p["before"][0],
+                "now": p["now"],
+            }
+            for p in batch
+        ]
+
+    monkeypatch.setattr(live.stories, "compare", answers)
+    rows, failures = live.story_checks(None)
+    scores = {name: value for name, value, *_ in rows}
+    assert len(cases) >= 20 and failures
+    assert scores["story false repeats"] == 1 and scores["story unsupported corrections"] > 0

@@ -223,13 +223,13 @@ locals {
       handler = "quickread.web.handler"
       timeout = 300
       memory  = 256
-      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id, AUDIO_BUCKET = aws_s3_bucket.audio.id }
+      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id, AUDIO_BUCKET = aws_s3_bucket.audio.id, TIMEZONE = var.timezone }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
-        # owner ratings only: the web view must not be able to overwrite topics or digests
+        # owner ratings and story controls only: the web view must not be able to overwrite topics or digests
         {
           actions    = ["dynamodb:PutItem"], resources = [aws_dynamodb_table.main.arn]
-          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK"] }]
+          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK", "FOLLOW"] }]
         },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*", "${aws_s3_bucket.audio.arn}/images/*"] }, # presigned audio and picture URLs
