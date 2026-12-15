@@ -8,7 +8,7 @@ Usage: AWS_PROFILE=... python evals/live.py [--publish] [--report FILE] [--model
   --report FILE  write the scores and failures as JSON (specs/006-observability-evals/data-model.md)
   --model ID     model under test (default MODEL_ID, Nova 2 Lite); --judge ID the judge (default JUDGE_MODEL_ID, Nova Pro).
                  A `claude-` id runs on the Anthropic API (specs/013-claude-provider; key in ANTHROPIC_API_KEY or the
-                 Secrets Manager secret quickread/anthropic).
+                 Secrets Manager secret quickread/anthropic). gpt-6-luna uses OPENAI_API_KEY or quickread/openai.
   --prompts FILE JSON {agent: system prompt} for digest, podcast and/or topics: the agents of this run use these instead of
                  the production prompts (specs/019-prompt-experiments; not with --stack). The report records the prompts
                  every agent ran with.
@@ -58,7 +58,7 @@ import boto3  # noqa: E402
 from botocore.config import Config  # noqa: E402
 
 from evals import agentcore, articles as article_server, golden, optimize  # noqa: E402
-from quickread import agents, claude, collect, guard, judge, memory, metering, podcast, rank, topics as store  # noqa: E402
+from quickread import agents, claude, collect, guard, judge, memory, metering, openai, podcast, rank, topics as store  # noqa: E402
 from quickread.collect import url_hash  # noqa: E402
 
 NAMESPACE = "QuickRead/Evals"
@@ -786,6 +786,8 @@ def main(argv=None):
         agentcore.install()
         agentcore.SESSIONS.clear()
         agentcore_api = agentcore_client()
+    if openai.MODEL in (args.model, args.judge):
+        openai.api_key()  # resolve the secret before moto intercepts AWS calls
     if claude.is_claude(args.model) or claude.is_claude(args.judge):
         claude.client()  # reads the key now: the moto runs below would answer the Secrets Manager call with a fake
     started = datetime.now(UTC).isoformat(timespec="seconds")

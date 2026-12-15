@@ -15,7 +15,7 @@ import uuid
 from contextlib import contextmanager
 from typing import NamedTuple
 
-from quickread import agents, claude, judge, metering
+from quickread import agents, judge, metering
 
 SCOPE = "opentelemetry.instrumentation.quickread"  # AgentCore reads generic spans only under this prefix (research R3)
 TIME_LIMIT = 600  # seconds for the whole AgentCore part of a run (research R10)
@@ -70,7 +70,7 @@ def install():
         session = getattr(_local, "session", None)
         if session is None:
             return real(llm, system, messages, tools, *args, **kw)
-        call = {"agent": kw.get("agent", "agent"), "model": agents.MODEL, "system": system,
+        call = {"agent": kw.get("agent", "agent"), "model": kw.get("model") or agents.MODEL, "system": system,
                 "tools": {n: (d, s) for n, (d, s, _) in tools.items()}, "messages": messages,
                 "first": len(messages) - 1, "final": None, "error": None, "started_ns": time.time_ns()}  # fmt: skip
         session["calls"].append(call)
@@ -189,7 +189,7 @@ def _span(session, trace, span, parent, name, kind, start, end, attributes, erro
 
 def _steps(call, msgs):
     """(name, kind, attributes, error) of one call's model and tool spans, in message order."""
-    provider = "anthropic" if claude.is_claude(call["model"]) else "aws.bedrock"
+    provider = agents.provider(call["model"])
     system = _dumps([{"type": "text", "content": call["system"]}])
     tools = _dumps([{"type": "function", "name": n, "description": d, "parameters": s} for n, (d, s) in call["tools"].items()])
     out = []
@@ -224,7 +224,7 @@ def documents(session):
         trace, root, start, end = uuid.uuid4().hex, uuid.uuid4().hex[:16], call["started_ns"], call["ended_ns"]
         prompt = _text(msgs[call["first"]]["content"])
         reply = session["answer"] if n == last and session["answer"] is not None else call["final"] or ""
-        provider = "anthropic" if claude.is_claude(call["model"]) else "aws.bedrock"
+        provider = agents.provider(call["model"])
         docs.append(_span(session, trace, root, None, f"invoke_agent {call['agent']}", "INTERNAL", start, end, {
             "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": call["agent"], "gen_ai.provider.name": provider,
             "gen_ai.request.model": call["model"],

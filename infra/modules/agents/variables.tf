@@ -41,8 +41,8 @@ variable "code" {
   type        = object({ bucket = string, bucket_arn = string, key = string, version_id = string })
 }
 
-variable "anthropic_secret_arn" {
-  description = "Anthropic API key for claude- model ids (specs/013-claude-provider); null leaves the grant out."
-  type        = string
-  default     = null
+variable "model_secret_arns" {
+  description = "Direct model API keys. Pull request stacks get no keys."
+  type        = list(string)
+  default     = []
 }

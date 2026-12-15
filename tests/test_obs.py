@@ -120,3 +120,18 @@ def test_agent_span_counts_cached_tokens_and_refused_marks(spans, monkeypatch): 
     assert agent.attributes["gen_ai.usage.cache_creation.input_tokens"] == 100
     refused = [e for e in agent.events if e.name == "prompt_cache_refused"]
     assert len(refused) == 1 and refused[0].attributes["error.type"] == "ClientError"
+
+
+def test_luna_spans_exclude_messages_and_provider_errors(spans, monkeypatch):
+    from quickread import openai
+
+    def fail(**kw):
+        raise ValueError("private response")
+
+    monkeypatch.setattr(openai, "request", fail)
+    with pytest.raises(RuntimeError, match="OpenAI request failed"):
+        agents.run(None, "private prompt", [], {}, model="gpt-6-luna")
+    got = spans()
+    for name in ("invoke_agent agent", "chat gpt-6-luna"):
+        assert got[name].attributes["gen_ai.provider.name"] == "openai"
+        assert "private" not in got[name].to_json()

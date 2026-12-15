@@ -14,6 +14,7 @@ import threading
 # at the source Region's price; specs/022 research R5). Claude on the Anthropic API checked 2026-11-30 (output includes
 # thinking tokens; 5-minute cache writes; specs/019-prompt-experiments). Embeddings are not metered.
 PRICES = {
+    "gpt-6-luna": (0.10, 0.50, 0.01, 0.125),
     "nova-2-lite": (0.429, 3.597, 0.10725, 0.0),
     "nova-pro": (1.05, 4.20, 0.2625, None),
     "nova-micro": (0.046, 0.184, 0.0115, None),
