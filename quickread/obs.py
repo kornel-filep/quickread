@@ -32,3 +32,19 @@ def emf(metrics, units=None, **properties):
         ),
         flush=True,
     )
+
+
+USAGE = {"InputTokens": ("in", "cache_read", "cache_write"), "CacheReadTokens": ("cache_read",),
+         "CacheWriteTokens": ("cache_write",), "OutputTokens": ("out",)}  # fmt: skip
+
+
+def agent_usage(agent, answer):
+    """`{agent}InputTokens` ... `{agent}CostUsd` from a runtime answer's `usage` (specs/022-prompt-caching data-model.md):
+    zeros when the agent was not called, the call failed or the usage block is odd. Never raises."""
+    try:
+        u = answer.get("usage") or {}
+        models = list((u.get("tokens") or {}).values())
+        counts = {agent + k: sum(int(m.get(b) or 0) for m in models for b in bs) for k, bs in USAGE.items()}
+        return {**counts, agent + "CostUsd": round(float(u.get("cost_usd") or 0), 4)}
+    except Exception:  # noqa: BLE001 - telemetry never fails a run
+        return {agent + k: 0 for k in [*USAGE, "CostUsd"]}

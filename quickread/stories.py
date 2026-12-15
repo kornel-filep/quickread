@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from boto3.dynamodb.conditions import Key
 
-from quickread import agents, collect, digest, guard, memory, rank, topics
+from quickread import agents, collect, digest, guard, memory, obs, rank, topics
 
 log = logging.getLogger(__name__)
 WINDOW = timedelta(days=90)
@@ -94,21 +94,26 @@ def history(day, catalogue, *, archive=False, cards=None):
             overflow[it["story"]].append({**it, "day": d["sk"]})
     for root, entries in lines.items():
         until = follows.get(root, expiry(root))
-        paused = rank.blocked(text(entries[0]) + " " + text(entries[-1]), catalogue) if root in follows else None
+        paused = rank.blocked(text(entries[0], " ") + " " + text(entries[-1], " "), catalogue) if root in follows else None
         for it in entries:
             it.update(until=until, following=root in follows, paused=paused)
         if root in follows:
-            entries[-1]["overflow"] = [it for it in overflow[root] if not paused and not rank.blocked(text(it), catalogue)]
+            entries[-1]["overflow"] = [it for it in overflow[root] if not paused and not rank.blocked(text(it, " "), catalogue)]
     return lines
 
 
-def text(it):
-    return f"{it.get('title', '')}\n{it.get('excerpt', '')}".strip()
+def text(it, separator="\n"):
+    return separator.join((it.get("title", ""), it.get("excerpt", ""))).strip()
 
 
 def reader(d, today):
     lines = history(d["sk"], [], cards=d["items"])
     for entries in lines.values():
+        corrections = {(e["previous_day"], e["previous"]): e for e in entries if e.get("kind") == "correction"}
+        for it in entries:
+            correction = corrections.get((it["day"], it["url"]), {})
+            it["corrected"] = correction.get("day")
+            it["correction_url"] = correction.get("url")
         for i, it in enumerate(entries):
             if it["day"] != d["sk"]:
                 continue
@@ -119,15 +124,12 @@ def reader(d, today):
             card.update(
                 following=it["following"],
                 expired=it["until"] <= today,
-                earlier=[{k: e.get(k) for k in ("day", "url", "title", "source", "summary", "kind")} for e in entries[:i]],
-                corrected=next(
-                    (
-                        e["day"]
-                        for e in entries[i + 1 :]
-                        if e.get("kind") == "correction" and e.get("previous") == it["url"] and e.get("previous_day") == it["day"]
-                    ),
-                    None,
-                ),
+                earlier=[
+                    {k: e.get(k) for k in ("day", "url", "title", "source", "summary", "kind", "corrected", "correction_url")}
+                    for e in entries[:i]
+                ],
+                corrected=it["corrected"],
+                correction_url=it["correction_url"],
             )
     return d
 
@@ -144,7 +146,7 @@ For a different event, another release, insufficient evidence or uncertainty ret
 Use the actual input id in each result."""
 
 
-def compare(pairs, llm, session_id):
+def compare(pairs, llm, session_id, *, model=None):
     """Digest preselection. Only return comparisons with verifiable source text."""
     if not isinstance(pairs, list) or not 1 <= len(pairs) <= 6:
         raise ValueError("Invalid comparison batch")
@@ -164,7 +166,7 @@ def compare(pairs, llm, session_id):
     if not safe:
         return []
     messages = [{"role": "user", "content": [{"text": json.dumps(list(safe.values()))}]}]
-    raw = agents.run(llm, COMPARE, messages, {}, max_turns=1, agent="digest", session_id=session_id)
+    raw = agents.run(llm, COMPARE, messages, {}, max_turns=1, agent="digest", session_id=session_id, model=model)
     try:
         results = json.loads(raw)
     except ValueError:
@@ -216,8 +218,7 @@ def words(it):
     )
 
 
-def prepare(items, sent, day, catalogue, limit, metrics):
-    lines = history(day, catalogue)
+def prepare(items, sent, day, catalogue, limit, metrics, lines):
     followed = [
         (line[-1], words(line[0]) | words(line[-1]))
         for line in lines.values()
@@ -234,7 +235,7 @@ def prepare(items, sent, day, catalogue, limit, metrics):
     fresh = [
         it
         for it in items
-        if not rank.blocked(text(it), catalogue)
+        if not rank.blocked(text(it, " "), catalogue)
         and (it["url"] not in sent or it["url"] in revised or (it["url"] in by_url and text(it) != text(by_url[it["url"]])))
     ]
     ranked = rank.rank(fresh, catalogue, limit=limit)
@@ -263,7 +264,7 @@ def prepare(items, sent, day, catalogue, limit, metrics):
         for e in hints[url]:
             line = lines[e["root"]]
             for ref in (line[-1], e):
-                if ref["until"] > day and not ref["paused"] and not rank.blocked(text(ref), catalogue):
+                if ref["until"] > day and not ref["paused"] and not rank.blocked(text(ref, " "), catalogue):
                     options[ref["day"], ref["item"]] = ref
         refs = list(options.values())[:6]
         if url not in revised and any(text(e) == text(c) for e in refs):
@@ -289,9 +290,9 @@ def classify(day, pool, prior, chosen, metrics):
                 raise TimeoutError
             answer = agents.invoke_runtime({"agent": "digest", "comparisons": batch}, f"stories-{day}-{uuid.uuid4()}", 45)
             results = {r["id"]: r for r in validated(answer["results"], {p["id"]: p for p in batch})}
-            usage = answer.get("usage", {})
-            metrics["StoryCostUsd"] += float(usage.get("cost_usd", 0))
-            metrics["StoryTokens"] += sum(sum(m.values()) for m in usage.get("tokens", {}).values())
+            usage = obs.agent_usage("Story", answer)
+            metrics["StoryCostUsd"] += usage["StoryCostUsd"]
+            metrics["StoryTokens"] += usage["StoryInputTokens"] + usage["StoryOutputTokens"]
         except Exception:  # noqa: BLE001 - a missed comparison must not suppress a candidate
             log.warning("Story comparison unavailable")
             deadline = 0

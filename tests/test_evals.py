@@ -715,7 +715,8 @@ def test_stack_report_names_its_target(monkeypatch):
 def test_story_evals_detect_false_suppression_and_unsupported_corrections(monkeypatch):
     cases = golden.load("stories")
 
-    def answers(batch, *_):
+    def answers(batch, *_, model):
+        assert model == agents.MODEL
         return [
             {
                 "id": p["id"],

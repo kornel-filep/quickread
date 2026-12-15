@@ -163,7 +163,7 @@ def parse_feed(data, source):
     return items
 
 
-def collect(feeds, now=None):
+def collect(feeds, now=None, *, covered=()):
     """Fetch every feed; return (candidates, errors). One bad feed never stops the run."""
     now = now or datetime.now(UTC)
     seen, items, errors = set(), [], []
@@ -177,7 +177,7 @@ def collect(feeds, now=None):
             continue
         for it in entries:
             published = datetime.fromisoformat(it["published"]) if it["published"] else None
-            if published and now - published > MAX_AGE:
+            if published and now - published > MAX_AGE and it["url"] not in covered:
                 continue
             if it["url"] in seen or not is_english(f"{it['title']} {it['excerpt']}"):
                 continue

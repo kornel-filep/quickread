@@ -1,6 +1,6 @@
 import { useContext, useState } from "react"
 
-import { api, SignedOut, SignedOutContext, useData, type Item } from "@/api"
+import { api, SignedOut, SignedOutContext, useData, type Correction, type Item } from "@/api"
 import { Button } from "@/components/ui/button"
 
 type Follow = Item & { day: string; item: number; until: string; paused?: string; overflow?: (Item & {day: string})[] }
@@ -9,6 +9,10 @@ function Source({ item }: { item: Pick<Item, "title" | "url"> }) {
   return /^https?:\/\//i.test(item.url)
     ? <a href={item.url} className="underline" target="_blank" rel="noopener noreferrer">{item.title}</a>
     : item.title
+}
+
+function CorrectionLink({ corrected, correction_url }: Correction) {
+  return corrected && correction_url && <Source item={{ title: `Corrected on ${corrected}`, url: correction_url }} />
 }
 
 export function StoryControls({ item, day, index, onRemove, onRenew }: {
@@ -41,7 +45,7 @@ export function StoryControls({ item, day, index, onRemove, onRenew }: {
     <div className="clear-both text-sm">
       {!detached && item.change && <p className="mt-2 border-l-2 pl-3">{item.change}</p>}
       {item.sources?.map((s) => <p key={s.url}>Also reported by <Source item={s} /></p>)}
-      {item.corrected && <a className="underline" href={`/digest/${item.corrected}`}>Corrected on {item.corrected}</a>}
+      <CorrectionLink {...item} />
       {!detached && !!item.earlier?.length && (
         <details>
           <summary className="cursor-pointer py-3 font-semibold">Earlier coverage</summary>
@@ -49,6 +53,7 @@ export function StoryControls({ item, day, index, onRemove, onRenew }: {
             <div key={e.day + e.url} className="mb-2">
               <a className="text-muted-foreground underline" href={`/digest/${e.day}`}>{e.day}</a> · <Source item={e} />
               <p>{e.summary}</p>
+              <CorrectionLink {...e} />
             </div>
           ))}
           <Button variant="link" disabled={busy} onClick={() => save("detach")}>Detach this item</Button>

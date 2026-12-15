@@ -118,6 +118,7 @@ class FakeAthena:
                     ["2026-11-27", "feedback", "0.75", "4"],
                     ["2026-11-27", "judge_agreement", None, "1"],
                     ["2026-11-27", "run", "0.0123", "1"],
+                    ["2026-11-27", "StoryErrors", "2", "1"],
                 ],
             )
 
@@ -396,7 +397,9 @@ def test_history_shapes_ledger_rows(cookie, qa_env):
         {"day": "2026-11-27", "measure": "Live judge faithfulness", "value": 0.8, "n": 6, "op": ">=", "bar": 0.8},
         {"day": "2026-11-27", "measure": "Owner approval", "value": 0.75, "n": 4, "op": None, "bar": None},
         {"day": "2026-11-27", "measure": "Digest agent cost (USD)", "value": 0.0123, "n": 1, "op": None, "bar": None},
+        {"day": "2026-11-27", "measure": "Story comparison failures", "value": 2, "n": 1, "op": None, "bar": None},
     ]  # kappa undefined (null) leaves no point
+    assert "StoryErrors" in prod_sql and "element_at(metrics, measure)" in prod_sql
     assert "element_at(metrics, 'DigestCostUsd') IS NOT NULL" in prod_sql  # older runs have no cost: no point, no error
 
 

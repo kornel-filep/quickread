@@ -23,6 +23,7 @@ from quickread import (
     web,
 )
 from quickread.digest import today
+from quickread.obs import agent_usage
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -39,22 +40,6 @@ def rating_links(day):
 
 
 PODCAST_START_SECONDS, PODCAST_TIMEOUT = 240, 240  # with Polly's 360 s wait, the run stays under the 900 s timeout
-
-
-USAGE = {"InputTokens": ("in", "cache_read", "cache_write"), "CacheReadTokens": ("cache_read",),
-         "CacheWriteTokens": ("cache_write",), "OutputTokens": ("out",)}  # fmt: skip
-
-
-def agent_usage(agent, answer):
-    """`{agent}InputTokens` ... `{agent}CostUsd` from a runtime answer's `usage` (specs/022-prompt-caching data-model.md):
-    zeros when the agent was not called, the call failed or the usage block is odd. Never raises."""
-    try:
-        u = answer.get("usage") or {}
-        models = list((u.get("tokens") or {}).values())
-        counts = {agent + k: sum(int(m.get(b) or 0) for m in models for b in bs) for k, bs in USAGE.items()}
-        return {**counts, agent + "CostUsd": round(float(u.get("cost_usd") or 0), 4)}
-    except Exception:  # noqa: BLE001 - telemetry never fails a run
-        return {agent + k: 0 for k in [*USAGE, "CostUsd"]}
 
 
 def episode(day, digest, topics, run_started):
@@ -108,7 +93,15 @@ def run(day):
     if dg.get(day):
         return {"status": "already sent", "day": day}
     topics = store.list_topics()
-    if not any(t["kind"] == "interest" for t in topics):
+    history_errors = 0
+    try:
+        lines = stories.history(day, topics)
+    except Exception:  # noqa: BLE001 - a history outage must not prevent ordinary selection
+        log.exception("Story history unavailable")
+        history_errors = 1
+        lines = {}
+    active = [e for line in lines.values() for e in line if e["until"] > day and not e["paused"]]
+    if not any(t["kind"] == "interest" for t in topics) and not any(e["following"] for e in active):
         dg.send(
             *dg.notice(
                 f"QuickRead {day}: no topics yet",
@@ -117,7 +110,7 @@ def run(day):
         )
         return {"status": "no topics", "day": day}
 
-    items, errors = collect.collect(json.loads(os.environ["FEEDS"]))
+    items, errors = collect.collect(json.loads(os.environ["FEEDS"]), covered={e["url"] for e in active})
     sent = dg.already_sent([i["url"] for i in items])
     limit = int(os.environ.get("MAX_CANDIDATES", "40"))
     stats = dict.fromkeys(
@@ -126,14 +119,14 @@ def run(day):
     )
     started = time.monotonic()
     try:
-        candidates, vectors = stories.prepare(items, sent, day, topics, limit, stats)
+        candidates, vectors = stories.prepare(items, sent, day, topics, limit, stats, lines)
     except Exception:  # noqa: BLE001 - retain ordinary digest eligibility if history fails
         log.exception("Story history unavailable")
         stats["StoryErrors"] += 1
         candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=limit)
         vectors = {}
     stats["StorySeconds"] = round(time.monotonic() - started, 3)
-    memory_errors = stats.pop("MemoryErrors") + stats["StoryErrors"]
+    memory_errors = stats.pop("MemoryErrors") + stats["StoryErrors"] + history_errors
     log.info(
         "collected=%d already_sent=%d repeats=%d candidates=%d feed_errors=%s memory_errors=%d",
         len(items), len(sent), stats["Repeats"], len(candidates), errors, memory_errors,

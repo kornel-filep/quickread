@@ -106,3 +106,17 @@ def test_unknown_tool_and_duplicate_ids_reject_the_entire_turn(api):
         == "done"
     )
     action.assert_not_called()
+
+
+def test_story_comparison_uses_selected_model_for_one_batch(api):
+    from quickread import stories
+
+    default = agents.MODEL
+    pair = {"id": 0, "before": ["Atlas enters preview."], "now": "Atlas is generally available."}
+    answer = {"id": 0, "kind": "development", "prior": 0, "before": pair["before"][0], "now": pair["now"]}
+    api.getresponse.return_value.read.return_value = reply(json.dumps([answer]))
+    llm = metering.Metered(None)
+    assert stories.compare([pair], llm, "story-session", model=MODEL) == [answer]
+    assert agents.MODEL == default
+    assert json.loads(api.request.call_args.args[2])["model"] == MODEL
+    assert llm.tokens == {MODEL: [600, 100, 1000, 400]}

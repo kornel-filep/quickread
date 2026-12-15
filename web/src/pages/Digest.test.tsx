@@ -156,7 +156,7 @@ test("filtering updates reading time and keeps the original rating index and aud
 })
 
 test("follows a development by original position and opens Following", async () => {
-  const update = item(2, { change: "Preview is now available", story: "2026-11-25#0", earlier: [{ ...item(3), day: days[1] }] })
+  const update = item(2, { change: "Preview is now available", story: "2026-11-25#0", earlier: [{ ...item(3), day: days[1], corrected: days[0], correction_url: item(2).url }] })
   const calls = mockApi({
     "GET digests": { body: { days, latest: { day: days[0], digest: { items: [item(1), update] } } } },
     "POST stories": { body: { following: true } },
@@ -165,6 +165,7 @@ test("follows a development by original position and opens Following", async () 
   render(<App />)
   await userEvent.click(await screen.findByText("Earlier coverage"))
   expect(screen.getByText(/Summary 3/)).toBeVisible()
+  expect(screen.getByRole("link", { name: /Corrected on/ })).toHaveAttribute("href", item(2).url)
   await userEvent.click(screen.getAllByRole("button", { name: "Follow" })[1])
   expect(calls.at(-1)?.body).toEqual({ day: days[0], item: 1, action: "follow" })
   await userEvent.click(screen.getByRole("tab", { name: "Following" }))

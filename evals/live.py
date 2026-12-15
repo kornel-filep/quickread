@@ -691,7 +691,9 @@ def story_checks(llm):
     for start in range(0, len(cases), 6):
         batch = [{"id": i, "before": c["before"], "now": c["now"]} for i, c in enumerate(cases[start : start + 6], start)]
         result = (
-            invoke({"agent": "digest", "comparisons": batch}).get("results", []) if STACK else stories.compare(batch, llm, None)
+            invoke({"agent": "digest", "comparisons": batch}).get("results", [])
+            if STACK
+            else stories.compare(batch, llm, None, model=agents.MODEL)
         )
         answers = {r["id"]: r for r in result}
         for pair in batch:
