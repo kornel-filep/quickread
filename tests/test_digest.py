@@ -95,3 +95,15 @@ def test_render_rating_links_only_when_given():
     assert 'href="https://w.example/rate/0/up?a=1&amp;b=2">👍 Useful' in html
     assert 'href="https://w.example/rate/0/down?a=1&amp;b=2">👎 Not for me' in html
     assert "👍 Useful: https://w.example/rate/0/up?a=1&b=2" in text
+
+
+def test_briefing_only_includes_the_lead_summary():
+    d = dg.fallback(CANDS, "timeout")
+    lead = d["items"][0]
+    lead.update(summary="Full lead", reason="Private reason")
+    d["items"] = [lead, dict(lead, title="Other story", summary="Other summary", source="Source B")]
+    _, html, text = dg.render(d, "2026-11-26", lambda i, r: f"https://w.example/{i}/{r}")
+    for part in (html, text):
+        assert "Full lead" in part and "Other story" in part and "Source B" in part
+        assert "Other summary" not in part and "Private reason" not in part
+        assert "https://w.example/1/up" in part

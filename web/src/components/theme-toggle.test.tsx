@@ -13,6 +13,7 @@ const web = path.resolve(import.meta.dirname, "../..")
 const isDark = () => document.documentElement.classList.contains("dark")
 
 test("the button names the current and next choice and switches the page", async () => {
+  localStorage.setItem("theme", "system")
   render(<ThemeToggle />)
   await userEvent.click(screen.getByRole("button", { name: "Theme: System. Switch to Light." }))
   await userEvent.click(screen.getByRole("button", { name: "Theme: Light. Switch to Dark." }))
@@ -43,7 +44,7 @@ test("the switch is on the sign-in page, the top bar and the rating page", async
 
 test("the pre-paint script applies the saved choice and is loaded from <head> before the app", () => {
   const run = () => new Function(readFileSync(`${web}/public/theme.js`, "utf8"))()
-  deviceTheme(true)
+  deviceTheme(false)
   run()
   expect(isDark()).toBe(true)
   localStorage.setItem("theme", "light")

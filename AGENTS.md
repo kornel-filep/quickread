@@ -72,3 +72,8 @@ Use the five default labels. See `docs/agents/triage-labels.md`.
 ### Domain docs
 
 QuickRead has one domain. See `docs/agents/domain.md`.
+
+### Reader design
+
+Before you change the reader, shared navigation or morning email, read the
+[design guide](docs/design/README.md). Compare your changes with the applicable mockups.

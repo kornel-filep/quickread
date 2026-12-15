@@ -5,6 +5,6 @@
   try {
     t = localStorage.getItem("theme")
   } catch (e) {} // storage blocked: follow the device
-  var dark = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)
+  var dark = t === null || t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)
   document.documentElement.classList.toggle("dark", dark)
 })()
