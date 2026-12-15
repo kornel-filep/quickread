@@ -10,8 +10,9 @@ export function savedTheme(): Theme {
   try {
     t = localStorage.getItem("theme")
   } catch {
-    // storage blocked: follow the device
+    return "system"
   }
+  if (t === null) return "dark"
   return t === "light" || t === "dark" ? t : "system"
 }
 

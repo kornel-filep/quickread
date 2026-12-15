@@ -1,12 +1,10 @@
-import { ExternalLink, Headphones, MessageCircle, Newspaper, ThumbsDown, ThumbsUp } from "lucide-react"
-import { useContext, useState } from "react"
+import { ChevronDown, Headphones, MessageCircle, Newspaper, ThumbsDown, ThumbsUp, X } from "lucide-react"
+import { useContext, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 
 import { api, SignedOut, SignedOutContext, useData, type Digest, type Item, type Rating, type Ratings } from "@/api"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -21,7 +19,7 @@ const shortDate = (day: string) =>
 
 const isWebUrl = (url: string) => /^https?:\/\//i.test(url)
 
-export default function DigestPage({ day, go }: { day?: string; go: (path: string) => void }) {
+export default function DigestPage({ archive, day, go }: { archive: HTMLDivElement | null; day?: string; go: (path: string) => void }) {
   const list = useData<List>("digests")
   const one = useData<One>(day ? `digests/${day}` : null)
   const shown = day ? one.data : list.data?.latest
@@ -65,77 +63,112 @@ export default function DigestPage({ day, go }: { day?: string; go: (path: strin
   }
 
   const days = list.data?.days ?? []
-  const current = day ?? days[0]
   return (
-    <div className="grid gap-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-sm text-muted-foreground">{current && current === days[0] ? "Latest digest" : "Digest"}</p>
-          <h1 className="text-2xl font-semibold tracking-tight">{current ? longDate(current) : <Skeleton className="h-8 w-64" />}</h1>
-        </div>
-        {days.length > 1 && (
-          <div className="grid gap-1.5">
-            <Label htmlFor="day" className="text-xs text-muted-foreground">
-              Earlier digests
-            </Label>
-            <NativeSelect
-              id="day"
-              value={days.includes(current ?? "") ? current : ""}
-              onChange={(e) => go(e.target.value === days[0] ? "/" : `/digest/${e.target.value}`)}
-            >
-              {!days.includes(current ?? "") && <NativeSelectOption value="">Pick a day</NativeSelectOption>}
-              {days.map((d) => (
-                <NativeSelectOption key={d} value={d}>
-                  {shortDate(d)}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
-        )}
-      </div>
-
+    <>
+      {archive && days.length > 1 && createPortal(
+        <NativeSelect aria-label="Earlier digests" className="border-0 font-medium shadow-none dark:bg-transparent"
+          value="" onChange={(e) => go(e.target.value === days[0] ? "/" : `/digest/${e.target.value}`)}>
+          <NativeSelectOption value="" disabled>Earlier digests</NativeSelectOption>
+          {days.map((d) => (
+            <NativeSelectOption key={d} value={d}>{shortDate(d)}</NativeSelectOption>
+          ))}
+        </NativeSelect>, archive)}
       {loading && <Skeletons />}
       {!loading && error && <p className="text-muted-foreground">{error}</p>}
       {!loading && !error && shown && (
-        <>
-          {shown.digest.audio_url && (
-            <div className="grid gap-2 rounded-xl border bg-card p-3">
-              <div className="flex items-center gap-3">
-                <Headphones className="size-5 shrink-0 text-muted-foreground" aria-hidden />
-                <audio controls preload="none" src={shown.digest.audio_url} aria-label="Listen to this digest" className="h-10 w-full" />
-              </div>
-              {!!shown.digest.audio_stories?.length && (
-                <p className="text-sm text-muted-foreground">
-                  <span className="font-medium">Deep dive: </span>
-                  {shown.digest.audio_stories.join(" · ")}
-                </p>
-              )}
-            </div>
-          )}
-          {shown.digest.intro && <p className="text-pretty leading-relaxed text-muted-foreground">{shown.digest.intro}</p>}
-          {rateError && (
-            <p role="alert" className="text-sm text-destructive">
-              {rateError}
-            </p>
-          )}
-          <ol className="grid gap-4">
-            {shown.digest.items.map((item, i) => {
-              const key = `${shown.day}#${i}`
-              const rating = key in rated ? rated[key] : shown.feedback?.[String(i)]
-              return (
-                <ItemCard
-                  key={`${item.url}-${i}`}
-                  item={item}
-                  n={i + 1}
-                  lead={i === 0}
-                  rating={rating}
-                  onRate={(r) => r !== rating && rate(shown.day, i, r, rating)}
-                />
-              )
-            })}
-          </ol>
-        </>
+        <DigestContent key={shown.day} digest={shown.digest} day={shown.day} latest={shown.day === days[0]} rateError={rateError}>
+          {(item, i, lead) => {
+            const key = `${shown.day}#${i}`
+            const rating = key in rated ? rated[key] : shown.feedback?.[String(i)]
+            return (
+              <ItemCard key={key} item={item} n={i + 1} lead={lead} rating={rating}
+                onRate={(r) => r !== rating && rate(shown.day, i, r, rating)} />
+            )
+          }}
+        </DigestContent>
       )}
+    </>
+  )
+}
+
+function DigestContent({ digest, day, latest, rateError, children }: {
+  digest: Digest
+  day: string
+  latest: boolean
+  rateError: string
+  children: (item: Item, index: number, lead: boolean) => React.ReactNode
+}) {
+  const [topic, setTopic] = useState("")
+  const topics = new Set(digest.items.flatMap((item) => item.topic ? [item.topic] : []))
+  const visible = digest.items.map((item, i) => ({ item, i })).filter(({ item }) => !topic || item.topic === topic)
+  const words = visible.reduce((n, { item }) => n + item.summary.trim().split(/\s+/).length, 0)
+  const [hour] = useState(() => new Date().getHours())
+  const greeting = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"
+
+  return (
+    <div className="wrap-anywhere has-[audio]:pb-28">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          {latest && <p className="text-sm font-medium text-muted-foreground">{longDate(day)}</p>}
+          <h1 className="text-2xl font-extrabold tracking-tight lg:text-4xl">
+            {latest ? `Good ${greeting}, Kornel.` : longDate(day)}
+          </h1>
+          <p aria-live="polite" className="mt-1 text-sm text-muted-foreground">
+            {visible.length} {visible.length === 1 ? "story" : "stories"} · {Math.ceil(words / 200)} min read
+          </p>
+          {digest.intro && <p className="mt-2 max-w-prose text-pretty">{digest.intro}</p>}
+        </div>
+        {digest.audio_url && <Player url={digest.audio_url} stories={digest.audio_stories} />}
+      </div>
+      {topics.size > 0 && (
+        <div className="mt-2 flex gap-6 overflow-x-auto" role="group" aria-label="Filter by topic">
+          {["", ...topics].map((name) => (
+            <button type="button" key={name} onClick={() => setTopic(name)} aria-pressed={name === topic}
+              className="min-h-11 shrink-0 cursor-pointer border-b-2 border-transparent px-1 text-sm font-semibold text-muted-foreground outline-offset-[-3px] hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground">
+              {name || "All"}
+            </button>
+          ))}
+        </div>
+      )}
+      {rateError && <p role="alert" className="sticky top-14 z-10 bg-background py-2 text-destructive">{rateError}</p>}
+      <ol className="grid gap-x-8 lg:grid-cols-2 min-[1800px]:grid-cols-3">
+        {visible.map(({ item, i }) => children(item, i, !topic && i === 0))}
+      </ol>
+    </div>
+  )
+}
+
+function Player({ url, stories }: { url: string; stories?: string[] }) {
+  const player = useRef<HTMLAudioElement>(null)
+  const [active, setActive] = useState(false)
+  const [failed, setFailed] = useState(false)
+  return (
+    <div className="flex flex-wrap items-center gap-2 lg:max-w-sm lg:shrink-0 lg:justify-end">
+      <Button variant="outline" className="rounded-full font-semibold" onClick={() => {
+        setActive(true)
+        player.current?.play().catch(() => setFailed(true))
+      }}>
+        <Headphones /> Listen to {stories?.length ? "deep dive" : "full digest"}
+      </Button>
+      {!!stories?.length && (
+        <details className="text-sm text-muted-foreground">
+          <summary className="cursor-pointer">In this episode</summary>
+          <p>{stories.join(" · ")}</p>
+        </details>
+      )}
+      <div className={active ? "fixed inset-x-3 bottom-3 z-20 mx-auto max-w-lg rounded-2xl border bg-card p-2 shadow-lg" : "hidden"}>
+        {failed && <p role="alert">Could not play audio.</p>}
+        <div className="flex items-center gap-1">
+          <audio ref={player} controls preload="none" src={url} aria-label="Listen to this digest"
+            onPlaying={() => setFailed(false)} onEnded={() => setActive(false)} className="h-11 min-w-0 flex-1" />
+          <Button variant="ghost" size="icon" aria-label="Close player" onClick={() => {
+            player.current?.pause()
+            setActive(false)
+          }}>
+            <X />
+          </Button>
+        </div>
+      </div>
     </div>
   )
 }
@@ -150,42 +183,32 @@ function ItemCard({ item, n, lead, rating, onRate }: CardProps) {
     <img
       src={item.image}
       alt=""
-      loading="lazy"
+      loading={lead ? "eager" : "lazy"}
       onError={() => setBroken(true)}
-      className={lead ? "aspect-[2/1] w-full object-cover" : "aspect-video w-full rounded-lg object-cover sm:w-44 sm:shrink-0"}
+      className={lead ? "mb-3 aspect-[2/1] w-full rounded-lg object-cover lg:mb-0 lg:w-[53%]" : "float-left mr-4 mb-2 aspect-[4/3] w-1/3 rounded-lg object-cover lg:aspect-video"}
     />
   )
-  const thumb = picture && !lead
   return (
-    <li>
-      <Card className={picture && lead ? "gap-3 overflow-hidden pt-0" : "gap-3"}>
-        {lead && picture}
-        <div className={thumb ? "flex flex-col-reverse gap-3 px-6 sm:flex-row sm:items-start" : "contents"}>
-          <CardHeader className={thumb ? "flex-1 px-0" : undefined}>
-            <CardDescription className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs">{String(n).padStart(2, "0")}</span>
-              {item.source && <span>{item.source}</span>}
-              {item.topic && <Badge variant="secondary">{item.topic}</Badge>}
-            </CardDescription>
-            <CardTitle className="text-lg leading-snug">
-              {isWebUrl(item.url) ? (
-                <a href={item.url} target="_blank" rel="noopener noreferrer" className="group hover:underline">
-                  {item.title}
-                  <ExternalLink className="ml-1 inline size-4 align-[-2px] text-muted-foreground group-hover:text-foreground" />
-                </a>
-              ) : (
-                item.title
-              )}
-            </CardTitle>
-          </CardHeader>
-          {thumb && picture}
-        </div>
-        <CardContent className="grid gap-2">
-          <p className="leading-relaxed">{item.summary}</p>
-          <p className="text-sm text-muted-foreground">
-            <span className="font-medium">Why: </span>
-            {item.reason}
-          </p>
+    <li className={lead ? "col-span-full border-t py-5 lg:flex lg:items-center lg:gap-8" : "border-t py-5"}>
+      {lead && picture}
+      <div className="min-w-0 flex-1">
+        {!lead && picture}
+        <p className="mb-1 text-sm font-medium text-muted-foreground">
+          {item.source && <span>{item.source}</span>}{item.source && item.topic && " · "}{item.topic}
+        </p>
+        <h2 className={lead ? "max-w-[35ch] text-3xl leading-tight font-extrabold tracking-tight lg:text-[clamp(2rem,3.5vw,4rem)] lg:leading-[1.08]" : "text-xl leading-tight font-bold tracking-tight lg:text-2xl"}>
+          {isWebUrl(item.url) ? (
+            <a href={item.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{item.title}</a>
+          ) : item.title}
+        </h2>
+        <p className={lead ? "mt-3 max-w-prose lg:text-lg" : "mt-2 max-lg:clear-both"}>{item.summary}</p>
+        <div className="clear-both flex items-start justify-between gap-2 pt-2">
+          <details className="min-w-0">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 text-sm font-semibold [&::-webkit-details-marker]:hidden in-open:[&>svg]:rotate-180">
+              <ChevronDown className="size-4 shrink-0" /> Why this matters
+            </summary>
+            <p className="max-w-prose text-sm text-muted-foreground">{item.reason}</p>
+          </details>
           <div className="flex gap-1" role="group" aria-label={`Rate story ${n}`}>
             {(
               [
@@ -196,17 +219,17 @@ function ItemCard({ item, n, lead, rating, onRate }: CardProps) {
               <Button
                 key={value}
                 variant={rating === value ? "secondary" : "ghost"}
-                size="sm"
+                size="icon-lg"
+                aria-label={label}
                 aria-pressed={rating === value}
                 onClick={() => onRate(value)}
               >
                 <Icon className={rating === value ? "fill-current" : undefined} />
-                {label}
               </Button>
             ))}
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </li>
   )
 }

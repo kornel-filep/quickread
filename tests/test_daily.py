@@ -265,7 +265,8 @@ def test_audio_failure_still_sends_the_email(setup, monkeypatch, capsys):
     assert daily.handler()["status"] == "sent"
     assert "audio" not in dg.get("2026-11-26")
     [msg] = sent_emails()
-    assert "audio version is unavailable" in msg.body and "web.example/digest/" not in msg.body
+    assert "audio version is unavailable" in msg.body and "Listen" not in msg.body
+    assert "Open QuickRead" in msg.body and "https://web.example/digest/2026-11-26" in msg.body
     [m] = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
     assert m["AudioFailed"] == 1
 

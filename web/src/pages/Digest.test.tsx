@@ -11,7 +11,7 @@ const older = { day: days[1], digest: { intro: "Older intro", items: [item(3)] }
 
 beforeEach(() => at("/"))
 
-test("shows the latest digest as cards with article links", async () => {
+test("shows the latest digest with article links", async () => {
   mockApi({ "GET digests": { body: { days, latest } } })
   render(<App />)
   expect(await screen.findByText("Newest intro")).toBeInTheDocument()
@@ -29,7 +29,8 @@ test("a digest with audio has a player, one without has none", async () => {
   mockApi({ "GET digests": { body: { days, latest: { ...latest, digest: { ...latest.digest, audio_url, audio_stories } } } }, "GET digests/2026-11-25": { body: older } })
   render(<App />)
   expect(await screen.findByLabelText("Listen to this digest")).toHaveAttribute("src", audio_url)
-  expect(screen.getByText("Story 1 · Story 2")).toBeInTheDocument()
+  await userEvent.click(screen.getByText("In this episode"))
+  expect(screen.getByText("Story 1 · Story 2")).toBeVisible()
   await userEvent.selectOptions(screen.getByLabelText("Earlier digests"), "2026-11-25")
   await screen.findByText("Older intro")
   expect(screen.queryByLabelText("Listen to this digest")).not.toBeInTheDocument()
@@ -134,4 +135,22 @@ test("stories show their stored picture, a banner first, and none when missing o
   expect(pic(cards[2])).toBeNull()
   fireEvent.error(pic(cards[1])!)
   expect(pic(cards[1])).toBeNull()
+})
+
+test("filtering updates reading time and keeps the original rating index and audio", async () => {
+  const digest = { items: [item(1, { summary: "a ".repeat(200) }), item(2, { topic: "Space" })], audio_url: "/audio" }
+  const calls = mockApi({ "GET digests": { body: { days, latest: { ...latest, digest } } }, "POST feedback": { status: 204 } })
+  render(<App />)
+  await screen.findByText("2 stories · 2 min read")
+  const player = screen.getByLabelText("Listen to this digest")
+  await userEvent.click(screen.getByRole("button", { name: "Space" }))
+  expect(screen.getByText("1 story · 1 min read")).toBeInTheDocument()
+  expect(screen.queryByText("Story 1")).toBeNull()
+  expect(screen.getByLabelText("Listen to this digest")).toBe(player)
+  await userEvent.click(screen.getByText("Why this matters"))
+  expect(screen.getByText("Reason 2")).toBeVisible()
+  await userEvent.click(screen.getByRole("button", { name: "Useful" }))
+  expect(calls.at(-1)?.body).toEqual({ day: days[0], item: 1, rating: "up" })
+  await userEvent.click(screen.getByRole("button", { name: "All" }))
+  expect(screen.getAllByRole("listitem")).toHaveLength(2)
 })

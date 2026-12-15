@@ -95,7 +95,7 @@ def fallback(candidates, why):
     }
 
 
-def render(digest, day, link=None, listen=None, audio_failed=False):
+def render(digest, day, link=None, listen=None, audio_failed=False, *, page=None):
     """-> (subject, html, text). Every article- or model-derived string is escaped.
 
     `link(item, rating)` -> URL adds the owner's rating links under each story (specs/007-digest-feedback).
@@ -117,19 +117,34 @@ def render(digest, day, link=None, listen=None, audio_failed=False):
     def rate_text(i):
         return f"\n👍 Useful: {link(i, 'up')}\n👎 Not for me: {link(i, 'down')}" if link else ""
 
-    rows = "".join(
-        f'<li style="margin-bottom:16px"><a href="{e(it["url"])}"><strong>{e(it["title"])}</strong></a>'
-        f'<br><span style="color:#666">{e(it["source"])}{" · " + e(it["topic"]) if it["topic"] else ""}</span>'
-        f'<p style="margin:4px 0">{e(it["summary"])}</p><p style="margin:4px 0;color:#444"><em>{e(it["reason"])}</em></p>'
-        f"{rate_html(i)}</li>"
-        for i, it in enumerate(digest["items"])
-    )
+    rows = []
+    lines = []
+    for i, it in enumerate(digest["items"]):
+        title, source, url = it["title"], it["source"], it["url"]
+        summary = "" if i else it["summary"]
+        rows.append(
+            '<div style="border-top:1px solid #888;padding:16px 0">'
+            f'<a style="color:inherit;text-decoration:none;font-size:{20 if i else 28}px;font-weight:bold" '
+            f'href="{e(url)}">{e(title)}</a>'
+            f'<div style="margin-top:4px">{e(source)}</div>'
+            + (f'<p style="margin:8px 0">{e(summary)}</p>' if summary else "")
+            + f"{rate_html(i)}</div>"
+        )
+        lines.append(f"{i + 1}. {title} — {source}\n{url}" + (f"\n{summary}" if summary else "") + rate_text(i))
+
+    open_html = open_text = ""
+    if page:
+        open_html = (
+            f'<a href="{e(page)}" style="display:inline-block;background:#161616;color:white;padding:12px 28px;'
+            'border-radius:28px;font-weight:bold;text-decoration:none">Open QuickRead</a>'
+        )
+        open_text = f"Open QuickRead: {page}\n\n"
     audio_html = audio_text = ""
     stories = digest.get("audio_stories") or []  # the podcast's deep dives (specs/008-podcast-deep-dive)
     if listen and stories:
         audio_html = (
             f'<p><a href="{e(listen)}"><strong>&#9654; Listen to today&#39;s deep dive</strong></a><br>'
-            f'<span style="color:#666">{e(" · ".join(stories))}</span></p>'
+            f"<span>{e(' · '.join(stories))}</span></p>"
         )
         audio_text = f"Listen to today's deep dive ({'; '.join(stories)}): {listen}\n\n"
     elif listen:
@@ -141,13 +156,17 @@ def render(digest, day, link=None, listen=None, audio_failed=False):
             "The audio version is unavailable today.\n\n",
         )
     body = (
-        f'<html><body style="font-family:sans-serif;max-width:640px"><h2>QuickRead, {e(day)}</h2>'
-        f"{audio_html}<p>{e(digest['intro'])}</p><ol>{rows}</ol></body></html>"
+        '<html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="color-scheme" content="light dark"><style>a{color:inherit}'
+        "@media(prefers-color-scheme:dark){body{background:#101113!important;color:#fafafa!important}"
+        ".actions>a{background:#fafafa!important;color:#101113!important}}</style></head>"
+        '<body style="font:16px/1.45 sans-serif;background:white;color:#161616;max-width:640px;'
+        'margin:auto;padding:20px;overflow-wrap:anywhere">'
+        f'<h1 style="margin:0">QuickRead</h1>{e(day)}<p>{e(digest["intro"])}</p>'
+        f'<div class="actions" style="text-align:center;margin:20px 0">{open_html}{audio_html}</div>'
+        f"{''.join(rows)}</body></html>"
     )
-    text = f"QuickRead, {day}\n\n{audio_text}{digest['intro']}\n\n" + "\n\n".join(
-        f"{i + 1}. {it['title']}\n{it['url']}\n{it['summary']}\nWhy: {it['reason']}{rate_text(i)}"
-        for i, it in enumerate(digest["items"])
-    )
+    text = f"QuickRead, {day}\n\n{digest['intro']}\n\n{open_text}{audio_text}" + "\n\n".join(lines)
     return subject, body, text
 
 

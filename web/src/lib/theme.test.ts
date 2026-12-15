@@ -6,7 +6,14 @@ import { deviceTheme } from "@/test-utils"
 
 const isDark = () => document.documentElement.classList.contains("dark")
 
-test("no saved choice follows the device; clicks cycle light, dark, system and are saved", () => {
+test("first visit starts dark even on a light device", () => {
+  deviceTheme(false)
+  expect(renderHook(() => useTheme()).result.current[0]).toBe("dark")
+  expect(isDark()).toBe(true)
+})
+
+test("clicks cycle light, dark, system and are saved", () => {
+  localStorage.setItem("theme", "system")
   deviceTheme(true)
   const { result } = renderHook(() => useTheme())
   expect(result.current[0]).toBe("system")
@@ -30,6 +37,7 @@ test("a saved choice is used on the next visit; an unknown value means system", 
 })
 
 test("system follows device changes while open; an explicit choice ignores them", () => {
+  localStorage.setItem("theme", "system")
   const flip = deviceTheme(false)
   const { result } = renderHook(() => useTheme())
   act(() => flip(true))
