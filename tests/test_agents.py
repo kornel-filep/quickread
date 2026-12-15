@@ -629,7 +629,7 @@ def test_compare_requires_both_sources_and_unique_ids():
     good = {"id": 0, "prior": 0, "kind": "development", "before": "Preview starts in May.", "now": "Preview starts in June."}
 
     def classify(rows):
-        return stories.compare(pairs, FakeLLM([[text(json.dumps(rows))]]), "session")
+        return stories.compare(pairs, FakeLLM([[text(json.dumps(rows))]]), "session")["results"]
 
     assert classify([good]) == [good]
     assert classify([{**good, "before": "Delayed because of costs."}]) == []
@@ -643,7 +643,7 @@ def test_incomplete_quotes_cannot_reverse_a_claim():
 
     pair = {"id": 0, "before": ["Atlas is in preview."], "now": "Atlas is not ready for general use."}
     result = {"id": 0, "prior": 0, "kind": "development", "before": pair["before"][0], "now": "ready for general use."}
-    assert stories.compare([pair], FakeLLM([[text(json.dumps([result]))]]), "session") == []
+    assert stories.compare([pair], FakeLLM([[text(json.dumps([result]))]]), "session")["results"] == []
 
 
 def test_unrelated_correction_marker_does_not_prove_a_correction():
@@ -655,4 +655,16 @@ def test_unrelated_correction_marker_does_not_prove_a_correction():
         "now": "Atlas opens on Monday. Correction: Our phone number was wrong.",
     }
     answer = {"id": 0, "kind": "correction", "prior": 0, "before": pair["before"][0], "now": "Atlas opens on Monday."}
-    assert stories.compare([pair], FakeLLM([[text(json.dumps([answer]))]]), "session") == []
+    assert stories.compare([pair], FakeLLM([[text(json.dumps([answer]))]]), "session")["results"] == []
+
+
+def test_digest_rejects_copied_host_error_even_when_path_matches():
+    host = "abcdefghijklmnop" * 2
+    candidates = [{**CANDS[0], "url": f"https://{host}.example/{i}"} for i in range(10)]
+    submission = picks(10)
+    for item, candidate in zip(submission["items"], candidates, strict=True):
+        item["url"] = candidate["url"]
+    submission["items"][8]["url"] = f"https://{host}{host[:16]}.example/8"
+    out = agents.run_digest_agent(candidates, TOPICS, FakeLLM([[tool("submit_digest", **submission)]] * 3))
+    assert out["digest"] is None
+    assert out["attempts"] == [["item 8: url is not one of the candidates"]] * 3

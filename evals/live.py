@@ -691,11 +691,10 @@ def story_checks(llm):
     for start in range(0, len(cases), 6):
         batch = [{"id": i, "before": c["before"], "now": c["now"]} for i, c in enumerate(cases[start : start + 6], start)]
         result = (
-            invoke({"agent": "digest", "comparisons": batch}).get("results", [])
-            if STACK
-            else stories.compare(batch, llm, None, model=agents.MODEL)
+            invoke({"agent": "digest", "comparisons": batch}) if STACK else stories.compare(batch, llm, None, model=agents.MODEL)
         )
-        answers = {r["id"]: r for r in result}
+        answers = {r["id"]: r for r in result.get("results", [])}
+        missing = "runtime error" if "error" in result else result.get("status", "missing or failed validation")
         for pair in batch:
             i = pair["id"]
             c = cases[i]
@@ -708,7 +707,8 @@ def story_checks(llm):
             unsupported += kind in ("development", "conflict") and not ok
             corrections += kind == "correction" and not ok
             if not ok:
-                failures.append((c["id"], f"expected {c['kind']}, got {kind} with prior {r.get('prior')}"))
+                reason = f"got {kind} with prior {r.get('prior')}" if r else missing
+                failures.append((c["id"], f"expected {c['kind']}, {reason}"))
     return [
         ("story association", right / len(cases), ">=", 0.95, ""),
         ("story repeat accuracy", repeats / len(cases), ">=", 0.90, ""),

@@ -116,7 +116,7 @@ def test_story_comparison_uses_selected_model_for_one_batch(api):
     answer = {"id": 0, "kind": "development", "prior": 0, "before": pair["before"][0], "now": pair["now"]}
     api.getresponse.return_value.read.return_value = reply(json.dumps([answer]))
     llm = metering.Metered(None)
-    assert stories.compare([pair], llm, "story-session", model=MODEL) == [answer]
+    assert stories.compare([pair], llm, "story-session", model=MODEL)["results"] == [answer]
     assert agents.MODEL == default
     assert json.loads(api.request.call_args.args[2])["model"] == MODEL
     assert llm.tokens == {MODEL: [600, 100, 1000, 400]}

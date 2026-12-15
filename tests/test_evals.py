@@ -717,19 +717,68 @@ def test_story_evals_detect_false_suppression_and_unsupported_corrections(monkey
 
     def answers(batch, *_, model):
         assert model == agents.MODEL
-        return [
-            {
-                "id": p["id"],
-                "kind": "repeat" if p["id"] == 0 else "correction",
-                "prior": 0,
-                "before": p["before"][0],
-                "now": p["now"],
-            }
-            for p in batch
-        ]
+        return {
+            "results": [
+                {
+                    "id": p["id"],
+                    "kind": "repeat" if p["id"] == 0 else "correction",
+                    "prior": 0,
+                    "before": p["before"][0],
+                    "now": p["now"],
+                }
+                for p in batch
+            ]
+        }
 
     monkeypatch.setattr(live.stories, "compare", answers)
     rows, failures = live.story_checks(None)
     scores = {name: value for name, value, *_ in rows}
     assert len(cases) >= 20 and failures
     assert scores["story false repeats"] == 1 and scores["story unsupported corrections"] > 0
+
+
+@pytest.mark.parametrize(
+    ("reply", "failure"),
+    [
+        (
+            '```json\n[{"id":0,"kind":"development","prior":1,"before":"Northstar announced a depot in Riga.","now":"Northstar opened its Riga depot."}]\n```',
+            None,
+        ),
+        ('[{"id":0,"kind":"unrelated"}]', "got unrelated"),
+        ('[{"id":0,"kind":"development","prior":0,"before":"Invented.","now":"Invented."}]', "validation"),
+        ("[]", "empty"),
+        ("Explanation\n```json\n[]\n```", "invalid JSON"),
+    ],
+)
+def test_deployed_story_checks(monkeypatch, reply, failure):
+    from types import SimpleNamespace
+
+    from conftest import FakeLLM, text
+
+    import main
+
+    case = next(c for c in golden.load("stories") if c["id"] == "story-021")
+    monkeypatch.setattr(golden, "load", lambda _: [case])
+    monkeypatch.setattr(live, "STACK", STACK)
+    monkeypatch.setattr(agents, "client", lambda: FakeLLM([[text(reply)]]))
+
+    class Runtime:
+        def invoke_agent_runtime(self, **kw):
+            answer = main.invoke(json.loads(kw["payload"]), SimpleNamespace(session_id=kw["runtimeSessionId"]))
+            return {"response": io.BytesIO(json.dumps(answer).encode())}
+
+    live._runtime.append(Runtime())
+    rows, failures = live.story_checks(None)
+    assert rows[0][1] == (failure is None)
+    if failure:
+        assert failure in failures[0][1]
+    else:
+        assert not failures
+
+
+def test_story_runtime_error_is_reported_without_private_details(monkeypatch):
+    monkeypatch.setattr(live, "STACK", STACK)
+    live._runtime.append(FakeRuntime({"error": "private details"}))
+    rows, failures = live.story_checks(None)
+    assert rows[0][1] == rows[1][1] == 0
+    assert all("runtime error" in why and "private" not in why for _, why in failures)
