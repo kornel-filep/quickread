@@ -61,3 +61,6 @@ infra/backend.hcl
 quickread/static/
 dist-qa/
 infra/qa/backend.hcl
+
+# Local tickets
+/.scratch/

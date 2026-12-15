@@ -30,7 +30,7 @@ memory that survives between them.
 
 ### II. Smallest Complete Change
 
-Code follows the ponytail rules (`.claude/skills/ponytail/SKILL.md`, full level by default).
+Code follows the ponytail rules (`.agents/skills/ponytail/SKILL.md`, full level by default).
 
 - Before writing code, take the first option that fully works: not needed at all, already in the
   codebase, standard library or platform feature, an installed dependency, one line, and only then
@@ -114,7 +114,7 @@ a single owner knows a change made the digest better and not worse.
 
 ## Governance
 
-This constitution supersedes other practices in this repository. `CLAUDE.md` points agents here
+This constitution supersedes other practices in this repository. `AGENTS.md` points agents here
 and MUST stay consistent with it.
 
 - Amendments are made with `/speckit-constitution` in a pull request the owner approves.

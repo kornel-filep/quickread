@@ -153,7 +153,7 @@ def finish(client, rec, started):
 
 def show(rec):
     """The console lines of contracts/report.md: status, then the explanation and the size of the change, or the reason.
-    Prompt text stays out of the log (.claude/rules/observability.md); the report and the run page have it."""
+    Prompt text stays out of the log (.agents/rules/observability.md); the report and the run page have it."""
     left_out = f", {rec['left_out']} with planted injections left out" if rec.get("left_out") else ""
     n = rec.get("held_back")
     held = f", {n} rule{'s' if n > 1 else ''} about untrusted text held back from AWS" if n else ""

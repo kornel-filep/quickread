@@ -190,7 +190,7 @@ gh variable set AWS_EVALS_ROLE_ARN --body "$(tofu output -raw evals_role_arn)"
 ```
 
 Branch protection and rulesets need GitHub Pro for a private repository, so a red `eval-gate` cannot block the merge
-button by itself. `CLAUDE.md` makes it the rule instead: no merge with a failed or running gate unless Kornel says so.
+button by itself. `AGENTS.md` makes it the rule instead: no merge with a failed or running gate unless Kornel says so.
 With GitHub Pro, add `eval-gate` to main's required status checks to enforce it.
 
 A run costs model tokens (the job summary prints the estimate from the report's `usage`) plus cents of runtime, Lambda,

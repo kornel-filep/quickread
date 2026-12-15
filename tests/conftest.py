@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 
 import boto3
 import pytest
+from botocore.session import get_session
 from botocore.validate import validate_parameters
 from moto import mock_aws
 
@@ -203,7 +204,7 @@ def ledger_bucket(aws, monkeypatch):
 
 # ---- fake AgentCore Evaluate (specs/023-agentcore-evaluations)
 
-AGENTCORE_MODEL = boto3.client("bedrock-agentcore", region_name="eu-central-1").meta.service_model
+AGENTCORE_MODEL = get_session().get_service_model("bedrock-agentcore")
 EVALUATE, START_REC, GET_REC = (
     AGENTCORE_MODEL.operation_model(op) for op in ("Evaluate", "StartRecommendation", "GetRecommendation")
 )

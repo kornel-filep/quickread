@@ -19,7 +19,7 @@ QuickRead is a personal, single-user daily news digest. Every morning it scours 
 
 ## How changes are made
 
-Every change follows spec-driven development with [Spec Kit](https://github.com/github/spec-kit): specify, plan, tasks, implement, converge (bugs: assess, fix, test). Code follows the [ponytail](https://github.com/DietrichGebert/ponytail) rules: the smallest complete change. The project constitution is in [`.specify/memory/constitution.md`](.specify/memory/constitution.md), and agent rules are in [`CLAUDE.md`](CLAUDE.md).
+Every change follows spec-driven development with [Spec Kit](https://github.com/github/spec-kit): specify, plan, tasks, implement, converge (bugs: assess, fix, test). Code follows the [ponytail](https://github.com/DietrichGebert/ponytail) rules: the smallest complete change. The project constitution is in [`.specify/memory/constitution.md`](.specify/memory/constitution.md), and agent rules are in [`AGENTS.md`](AGENTS.md).
 
 ## Status
 
