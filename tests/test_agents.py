@@ -464,6 +464,7 @@ def test_ungrounded_summary_is_sent_back(guardrail):
     out = agents.run_digest_agent(CANDS, TOPICS, llm)
     msg = result_text(llm.requests[1]["messages"][-1]["content"][0])
     assert "item 0: summary is not supported by the article text (grounding score 0.31)" in msg
+    assert "rewrite" in msg and "another relevant candidate" in msg
     assert out["digest"]["items"][0]["summary"] == "Shipped." and out["ungrounded"] == 1
 
 
