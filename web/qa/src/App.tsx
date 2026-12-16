@@ -8,6 +8,7 @@ import { TabsBtn, TabsProvider } from "@/components/ui/tab"
 import Login from "@/pages/Login"
 
 import Compare from "./Compare"
+import Learning from "./Learning"
 import History from "./History"
 import Run from "./Run"
 import Runs from "./Runs"
@@ -29,6 +30,7 @@ function usePath() {
 
 const TABS = [
   { value: "history", path: "/", label: "History", Icon: HistoryIcon },
+  { value: "learning", path: "/learning", label: "Learning", Icon: FlaskConical },
   { value: "runs", path: "/runs", label: "Runs", Icon: ListChecks },
 ]
 
@@ -44,8 +46,8 @@ export default function App() {
 
   const runId = path.match(/^\/runs\/([0-9a-f-]{36})$/)?.[1]
   const compare = path.match(/^\/compare\/([^/]+)$/)?.[1]
-  const tab = path.startsWith("/runs") || compare ? "runs" : "history"
-  const known = path === "/" || path === "/runs" || runId || compare
+  const tab = path === "/learning" ? "learning" : path.startsWith("/runs") || compare ? "runs" : "history"
+  const known = path === "/learning" || path === "/" || path === "/runs" || runId || compare
   const width = path === "/" ? "max-w-[100rem]" : "max-w-5xl" // history fits as many charts per row as there is room for
 
   return (
@@ -61,7 +63,7 @@ export default function App() {
           <nav role="tablist" aria-label="Sections" className="mx-auto flex rounded-lg bg-muted p-1">
             <TabsProvider defaultValue="history" value={tab} wobbly={false} onValueChange={(v) => go(TABS.find((t) => t.value === v)!.path)}>
               {TABS.map(({ value, label, Icon }) => (
-                <TabsBtn key={value} value={value} className="px-3 text-sm font-medium">
+                <TabsBtn key={value} value={value} className="px-1 text-sm font-medium sm:px-3">
                   <span className="relative z-2 flex items-center gap-1.5">
                     <Icon className="hidden size-4 sm:block" />
                     {label}
@@ -87,6 +89,7 @@ export default function App() {
       </header>
       <main className={`mx-auto ${width} px-4 py-6`}>
         {path === "/" && <History />}
+        {path === "/learning" && <Learning />}
         {path === "/runs" && <Runs go={go} />}
         {runId && <Run id={runId} go={go} />}
         {compare && <Compare param={compare} go={go} />}

@@ -47,9 +47,30 @@ Explicit exclusions pause monitoring. The digest includes up to 25 items. The **
 additional updates. Chat can still search previous digests.
 
 Owner feedback (spec: [`specs/007-digest-feedback`](specs/007-digest-feedback/spec.md)): every story in the email and
-the web view has 👍/👎. Email links are signed, so rating needs no sign-in. Ratings are stored in DynamoDB, counted in
-CloudWatch (`FeedbackUseful`, `FeedbackNotUseful`, approval % on the dashboard), and can be exported as draft golden
-cases, so real judgements grow the eval set.
+the web view has 👍/👎. In the web view, select a reason if necessary. Select the same thumb again to remove the rating
+and its reason. Select the other thumb to change the rating and clear the reason. A rating applies to one digest item.
+Signed email links set a rating without sign-in. Opening the same link again keeps the reason for that rating.
+QuickRead stores current ratings in DynamoDB and counts them in CloudWatch (`FeedbackUseful`, `FeedbackNotUseful`, approval % on the dashboard), and can export them as draft golden cases.
+
+**Learning from feedback** starts in shadow mode. Open **Topics → Learning from feedback** to inspect ratings,
+edit a suggestion, approve a change, or undo it. You can also ask the topics assistant about a preference.
+Confirm each proposed edit in chat. Only the reader can select personalized delivery.
+
+- Shadow mode delivers the baseline and compares it with personalized ranking. Baseline mode turns off blind
+  comparisons for new runs. Both modes apply approved preferences. The original ranking uses only the topic rules.
+- Pause freezes learned preferences. Resume includes ratings from the pause. Reset ignores earlier evidence and keeps
+  the ratings. Disable stops learning for one preference. Explicit exclusions always apply.
+- Three different stories and 70% weighted agreement permit an adjustment. A rating without a reason has half the
+  weight. Evidence loses half its weight every 30 days. Each net vote changes the score by three percentage points.
+  The combined change cannot exceed 25% in either direction. Excess coverage loses its effect in seven days.
+- A suggestion needs eight supporting stories over at least 14 days and 80% agreement. Dismiss it for 30 days or
+  suppress it until you restore it. A model can supply a subject and depth. Code calculates the score.
+- In **QA → Learning**, review the last 90 days. The report updates after daily delivery. After 14 shadow runs,
+  check changes in rank, topic coverage, exclusions and independent judgments. A blind comparison uses two articles
+  in random order. The reader can skip it. The learner never uses the answers.
+- The daily run keeps candidate snapshots for 90 days. It keeps aggregate metrics, blind judgments and preference
+  history. Clearing a rating removes it from future learning. It leaves past quality records in the ledger.
+  See [provider setup](infra/README.md#optional-openai-model) for model selection and costs.
 
 Audio digest (spec: [`specs/007-polly-audio-digest`](specs/007-polly-audio-digest/spec.md)): Amazon Polly (generative
 voice) reads each digest aloud into a private S3 bucket. The email has a "Listen" link to that day's page in the web view,

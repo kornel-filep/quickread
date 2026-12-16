@@ -523,3 +523,11 @@ def test_run_script_offline_only_and_failures(tmp_path):
     assert qa_run(tmp_path / "a", "ranking", LIVE_EXIT="1")[0] == 1  # a missed bar fails the build, report still kept
     code, log = qa_run(tmp_path / "b", "offline", NO_OFFLINE_REPORT="1")
     assert code == 1 and not any("quickread.ledger" in line for line in log)  # nothing to keep: the run broke
+
+
+def test_learning_report_reads_only_the_latest_snapshot(cookie, monkeypatch):
+    monkeypatch.setenv("QUALITY_BUCKET", "qa-runs")
+    assert req("GET", "/api/learning")["statusCode"] == 401
+    assert body(req("GET", "/api/learning", cookie=cookie)) == {}
+    boto3.client("s3").put_object(Bucket="qa-runs", Key="ledger/learning/latest.json", Body=b'{"shadow":14}')
+    assert body(req("GET", "/api/learning", cookie=cookie)) == {"shadow": 14}

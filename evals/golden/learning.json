@@ -1,0 +1,13 @@
+{
+  "topics": [
+    {"name":"Space","kind":"interest","keywords":["orbit"],"weight":2},
+    {"name":"Crypto","kind":"not_interested","keywords":["crypto"],"weight":1}
+  ],
+  "articles": [
+    {"title":"Orbit report","url":"https://eval.example/a","excerpt":"","published":"2026-12-15"},
+    {"title":"Orbit measurements","url":"https://eval.example/b","excerpt":"","published":"2026-12-14"},
+    {"title":"Orbit crypto token","url":"https://eval.example/c","excerpt":"","published":"2026-12-16"}
+  ],
+  "preference":"Publisher · eval.example",
+  "winner":"https://eval.example/b"
+}

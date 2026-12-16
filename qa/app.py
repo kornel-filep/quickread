@@ -324,6 +324,14 @@ def get_run(run_id):
 def api(method, path, data, query):
     if path == "/api/logout" and method == "POST":
         return web.respond(204, cookies=[f"session=; Max-Age=0; {web.COOKIE}"])
+    if path == "/api/learning" and method == "GET":
+        try:
+            obj = boto3.client("s3").get_object(Bucket=os.environ["QUALITY_BUCKET"], Key="ledger/learning/latest.json")
+            return web.respond(200, json.loads(obj["Body"].read()))
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] == "NoSuchKey":
+                return web.respond(200, {})
+            return web.respond(502, {"error": "Cannot read the latest ranking report."})
     if path == "/api/config" and method == "GET":
         suites = [{"id": k, "label": v, "live": k != "offline"} for k, v in SUITES.items()]
         signals = {a: [{"id": s, "label": label, "owner": "quickread" if s == "quickread" else "agentcore"} for s, label in sig.items()]

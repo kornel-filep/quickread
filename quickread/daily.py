@@ -10,6 +10,7 @@ from quickread import (
     agents,
     audio,
     collect,
+    comparisons,
     digest as dg,
     feedback,
     images,
@@ -191,6 +192,8 @@ def run(day):
     except Exception:  # noqa: BLE001 - the email is out; a missed memory write only weakens tomorrow's dedup
         log.exception("could not remember today's stories")
         memory_errors += 1
+    if "LearningLeaks" in stats:
+        comparisons.publish(day, stats)
     metrics = {"Collected": len(items), "AlreadySent": len(sent), **stats, "Candidates": len(candidates),
          "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
          "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
@@ -200,6 +203,9 @@ def run(day):
     obs.emf(
         metrics,
         units={
+            "LearningSeconds": "Seconds",
+            "LearningMonthUsd": "None",
+            "LearningCostUsd": "None",
             "StorySeconds": "Seconds",
             "StoryCostUsd": "None",
             "AgentSeconds": "Seconds",

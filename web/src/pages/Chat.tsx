@@ -9,7 +9,8 @@ import { Message, MessageContent } from "@/components/ui/message"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 
-export type Line = { from: "me" | "assistant"; text: string; failed?: boolean }
+type Proposal = { key: string; action: string; percent: number; revision: number }
+export type Line = { from: "me" | "assistant"; text: string; failed?: boolean; proposal?: Proposal }
 
 const MAX = 2000
 const EXAMPLES = ["What am I following?", "More on Rust, less on JavaScript", "No more crypto news", "Undo the last change"]
@@ -26,14 +27,27 @@ export default function Chat({ lines, setLines }: { lines: Line[]; setLines: Rea
     end.current?.scrollIntoView?.({ block: "end" })
   }, [lines, sending])
 
+  async function approve(line: Line) {
+    setSending(true)
+    try {
+      await api("learning", line.proposal)
+      setLines((l) => l.map((v) => v === line ? { ...v, text: "Preference updated.", proposal: undefined } : v))
+    } catch (e) {
+      if (e instanceof SignedOut) return signedOut()
+      setLines((l) => [...l, { from: "assistant", text: (e as Error).message, failed: true }])
+    } finally {
+      setSending(false)
+    }
+  }
+
   async function send() {
     if (!valid || sending) return
     setLines((l) => [...l, { from: "me", text: message }])
     setDraft("")
     setSending(true)
     try {
-      const { reply } = await api<{ reply: string }>("chat", { message })
-      setLines((l) => [...l, { from: "assistant", text: reply }])
+      const { reply, proposal } = await api<{ reply: string; proposal?: Proposal }>("chat", { message })
+      setLines((l) => [...l, { from: "assistant", text: reply, proposal }])
     } catch (e) {
       if (e instanceof SignedOut) return signedOut()
       setLines((l) => [...l, { from: "assistant", text: `Couldn't send that: ${(e as Error).message}`, failed: true }])
@@ -69,6 +83,9 @@ export default function Chat({ lines, setLines }: { lines: Line[]; setLines: Rea
                 variant={line.from === "me" ? "default" : line.failed ? "destructive" : "muted"}
               >
                 <BubbleContent className="whitespace-pre-wrap">{line.text}</BubbleContent>
+                {line.proposal && <Button disabled={sending} className="h-auto whitespace-normal" onClick={() => approve(line)}>
+                  Confirm {line.proposal.action} · {line.proposal.key} {line.proposal.action === "accept" && `${line.proposal.percent}%`}
+                </Button>}
               </Bubble>
             </MessageContent>
           </Message>

@@ -245,10 +245,10 @@ def test_rating_from_email_link_needs_no_session_but_a_valid_signature(aws, caps
     ]:
         resp = req("POST", "/api/rate", bad)
         assert resp["statusCode"] == 403 and body(resp)["error"] == "This rating link is not valid."
-    assert feedback.for_day("2026-11-26") == {}
+    assert feedback.for_day("2026-11-26")["feedback"] == {}
     resp = req("POST", "/api/rate", good)
     assert resp["statusCode"] == 200 and body(resp) == {"day": "2026-11-26", "item": 0, "rating": "up", "title": "Story"}
-    assert feedback.for_day("2026-11-26") == {"0": "up"}
+    assert feedback.for_day("2026-11-26")["feedback"] == {"0": "up"}
     other = {"day": "2026-11-20", "item": 0, "rating": "up", "sig": feedback.sig("k" * 32, "2026-11-20", 0, "up")}
     assert req("POST", "/api/rate", other)["statusCode"] == 404
     assert req("POST", "/api/rate", good, content_type="text/plain")["statusCode"] == 415
@@ -275,7 +275,7 @@ def test_opening_a_rating_link_only_serves_the_page(aws, built):
     dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [item]})
     resp = req("GET", f"/rate/2026-11-26/0/up/{feedback.sig('k' * 32, '2026-11-26', 0, 'up')}")
     assert resp["statusCode"] == 200 and "<title>QuickRead" in text(resp)
-    assert feedback.for_day("2026-11-26") == {}
+    assert feedback.for_day("2026-11-26")["feedback"] == {}
 
 
 def test_follow_and_detach_preserve_digest(cookie):
@@ -330,3 +330,33 @@ def test_renewed_history_survives_unfollow(cookie):
     stories.action({**action, "action": "unfollow"}, "2026-05-02")
     d = body(req("GET", "/api/digests/2026-05-01", cookie=cookie))["digest"]
     assert d["items"][0]["earlier"][0]["day"] == day
+
+
+def test_reader_can_explain_and_clear_one_rating(cookie):
+    from quickread import feedback
+
+    day = "2026-11-26"
+    item = {"title": "Story", "url": "https://a.example/1", "summary": "ok", "reason": "digest explanation"}
+    dg.store(day, {"intro": "i", "items": [item, {**item, "url": "https://a.example/2"}]})
+    vote = {"day": day, "item": 1, "rating": "down"}
+    assert req("POST", "/api/feedback", {**vote, "reason": "too_shallow"}, cookie)["statusCode"] == 200
+    assert body(req("GET", "/api/digests", cookie=cookie))["latest"]["reasons"] == {"1": "too_shallow"}
+    assert req("POST", "/api/feedback", {**vote, "reason": "practical"}, cookie)["statusCode"] == 400
+    signed = {**vote, "sig": feedback.sig("k" * 32, day, 1, "down")}
+    assert req("POST", "/api/rate", signed)["statusCode"] == 200
+    assert body(req("GET", f"/api/digests/{day}", cookie=cookie))["reasons"] == {"1": "too_shallow"}
+    assert req("POST", "/api/feedback", {"day": day, "item": 1}, cookie)["statusCode"] == 400
+    assert req("POST", "/api/feedback", {**vote, "rating": None}, cookie)["statusCode"] == 204
+    latest = body(req("GET", "/api/digests", cookie=cookie))["latest"]
+    assert latest["feedback"] == latest["reasons"] == {}
+
+
+def test_learning_controls_require_owner_and_valid_commands(cookie):
+    assert req("GET", "/api/learning")["statusCode"] == 401
+    assert req("POST", "/api/learning", {"action": "resetAll"})["statusCode"] == 401
+    assert body(req("GET", "/api/learning", cookie=cookie))["mode"] == "shadow"
+    assert req("POST", "/api/learning", {"action": "mode", "mode": "unknown"}, cookie)["statusCode"] == 400
+    assert body(req("POST", "/api/learning", {"action": "pause", "paused": True}, cookie))["paused"]
+    assert req("POST", "/api/learning", {"action": "accept", "key": "made up", "percent": 99}, cookie)["statusCode"] == 400
+    assert req("POST", "/api/learning", {"action": "mode", "mode": "personalized", "revision": 0}, cookie)["statusCode"] == 400
+    assert body(req("GET", "/api/comparisons", cookie=cookie)) == []

@@ -66,6 +66,7 @@ def record(day, item, rating, channel, reason=None):
         "rating": rating,
         "channel": channel,
         "url": story["url"],
+        "story": story.get("story") or f"{day}#{item}",
         "title": story["title"],
         "topic": story.get("topic", ""),
         "fallback": bool(digest.get("fallback")),
@@ -99,12 +100,15 @@ def record(day, item, rating, channel, reason=None):
 
 
 def for_day(day):
-    """{"<item>": rating} for one digest day."""
+    """Ratings and optional reasons keyed by original digest item number."""
     resp = table().query(
         KeyConditionExpression="pk = :p AND begins_with(sk, :d)",
         ExpressionAttributeValues={":p": "FEEDBACK", ":d": f"{day}#"},
     )
-    return {str(int(i["item"])): i["rating"] for i in resp["Items"]}
+    return {
+        "feedback": {str(int(i["item"])): i["rating"] for i in resp["Items"]},
+        "reasons": {str(int(i["item"])): i["reason"] for i in resp["Items"] if "reason" in i},
+    }
 
 
 def ratings():

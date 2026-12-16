@@ -137,7 +137,9 @@ def test_run_emits_one_metrics_line(setup, capsys):
     [m] = lines
     assert m["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "QuickRead"
     names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
-    assert names == {"StoryTokens":"Count","StoryCostUsd":"None","StorySeconds":"Seconds","StoryErrors":"Count",
+    assert names == {"LearningSeconds":"Seconds","LearningCostUsd":"None","LearningMonthUsd":"None","LearningTokens":"Count",
+                     "LearningErrors":"Count","LearningLeaks":"Count","OriginalDiversity":"Count","BaselineDiversity":"Count",
+                     "PersonalizedDiversity":"Count","BlindWins":"Count","BlindDecisions":"Count","StoryTokens":"Count","StoryCostUsd":"None","StorySeconds":"Seconds","StoryErrors":"Count",
                      "Update":"Count","Correction":"Count","Conflicting reports":"Count","Collected": "Count", "AlreadySent": "Count", "Repeats": "Count", "Candidates": "Count",
                      "DigestItems": "Count", "FeedErrors": "Count", "DigestFallback": "Count", "MemoryErrors": "Count",
                      "AgentSeconds": "Seconds", "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count",
@@ -541,3 +543,26 @@ def test_comparison_outage_keeps_updated_article(setup, monkeypatch):
     daily.run("2026-11-24")
     [result] = dg.get("2026-11-24")["items"]
     assert "story" not in result and result["url"] == item["url"]
+
+
+def test_shadow_run_keeps_delivery_and_reports_learning_cost(setup, ledger_bucket, monkeypatch):
+    import boto3
+
+    runtime = daily.agents.invoke_runtime
+    monkeypatch.setenv("LEARNING_MODEL_ID", "gpt-6-luna")
+
+    def invoke(payload, session, timeout=900):
+        if payload["agent"] != "classify":
+            return runtime(payload, session, timeout)
+        assert payload["model"] == "gpt-6-luna"
+        assert len(payload["texts"]) == 3
+        return {"labels": json.dumps([["", "unknown"]] * 3), "usage": {"cost_usd": 0.02}}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", invoke)
+    assert daily.handler()["status"] == "sent"
+    assert len(sent_emails()) == 1
+    assert len(setup[0][0]["candidates"]) == 3
+    assert ledger_bucket("run")[0]["metrics"]["LearningErrors"] == 0
+    data = json.loads(boto3.client("s3").get_object(Bucket="ledger", Key="ledger/learning/latest.json")["Body"].read())
+    assert data["month"] == 0.02 and data["shadow"] == 1
+    assert data["history"][0]["leaks"] == 0
