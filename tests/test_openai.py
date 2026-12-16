@@ -114,7 +114,8 @@ def test_story_comparison_uses_selected_model_for_one_batch(api):
     default = agents.MODEL
     pair = {"id": 0, "before": ["Atlas enters preview."], "now": "Atlas is generally available."}
     answer = {"id": 0, "kind": "development", "prior": 0, "before": pair["before"][0], "now": pair["now"]}
-    api.getresponse.return_value.read.return_value = reply(calls=[("record_comparisons", json.dumps({"results": [answer]}))])
+    selected = {"id": 0, "kind": "development", "before": "B1", "now": "N1"}
+    api.getresponse.return_value.read.return_value = reply(calls=[("record_comparisons", json.dumps({"results": [selected]}))])
     llm = metering.Metered(None)
     assert stories.compare([pair], llm, "story-session", model=MODEL)["results"] == [answer]
     assert agents.MODEL == default

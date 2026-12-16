@@ -749,6 +749,7 @@ def replay_story_checks(monkeypatch, replies):
 
     class Runtime:
         def invoke_agent_runtime(self, **kw):
+            assert len(json.loads(kw["payload"])["comparisons"]) == 1
             before = len(llm.requests)
             answer = main.invoke(json.loads(kw["payload"]), SimpleNamespace(session_id=kw["runtimeSessionId"]))
             assert len(llm.requests) == before + 1
@@ -789,36 +790,25 @@ def test_deployed_story_checks(monkeypatch, reply, failure):
     assert rows[0][1] == 0 and failure in failures[0][1]
 
 
-@pytest.mark.parametrize("ids", [[0], [0, 0], [0, 2], [0, True]])
-def test_story_gate_rejects_partial_duplicate_or_unknown_ids(monkeypatch, ids):
-    cases = golden.load("stories")[2:4]
+@pytest.mark.parametrize("ids", [[1], [0, 0], [False]])
+def test_story_gate_rejects_duplicate_or_unknown_ids(monkeypatch, ids):
+    cases = golden.load("stories")[2:3]
     monkeypatch.setattr(golden, "load", lambda _: cases)
     reply = tool("record_comparisons", results=[{"id": i, "kind": "unrelated"} for i in ids])
     rows, failures = replay_story_checks(monkeypatch, [[reply]])
     assert rows[0][1] == rows[1][1] == 0
-    assert len(failures) == 2 and all("comparison ids" in why for _, why in failures)
+    assert "comparison ids" in failures[0][1]
 
 
-def test_one_tool_call_keeps_complete_evidence_for_each_id(monkeypatch):
-    cases = golden.load("stories")[20:22]
+def test_comparisons_isolate_reports_and_resolve_evidence(monkeypatch):
+    cases = golden.load("stories")[20:23]
     monkeypatch.setattr(golden, "load", lambda _: cases)
-    results = [
-        {
-            "id": 1,
-            "kind": "correction",
-            "prior": 0,
-            "before": "Lumen will open its clinic on Friday.",
-            "now": "Correction: Lumen will open its clinic on Thursday.",
-        },
-        {
-            "id": 0,
-            "kind": "development",
-            "prior": 1,
-            "before": "Northstar announced a depot in Riga.",
-            "now": "Northstar opened its Riga depot.",
-        },
+    replies = [
+        [tool("record_comparisons", results=[{"id": 0, "kind": "development", "before": "B2", "now": "N1"}])],
+        [tool("record_comparisons", results=[{"id": 1, "kind": "correction", "before": "B1", "now": "N1"}])],
+        [tool("record_comparisons", results=[{"id": 2, "kind": "development", "before": "B2", "now": "N2"}])],
     ]
-    rows, failures = replay_story_checks(monkeypatch, [[tool("record_comparisons", results=results)]])
+    rows, failures = replay_story_checks(monkeypatch, replies)
     assert rows[0][1] == rows[1][1] == 1 and not failures
 
 
@@ -835,11 +825,13 @@ def test_story_gate_keeps_empty_batches_and_invalid_evidence_out_of_scores(monke
     cases = golden.load("stories")[:21]
     monkeypatch.setattr(golden, "load", lambda _: cases)
     results = [
-        {"id": i, "kind": kind, "prior": j, "before": cases[i]["before"][j], "now": cases[i]["now"]}
-        for i, kind, j in [(18, "correction", 0), (19, "repeat", 0), (20, "development", 1)]
+        {"id": 18, "kind": "correction", "before": "B1", "now": "N1"},
+        {"id": 19, "kind": "repeat", "before": "B1", "now": "N1"},
+        {"id": 20, "kind": "development", "before": "B2", "now": "N1 N2"},
     ]
-    replies = [[tool("record_comparisons", results=[])] for _ in range(3)]
-    rows, failures = replay_story_checks(monkeypatch, replies + [[tool("record_comparisons", results=results)]])
+    replies = [[tool("record_comparisons", results=[])] for _ in range(18)]
+    replies.extend([tool("record_comparisons", results=[r])] for r in results)
+    rows, failures = replay_story_checks(monkeypatch, replies)
     assert rows[0][1] == rows[1][1] == 1 / 21
     assert sum("empty array" in why for _, why in failures) == 18
     assert [case for case, why in failures if "validation" in why] == ["story-019", "story-021"]

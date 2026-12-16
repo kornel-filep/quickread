@@ -688,8 +688,11 @@ def story_checks(llm):
     cases = golden.load("stories")
     failures = []
     right = repeats = dropped = unsupported = corrections = 0
-    for start in range(0, len(cases), 6):
-        batch = [{"id": i, "before": c["before"], "now": c["now"]} for i, c in enumerate(cases[start : start + 6], start)]
+    for start in range(0, len(cases), stories.BATCH_SIZE):
+        batch = [
+            {"id": i, "before": c["before"], "now": c["now"]}
+            for i, c in enumerate(cases[start : start + stories.BATCH_SIZE], start)
+        ]
         result = (
             invoke({"agent": "digest", "comparisons": batch}) if STACK else stories.compare(batch, llm, None, model=agents.MODEL)
         )

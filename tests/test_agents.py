@@ -631,11 +631,17 @@ def test_compare_requires_both_sources_and_unique_ids():
     def classify(rows):
         return stories.compare(pairs, FakeLLM([[tool("record_comparisons", results=rows)]]), "session")["results"]
 
-    assert classify([good]) == [good]
-    assert classify([{**good, "before": "Delayed because of costs."}]) == []
-    assert classify([{**good, "now": "July"}]) == []
-    assert classify([good, good]) == []
-    assert classify([{**good, "prior": -1}]) == []
+    selected = {"id": 0, "kind": "development", "before": "B1", "now": "N1"}
+    assert classify([selected]) == [good]
+    assert classify([{**selected, "before": "B2"}]) == []
+    assert classify([{**selected, "now": "B1"}]) == []
+    assert classify([{**selected, "before": []}]) == []
+    assert classify([{**selected, "prior": 1}]) == []
+    assert classify([selected, selected]) == []
+    assert stories.validated([{**good, "before": "Delayed because of costs."}], {0: pairs[0]}) == []
+    assert stories.validated([{**good, "now": "July"}], {0: pairs[0]}) == []
+    assert stories.validated([good, good], {0: pairs[0]}) is None
+    assert stories.validated([{**good, "prior": -1}], {0: pairs[0]}) == []
 
 
 def test_incomplete_quotes_cannot_reverse_a_claim():
@@ -643,7 +649,7 @@ def test_incomplete_quotes_cannot_reverse_a_claim():
 
     pair = {"id": 0, "before": ["Atlas is in preview."], "now": "Atlas is not ready for general use."}
     result = {"id": 0, "prior": 0, "kind": "development", "before": pair["before"][0], "now": "ready for general use."}
-    assert stories.compare([pair], FakeLLM([[tool("record_comparisons", results=[result])]]), "session")["results"] == []
+    assert stories.validated([result], {0: pair}) == []
 
 
 def test_unrelated_correction_marker_does_not_prove_a_correction():
@@ -655,7 +661,7 @@ def test_unrelated_correction_marker_does_not_prove_a_correction():
         "now": "Atlas opens on Monday. Correction: Our phone number was wrong.",
     }
     answer = {"id": 0, "kind": "correction", "prior": 0, "before": pair["before"][0], "now": "Atlas opens on Monday."}
-    assert stories.compare([pair], FakeLLM([[tool("record_comparisons", results=[answer])]]), "session")["results"] == []
+    assert stories.validated([answer], {0: pair}) == []
 
 
 def test_digest_rejects_copied_host_error_even_when_path_matches():
