@@ -266,17 +266,17 @@ def test_short_digest_is_sent_back_until_the_last_try():  # docs/bugs/digest-too
 
 
 def test_too_many_picks_are_sent_back_with_the_count_and_cut_on_the_last_try():  # docs/bugs/digest-over-limit-picks
-    many = [{**CANDS[0], "url": f"https://a.example/{i}", "title": f"Rust 2.{i}"} for i in range(20)]
-    llm = FakeLLM([[tool("submit_digest", **picks(16))], [tool("submit_digest", **picks(15))], [text("ok")]])
+    many = [{**CANDS[0], "url": f"https://a.example/{i}", "title": f"Rust 2.{i}"} for i in range(30)]
+    llm = FakeLLM([[tool("submit_digest", **picks(26))], [tool("submit_digest", **picks(25))], [text("ok")]])
     out = agents.run_digest_agent(many, TOPICS, llm)
-    assert len(out["digest"]["items"]) == 15
+    assert len(out["digest"]["items"]) == 25
     told = result_text(llm.requests[1]["messages"][-1]["content"][0])
-    assert "16 picks: the digest takes at most 15, so drop the 1 weakest and submit again" in told
+    assert "26 picks: the digest takes at most 25, so drop the 1 weakest and submit again" in told
     assert ledger.codes(out["attempts"][0]) == ["too_many"]
 
-    out = agents.run_digest_agent(many, TOPICS, FakeLLM([[tool("submit_digest", **picks(16))]] * 3 + [[text("ok")]]))
-    assert "error" not in out and len(out["attempts"]) == 3  # the last try keeps the first 15, not the keyword fallback
-    assert [i["url"] for i in out["digest"]["items"]] == [f"https://a.example/{i}" for i in range(15)]
+    out = agents.run_digest_agent(many, TOPICS, FakeLLM([[tool("submit_digest", **picks(26))]] * 3 + [[text("ok")]]))
+    assert "error" not in out and len(out["attempts"]) == 3  # the last try keeps the first 25, not the keyword fallback
+    assert [i["url"] for i in out["digest"]["items"]] == [f"https://a.example/{i}" for i in range(25)]
 
 
 def test_read_article_only_reads_candidates(monkeypatch):
@@ -464,6 +464,7 @@ def test_ungrounded_summary_is_sent_back(guardrail):
     out = agents.run_digest_agent(CANDS, TOPICS, llm)
     msg = result_text(llm.requests[1]["messages"][-1]["content"][0])
     assert "item 0: summary is not supported by the article text (grounding score 0.31)" in msg
+    assert "rewrite" in msg and "another relevant candidate" in msg
     assert out["digest"]["items"][0]["summary"] == "Shipped." and out["ungrounded"] == 1
 
 
@@ -620,3 +621,75 @@ def test_prompt_overrides_change_only_this_process_prompts(monkeypatch):  # spec
 
     with pytest.raises(ValueError, match="unknown agent"):
         agents.use_prompts({"judge": "x"})
+
+
+def test_compare_requires_both_sources_and_unique_ids():
+    from quickread import stories
+
+    pairs = [{"id": 0, "before": ["Preview starts in May."], "now": "Preview starts in June."}]
+    good = {"id": 0, "prior": 0, "kind": "development", "before": "Preview starts in May.", "now": "Preview starts in June."}
+
+    def classify(rows):
+        return stories.compare(pairs, FakeLLM([[tool("record_comparisons", results=rows)]]), "session")["results"]
+
+    selected = {"id": 0, "kind": "development", "before": "B1", "now": "N1"}
+    assert classify([selected]) == [good]
+    assert classify([{**selected, "before": "B2"}]) == []
+    assert classify([{**selected, "now": "B1"}]) == []
+    assert classify([{**selected, "before": []}]) == []
+    assert classify([{**selected, "prior": 1}]) == []
+    assert classify([selected, selected]) == []
+    assert stories.validated([{**good, "before": "Delayed because of costs."}], {0: pairs[0]}) == []
+    assert stories.validated([{**good, "now": "July"}], {0: pairs[0]}) == []
+    assert stories.validated([good, good], {0: pairs[0]}) is None
+    assert stories.validated([{**good, "prior": -1}], {0: pairs[0]}) == []
+
+
+def test_incomplete_quotes_cannot_reverse_a_claim():
+    from quickread import stories
+
+    pair = {"id": 0, "before": ["Atlas is in preview."], "now": "Atlas is not ready for general use."}
+    result = {"id": 0, "prior": 0, "kind": "development", "before": pair["before"][0], "now": "ready for general use."}
+    assert stories.validated([result], {0: pair}) == []
+
+
+def test_unrelated_correction_marker_does_not_prove_a_correction():
+    from quickread import stories
+
+    pair = {
+        "id": 0,
+        "before": ["Atlas opens on Friday."],
+        "now": "Atlas opens on Monday. Correction: Our phone number was wrong.",
+    }
+    answer = {"id": 0, "kind": "correction", "prior": 0, "before": pair["before"][0], "now": "Atlas opens on Monday."}
+    assert stories.validated([answer], {0: pair}) == []
+
+
+def test_digest_rejects_copied_host_error_even_when_path_matches():
+    host = "abcdefghijklmnop" * 2
+    candidates = [{**CANDS[0], "url": f"https://{host}.example/{i}"} for i in range(10)]
+    submission = picks(10)
+    for item, candidate in zip(submission["items"], candidates, strict=True):
+        item["url"] = candidate["url"]
+    submission["items"][8]["url"] = f"https://{host}{host[:16]}.example/8"
+    out = agents.run_digest_agent(candidates, TOPICS, FakeLLM([[tool("submit_digest", **submission)]] * 3))
+    assert out["digest"] is None
+    assert out["attempts"] == [["item 8: url is not one of the candidates"]] * 3
+
+
+@pytest.mark.parametrize("lead, support", [(6, 4), (4, 6)])
+def test_digest_retry_identifies_the_supporting_link_that_duplicates_a_pick(lead, support):
+    candidates = [{**CANDS[0], "url": f"https://a.example/{i}"} for i in range(20)]
+    bad = picks(12)
+    for item, index in zip(bad["items"], [0, 1, 2, 3, 6, 7, 8, 10, 12, 9, 18, 19], strict=True):
+        item["url"] = candidates[index]["url"]
+    bad["items"][4]["supporting"] = [candidates[8]["url"]]
+    if lead == 4:
+        bad["items"][4], bad["items"][6] = bad["items"][6], bad["items"][4]
+    corrected = {"intro": "Today", "items": [it for i, it in enumerate(bad["items"]) if i != lead]}
+    llm = FakeLLM([[tool("submit_digest", **bad)], [tool("submit_digest", **corrected)], [text("ok")]])
+    out = agents.run_digest_agent(candidates, TOPICS, llm)
+    error = result_text(llm.requests[1]["messages"][-1]["content"][0])
+    assert f"primary URL of item {lead}" in error and f"supporting links of item {support}" in error
+    assert len(out["digest"]["items"]) == 11
+    assert [it["supporting"] for it in out["digest"]["items"] if "supporting" in it] == [[candidates[8]["url"]]]

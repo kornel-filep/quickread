@@ -5,7 +5,7 @@ import json
 
 import boto3
 import pytest
-from conftest import FakeAgentCore, FakeBedrock as FakeEmbedder, FakeOptimizer
+from conftest import FakeAgentCore, FakeBedrock as FakeEmbedder, FakeLLM, FakeOptimizer, text, tool
 from moto import mock_aws
 
 from evals import golden, live
@@ -116,6 +116,8 @@ class FakeBedrock:
 
     def converse(self, **kw):
         self.calls += 1
+        if "system" in kw and kw["system"][0]["text"].startswith("Compare each news"):
+            return _tool("record_comparisons", {"results": []})
         if "toolChoice" in kw.get("toolConfig", {}):  # the judge
             items = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
             verdicts = [{"i": it["i"], "supported": True, "facts_kept": len(it["key_facts"]), "why": ""} for it in items]
@@ -708,3 +710,128 @@ def test_stack_story_memory_empties_the_index_then_stores_just_the_case_stories(
 
 def test_stack_report_names_its_target(monkeypatch):
     assert live.report([], [], "t", True, target=STACK["runtime_arn"])["target"] == STACK["runtime_arn"]
+
+
+def test_story_evals_detect_false_suppression_and_unsupported_corrections(monkeypatch):
+    cases = golden.load("stories")
+
+    def answers(batch, *_, model):
+        assert model == agents.MODEL
+        return {
+            "results": [
+                {
+                    "id": p["id"],
+                    "kind": "repeat" if p["id"] == 0 else "correction",
+                    "prior": 0,
+                    "before": p["before"][0],
+                    "now": p["now"],
+                }
+                for p in batch
+            ]
+        }
+
+    monkeypatch.setattr(live.stories, "compare", answers)
+    rows, failures = live.story_checks(None)
+    scores = {name: value for name, value, *_ in rows}
+    assert len(cases) >= 20 and failures
+    assert scores["story false repeats"] == 1 and scores["story unsupported corrections"] > 0
+
+
+def replay_story_checks(monkeypatch, replies):
+    from types import SimpleNamespace
+
+    import main
+
+    monkeypatch.setattr(live, "STACK", STACK)
+    monkeypatch.setattr(agents, "CACHE", True)
+    llm = FakeLLM(replies)
+    monkeypatch.setattr(agents, "client", lambda: llm)
+
+    class Runtime:
+        def invoke_agent_runtime(self, **kw):
+            assert len(json.loads(kw["payload"])["comparisons"]) == 1
+            before = len(llm.requests)
+            answer = main.invoke(json.loads(kw["payload"]), SimpleNamespace(session_id=kw["runtimeSessionId"]))
+            assert len(llm.requests) == before + 1
+            return {"response": io.BytesIO(json.dumps(answer).encode())}
+
+    live._runtime.append(Runtime())
+    scores = live.story_checks(None)
+    assert len(llm.requests) == len(replies)
+    for request in llm.requests:
+        assert request["toolConfig"]["toolChoice"] == {"tool": {"name": "record_comparisons"}}
+    return scores
+
+
+@pytest.mark.parametrize(
+    ("reply", "failure"),
+    [
+        ([tool("record_comparisons", results=[{"id": 0, "kind": "unrelated"}])], "got unrelated"),
+        (
+            [
+                tool(
+                    "record_comparisons",
+                    results=[{"id": 0, "kind": "development", "prior": 0, "before": "Invented.", "now": "Invented."}],
+                )
+            ],
+            "validation",
+        ),
+        ([text("[]")], "tool"),
+        ([text('[{"id":0,"kind":"unrelated"}]')], "tool"),
+        ([tool("wrong", results=[{"id": 0, "kind": "unrelated"}])], "tool"),
+        ([tool("record_comparisons")], "results"),
+        ([tool("record_comparisons"), tool("record_comparisons", _id="t2")], "tool"),
+    ],
+)
+def test_deployed_story_checks(monkeypatch, reply, failure):
+    case = next(c for c in golden.load("stories") if c["id"] == "story-021")
+    monkeypatch.setattr(golden, "load", lambda _: [case])
+    rows, failures = replay_story_checks(monkeypatch, [reply])
+    assert rows[0][1] == 0 and failure in failures[0][1]
+
+
+@pytest.mark.parametrize("ids", [[1], [0, 0], [False]])
+def test_story_gate_rejects_duplicate_or_unknown_ids(monkeypatch, ids):
+    cases = golden.load("stories")[2:3]
+    monkeypatch.setattr(golden, "load", lambda _: cases)
+    reply = tool("record_comparisons", results=[{"id": i, "kind": "unrelated"} for i in ids])
+    rows, failures = replay_story_checks(monkeypatch, [[reply]])
+    assert rows[0][1] == rows[1][1] == 0
+    assert "comparison ids" in failures[0][1]
+
+
+def test_comparisons_isolate_reports_and_resolve_evidence(monkeypatch):
+    cases = golden.load("stories")[20:23]
+    monkeypatch.setattr(golden, "load", lambda _: cases)
+    replies = [
+        [tool("record_comparisons", results=[{"id": 0, "kind": "development", "before": "B2", "now": "N1"}])],
+        [tool("record_comparisons", results=[{"id": 1, "kind": "correction", "before": "B1", "now": "N1"}])],
+        [tool("record_comparisons", results=[{"id": 2, "kind": "development", "before": "B2", "now": "N2"}])],
+    ]
+    rows, failures = replay_story_checks(monkeypatch, replies)
+    assert rows[0][1] == rows[1][1] == 1 and not failures
+
+
+def test_story_runtime_error_is_reported_without_private_details(monkeypatch):
+    monkeypatch.setattr(live, "STACK", STACK)
+    live._runtime.append(FakeRuntime({"error": "private details"}))
+    rows, failures = live.story_checks(None)
+    assert rows[0][1] == rows[1][1] == 0
+    assert all("runtime error" in why and "private" not in why for _, why in failures)
+
+
+def test_story_gate_keeps_empty_batches_and_invalid_evidence_out_of_scores(monkeypatch):
+    # Run 49629115565 returned three empty arrays and a fenced final batch.
+    cases = golden.load("stories")[:21]
+    monkeypatch.setattr(golden, "load", lambda _: cases)
+    results = [
+        {"id": 18, "kind": "correction", "before": "B1", "now": "N1"},
+        {"id": 19, "kind": "repeat", "before": "B1", "now": "N1"},
+        {"id": 20, "kind": "development", "before": "B2", "now": "N1 N2"},
+    ]
+    replies = [[tool("record_comparisons", results=[])] for _ in range(18)]
+    replies.extend([tool("record_comparisons", results=[r])] for r in results)
+    rows, failures = replay_story_checks(monkeypatch, replies)
+    assert rows[0][1] == rows[1][1] == 1 / 21
+    assert sum("empty array" in why for _, why in failures) == 18
+    assert [case for case, why in failures if "validation" in why] == ["story-019", "story-021"]

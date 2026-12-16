@@ -58,7 +58,7 @@ import boto3  # noqa: E402
 from botocore.config import Config  # noqa: E402
 
 from evals import agentcore, articles as article_server, golden, optimize  # noqa: E402
-from quickread import agents, claude, collect, guard, judge, memory, metering, openai, podcast, rank, topics as store  # noqa: E402
+from quickread import agents, claude, collect, guard, judge, memory, metering, openai, podcast, rank, stories, topics as store  # noqa: E402
 from quickread.collect import url_hash  # noqa: E402
 
 NAMESPACE = "QuickRead/Evals"
@@ -684,12 +684,51 @@ def summaries_section(llm):
     ], failures
 
 
+def story_checks(llm):
+    cases = golden.load("stories")
+    failures = []
+    right = repeats = dropped = unsupported = corrections = 0
+    for start in range(0, len(cases), stories.BATCH_SIZE):
+        batch = [
+            {"id": i, "before": c["before"], "now": c["now"]}
+            for i, c in enumerate(cases[start : start + stories.BATCH_SIZE], start)
+        ]
+        result = (
+            invoke({"agent": "digest", "comparisons": batch}) if STACK else stories.compare(batch, llm, None, model=agents.MODEL)
+        )
+        answers = {r["id"]: r for r in result.get("results", [])}
+        missing = "runtime error" if "error" in result else result.get("status", "missing or failed validation")
+        for pair in batch:
+            i = pair["id"]
+            c = cases[i]
+            r = answers.get(i, {})
+            kind = r.get("kind")
+            ok = kind == c["kind"] and r.get("prior") == c.get("prior") and c.get("evidence", "") in r.get("now", "")
+            right += ok
+            repeats += kind is not None and (kind == "repeat") == (c["kind"] == "repeat")
+            dropped += kind == "repeat" and c["kind"] != "repeat"
+            unsupported += kind in ("development", "conflict") and not ok
+            corrections += kind == "correction" and not ok
+            if not ok:
+                reason = f"got {kind} with prior {r.get('prior')}" if r else missing
+                failures.append((c["id"], f"expected {c['kind']}, {reason}"))
+    return [
+        ("story association", right / len(cases), ">=", 0.95, ""),
+        ("story repeat accuracy", repeats / len(cases), ">=", 0.90, ""),
+        ("story false repeats", dropped, "==", 0, ""),
+        ("story unsupported changes", unsupported, "==", 0, ""),
+        ("story unsupported corrections", corrections, "==", 0, ""),
+    ], failures
+
+
 def dedup_section(llm):
     dd, failures = dedup_run(llm)
+    checks, problems = story_checks(llm)
     return [
+        *checks,
         ("dedup accuracy", dd["accuracy"], ">=", 0.90, ""),
         ("dedup wrongly dropped stories", dd["dropped"], "==", 0, ""),
-    ], failures
+    ], failures + problems
 
 
 def recall_section(llm):

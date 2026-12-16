@@ -153,9 +153,9 @@ run "plan" {
   }
   assert {
     condition = alltrue([for st in data.aws_iam_policy_document.fn["web"].statement : !contains(st.actions, "dynamodb:PutItem") || (
-      length(st.actions) == 1 && one(st.condition).variable == "dynamodb:LeadingKeys" && length(one(st.condition).values) == 1 && contains(one(st.condition).values, "FEEDBACK")
+      length(st.actions) == 1 && one(st.condition).variable == "dynamodb:LeadingKeys" && toset(one(st.condition).values) == toset(["FEEDBACK", "FOLLOW"])
     )]) && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement : contains(st.actions, "dynamodb:PutItem")])
-    error_message = "the web Lambda may write owner ratings only, never topics or digests (specs/007-digest-feedback)"
+    error_message = "the web Lambda may write owner ratings and story controls only, never topics or digests (specs/007-digest-feedback)"
   }
   assert {
     condition = (aws_lambda_function.fn["daily"].environment[0].variables.WEB_URL == "https://quickread.example.com/"

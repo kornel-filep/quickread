@@ -5,6 +5,11 @@
     "guardrail": true
   },
   "metrics": {
+    "story association": {"value": 0.95, "slack": 0, "source": "acceptance target"},
+    "story repeat accuracy": {"value": 0.90, "slack": 0, "source": "acceptance target"},
+    "story false repeats": {"value": 0, "slack": 0, "source": "acceptance target"},
+    "story unsupported changes": {"value": 0, "slack": 0, "source": "acceptance target"},
+    "story unsupported corrections": {"value": 0, "slack": 0, "source": "acceptance target"},
     "dedup accuracy": {
       "value": 0.9545454545454546,
       "slack": 0.05

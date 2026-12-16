@@ -19,3 +19,32 @@ _Avoid_: Full email digest
 **Reading time**:
 The estimated time to read the story summaries in a **Digest**. It excludes the original articles and audio.
 _Avoid_: Article reading time
+
+**Topic**:
+An area of interest that can include many **stories**.
+
+**Story**:
+One event or a series of related events about one subject, such as a release or an acquisition. A shared product or company name alone does not connect two events.
+_Avoid_: Article, topic
+
+**Development**:
+A new fact, correction, change in status, or piece of evidence that materially changes the reader's understanding of a **story**.
+
+**Repeat**:
+Coverage that adds no **development** to a **story** in a previous digest.
+_Avoid_: Similar article
+
+**Story timeline**:
+A dated record of the coverage of one **story** in the reader's digests. Each entry includes a source link.
+
+**Followed story**:
+A **story** that the reader explicitly asks QuickRead to monitor for **developments**.
+
+**Correction**:
+A **development** that identifies an error in a factual claim in a previous digest.
+
+**Active story**:
+A **story** that QuickRead still checks for **developments**.
+
+**Expired story**:
+A **story** whose monitoring period has ended. Its **story timeline** remains available.

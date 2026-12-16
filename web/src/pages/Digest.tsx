@@ -6,6 +6,7 @@ import { api, SignedOut, SignedOutContext, useData, type Digest, type Item, type
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { StoryControls } from "@/pages/Following"
 import { Skeleton } from "@/components/ui/skeleton"
 
 type One = { day: string; digest: Digest; feedback?: Ratings }
@@ -81,7 +82,7 @@ export default function DigestPage({ archive, day, go }: { archive: HTMLDivEleme
             const key = `${shown.day}#${i}`
             const rating = key in rated ? rated[key] : shown.feedback?.[String(i)]
             return (
-              <ItemCard key={key} item={item} n={i + 1} lead={lead} rating={rating}
+              <ItemCard key={key} day={shown.day} item={item} n={i + 1} lead={lead} rating={rating}
                 onRate={(r) => r !== rating && rate(shown.day, i, r, rating)} />
             )
           }}
@@ -173,11 +174,11 @@ function Player({ url, stories }: { url: string; stories?: string[] }) {
   )
 }
 
-type CardProps = { item: Item; n: number; lead?: boolean; rating?: Rating; onRate: (r: Rating) => void }
+type CardProps = { day: string; item: Item; n: number; lead?: boolean; rating?: Rating; onRate: (r: Rating) => void }
 
 // The story's picture (specs/012-article-pictures): a banner on the first story, a thumbnail beside the title on
 // the others, nothing when there is none or it fails to load. Decorative, so empty alt text.
-function ItemCard({ item, n, lead, rating, onRate }: CardProps) {
+function ItemCard({ day, item, n, lead, rating, onRate }: CardProps) {
   const [broken, setBroken] = useState(false)
   const picture = item.image && !broken && (
     <img
@@ -202,6 +203,7 @@ function ItemCard({ item, n, lead, rating, onRate }: CardProps) {
           ) : item.title}
         </h2>
         <p className={lead ? "mt-3 max-w-prose lg:text-lg" : "mt-2 max-lg:clear-both"}>{item.summary}</p>
+        <StoryControls item={item} day={day} index={n - 1} />
         <div className="clear-both flex items-start justify-between gap-2 pt-2">
           <details className="min-w-0">
             <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1 text-sm font-semibold [&::-webkit-details-marker]:hidden in-open:[&>svg]:rotate-180">

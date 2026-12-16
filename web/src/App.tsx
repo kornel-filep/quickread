@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { TabsBtn, TabsProvider } from "@/components/ui/tab"
 import Chat, { type Line } from "@/pages/Chat"
 import DigestPage from "@/pages/Digest"
+import Following from "@/pages/Following"
 import Login from "@/pages/Login"
 import Rate, { parseRateLink } from "@/pages/Rate"
 import Topics from "@/pages/Topics"
@@ -28,6 +29,7 @@ function usePath() {
 
 const TABS = [
   { value: "digest", path: "/", label: "Digest" },
+  { value: "following", path: "/following", label: "Following" },
   { value: "topics", path: "/topics", label: "Topics" },
   { value: "chat", path: "/chat", label: "Chat" },
 ]
@@ -58,8 +60,8 @@ export default function App() {
   }
 
   const day = path.match(/^\/digest\/(\d{4}-\d{2}-\d{2})$/)?.[1]
-  const tab = path === "/topics" ? "topics" : path === "/chat" ? "chat" : "digest"
-  const known = path === "/" || path === "/topics" || path === "/chat" || day
+  const tab = path === "/following" ? "following" : path === "/topics" ? "topics" : path === "/chat" ? "chat" : "digest"
+  const known = path === "/following" || path === "/" || path === "/topics" || path === "/chat" || day
 
   return (
     <SignedOutContext.Provider value={signedOut}>
@@ -102,6 +104,7 @@ export default function App() {
         </div>
       </header>
       <main className={tab === "digest" ? "px-4 py-4 lg:px-[2.5%]" : "mx-auto max-w-3xl px-4 py-6"}>
+        {tab === "following" && <Following />}
         {tab === "topics" && <Topics go={go} />}
         {tab === "chat" && <Chat lines={chat} setLines={setChat} />}
         {tab === "digest" && known && <DigestPage archive={archive} day={day} go={go} />}

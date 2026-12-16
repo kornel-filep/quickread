@@ -94,3 +94,22 @@ def test_redirects_are_checked():
     req = urllib.request.Request("https://example.com/")
     with pytest.raises(ValueError):
         handler.redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/")
+
+
+def test_recent_revision_survives_old_publication_date(monkeypatch):
+    atom = f"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Rust correction</title>
+    <link href="https://eval.example/a"/><published>2020-01-01T00:00:00Z</published>
+    <updated>{NOW.isoformat()}</updated></entry></feed>"""
+    monkeypatch.setattr(collect, "fetch", lambda *args: atom.encode())
+    items, errors = collect.collect(["https://eval.example/feed"], now=NOW)
+    assert not errors and items[0]["url"] == "https://eval.example/a"
+
+
+def test_old_feed_entry_can_revise_an_active_story(monkeypatch):
+    known = "https://eval.example/a"
+    atom = f"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Rust correction</title>
+    <link href="{known}"/><published>2020-01-01T00:00:00Z</published></entry>
+    <entry><title>Unrelated</title><link href="https://eval.example/b"/><published>2020-01-01T00:00:00Z</published></entry></feed>"""
+    monkeypatch.setattr(collect, "fetch", lambda *args: atom.encode())
+    items, errors = collect.collect(["https://eval.example/feed"], now=NOW, covered={known})
+    assert not errors and [it["url"] for it in items] == [known]

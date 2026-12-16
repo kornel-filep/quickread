@@ -81,3 +81,10 @@ def test_cli_fails_without_a_report_and_writes_a_baseline(tmp_path, capsys):
     out = tmp_path / "g.json"
     assert gate.main([str(path), "--baseline", str(base), "--out", str(out)]) == 0
     assert json.loads(out.read_text())["passed"]
+
+
+def test_story_thresholds_block_false_repeats_and_unsupported_claims():
+    baseline = json.loads(gate.BASELINE.read_text())
+    for name in ("story false repeats", "story unsupported corrections", "story unsupported changes"):
+        r = report(extra=[{"name": name, "value": 1, "op": "==", "bar": 0}])
+        assert gate.gate(r, baseline)[2]["metrics"][-1]["verdict"] == "regressed"

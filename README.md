@@ -39,9 +39,12 @@ owner, and the `quickread` CloudWatch dashboard shows it all. A 100-case synthet
 ([`evals/golden/`](evals/golden/)) scores topic picking, ranking, non-interest filtering and summary faithfulness.
 
 Semantic memory (spec: [`specs/007-semantic-memory`](specs/007-semantic-memory/spec.md)): every sent story is embedded
-with Amazon Titan Text Embeddings V2 and stored in Amazon S3 Vectors. The daily run skips candidates that tell a story
-sent in the last 30 days (even under a new link and headline), and the web chat answers "what happened with X this
-week?" from the stories it finds. Golden dedup pairs and recall questions score both live.
+with Amazon Titan Text Embeddings V2 and stored in Amazon S3 Vectors. QuickRead uses similar reports to find earlier coverage.
+The digest compares the source text before it omits a repeat or explains a change.
+The web reader shows earlier coverage and corrections. Select **Follow** to check the configured feeds
+for updates. A story stays active for 90 days from first coverage. You can renew a follow for 90 days.
+Explicit exclusions pause monitoring. The digest includes up to 25 items. The **Following** view shows
+additional updates. Chat can still search previous digests.
 
 Owner feedback (spec: [`specs/007-digest-feedback`](specs/007-digest-feedback/spec.md)): every story in the email and
 the web view has 👍/👎. Email links are signed, so rating needs no sign-in. Ratings are stored in DynamoDB, counted in

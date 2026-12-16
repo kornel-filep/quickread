@@ -1,0 +1,24 @@
+{"id":"story-001","before":["Atlas will ship in May."],"now":"Atlas shipped today in May.","kind":"development","prior":0}
+{"id":"story-002","before":["Mica acquired Blue."],"now":"Blue was acquired by Mica.","kind":"repeat","prior":0}
+{"id":"story-003","before":["Mica acquired Blue."],"now":"Mica acquired Orange.","kind":"unrelated"}
+{"id":"story-004","evidence":"Monday","before":["Atlas ships on Friday."],"now":"Correction: Atlas ships on Monday. We gave the wrong date.","kind":"correction","prior":0}
+{"id":"story-005","before":["The port authority says Pier Six reopened."],"now":"The union disputes the report that Pier Six reopened.","kind":"conflict","prior":0}
+{"id":"story-006","before":["Rust 1.96 is out."],"now":"Rust 1.97 is out.","kind":"unrelated"}
+{"id":"story-007","before":["Rust 1.96 is out."],"now":"A regression was found in Rust 1.96.","kind":"development","prior":0}
+{"id":"story-008","before":["Atlas launched in Spain."],"now":"Opinion: the launch of Atlas in Spain was wonderful.","kind":"repeat","prior":0}
+{"id":"story-009","before":["Mica announced the Blue acquisition.","Mica launched a new phone."],"now":"Regulators approved the Blue acquisition by Mica.","kind":"development","prior":0}
+{"id":"story-010","before":["Cedar reached orbit."],"now":"Cedar successfully entered orbit.","kind":"repeat","prior":0}
+{"id":"story-011","before":["Delta preview opens in July.","Cedar preview opens in June."],"now":"Cedar preview has been postponed until September.","kind":"development","prior":1}
+{"id":"story-012","evidence":"2 percent","before":["Atlas cut prices by 20 percent."],"now":"Correction: Atlas cut prices by 2 percent, not 20 percent.","kind":"correction","prior":0}
+{"id":"story-013","before":["Mica says its chip runs twice as fast."],"now":"Independent tests measured a 10 percent gain for the Mica chip.","kind":"development","prior":0}
+{"id":"story-014","before":["Blue opened a factory in Rome."],"now":"Blue opened a factory in Madrid.","kind":"unrelated"}
+{"id":"story-015","before":["The Cedar probe launched on Tuesday."],"now":"Tuesday saw the launch of the Cedar probe.","kind":"repeat","prior":0}
+{"id":"story-016","before":["The Atlas price is 30 euros."],"now":"The Atlas price has been reduced to 20 euros.","kind":"development","prior":0}
+{"id":"story-017","before":["The regulator denies approving Project Iris."],"now":"The company insists the regulator approved Project Iris.","kind":"conflict","prior":0}
+{"id":"story-018","before":["Delta preview is open.","Delta announced a future preview."],"now":"Delta has opened its preview.","kind":"repeat","prior":0}
+{"id":"story-019","before":["Cedar released a database."],"now":"Cedar released a calendar.","kind":"unrelated"}
+{"id":"story-020","before":["Atlas launches on Tuesday."],"now":"Atlas launches on Tuesday.","kind":"repeat","prior":0}
+{"id":"story-021","before":["Northstar opened a depot in Oslo.","Northstar announced a depot in Riga."],"now":"Northstar opened its Riga depot. The company also operates in Oslo.","kind":"development","prior":1,"evidence":"Riga"}
+{"id":"story-022","before":["Lumen will open its clinic on Friday.","Lumen opened a lab on Friday."],"now":"Correction: Lumen will open its clinic on Thursday. Our earlier date was wrong.","kind":"correction","prior":0,"evidence":"Thursday"}
+{"id":"story-023","before":["Pine reviewed the initial proposal. Pine expects the bridge to open in April.","Pine approved a rail tunnel."],"now":"The council met on Monday. Work on the Pine bridge is complete and it opened today.","kind":"development","prior":0,"evidence":"bridge"}
+{"id":"story-024","before":["The Finch rollout is complete.","Finch began rolling out to customers."],"now":"All customers have received Finch.","kind":"repeat","prior":0}

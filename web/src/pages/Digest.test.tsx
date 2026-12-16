@@ -154,3 +154,32 @@ test("filtering updates reading time and keeps the original rating index and aud
   await userEvent.click(screen.getByRole("button", { name: "All" }))
   expect(screen.getAllByRole("listitem")).toHaveLength(2)
 })
+
+test("follows a development by original position and opens Following", async () => {
+  const update = item(2, { change: "Preview is now available", story: "2026-11-25#0", earlier: [{ ...item(3), day: days[1], corrected: days[0], correction_url: item(2).url }] })
+  const calls = mockApi({
+    "GET digests": { body: { days, latest: { day: days[0], digest: { items: [item(1), update] } } } },
+    "POST stories": { body: { following: true } },
+    "GET following": { body: { items: [{ ...update, day: days[0], item: 1, following: true, until: "2027-02-23" }] } },
+  })
+  render(<App />)
+  await userEvent.click(await screen.findByText("Earlier coverage"))
+  expect(screen.getByText(/Summary 3/)).toBeVisible()
+  expect(screen.getByRole("link", { name: /Corrected on/ })).toHaveAttribute("href", item(2).url)
+  await userEvent.click(screen.getAllByRole("button", { name: "Follow" })[1])
+  expect(calls.at(-1)?.body).toEqual({ day: days[0], item: 1, action: "follow" })
+  await userEvent.click(screen.getByRole("tab", { name: "Following" }))
+  expect(await screen.findByText(/2027-02-23/)).toBeVisible()
+  expect(screen.getByText("Unfollow")).toBeVisible()
+})
+
+test("renewing an expired follow shows the new date", async () => {
+  at("/following")
+  mockApi({
+    "GET following": { body: { items: [{ ...item(1), day: days[0], item: 0, following: true, expired: true, until: "2027-02-24" }] } },
+    "POST stories": { body: { following: true, until: "2027-05-25" } },
+  })
+  render(<App />)
+  await userEvent.click(await screen.findByText(/Renew for 90 days/))
+  expect(await screen.findByText(/Expires 2027-05-25/)).toBeVisible()
+})

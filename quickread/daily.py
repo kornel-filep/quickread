@@ -5,8 +5,6 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from quickread import (
     agents,
@@ -20,16 +18,15 @@ from quickread import (
     obs,
     podcast,
     rank,
+    stories,
     topics as store,
     web,
 )
+from quickread.digest import today
+from quickread.obs import agent_usage
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
-
-
-def today():
-    return datetime.now(ZoneInfo(os.environ.get("TIMEZONE", "Europe/Budapest"))).date().isoformat()
 
 
 def rating_links(day):
@@ -43,22 +40,6 @@ def rating_links(day):
 
 
 PODCAST_START_SECONDS, PODCAST_TIMEOUT = 240, 240  # with Polly's 360 s wait, the run stays under the 900 s timeout
-
-
-USAGE = {"InputTokens": ("in", "cache_read", "cache_write"), "CacheReadTokens": ("cache_read",),
-         "CacheWriteTokens": ("cache_write",), "OutputTokens": ("out",)}  # fmt: skip
-
-
-def agent_usage(agent, answer):
-    """`{agent}InputTokens` ... `{agent}CostUsd` from a runtime answer's `usage` (specs/022-prompt-caching data-model.md):
-    zeros when the agent was not called, the call failed or the usage block is odd. Never raises."""
-    try:
-        u = answer.get("usage") or {}
-        models = list((u.get("tokens") or {}).values())
-        counts = {agent + k: sum(int(m.get(b) or 0) for m in models for b in bs) for k, bs in USAGE.items()}
-        return {**counts, agent + "CostUsd": round(float(u.get("cost_usd") or 0), 4)}
-    except Exception:  # noqa: BLE001 - telemetry never fails a run
-        return {agent + k: 0 for k in [*USAGE, "CostUsd"]}
 
 
 def episode(day, digest, topics, run_started):
@@ -76,6 +57,14 @@ def episode(day, digest, topics, run_started):
         script, problems = podcast.validate(answer.get("podcast"), digest["items"], topics)
         if script is None:
             raise ValueError("; ".join(problems if answer.get("podcast") else [answer.get("error") or "no podcast"]))
+        changes = {it["url"]: it["change"] for it in digest["items"] if it.get("change")}
+        for segment in script["segments"]:
+            if segment["url"] in changes:
+                segment["script"] = changes[segment["url"]] + " " + segment["script"]
+        if changes:
+            script, problems = podcast.validate(script, digest["items"], topics)
+            if script is None:
+                raise ValueError("; ".join(problems))
     except Exception as e:  # noqa: BLE001 - the digest read aloud is still worth sending
         log.exception("podcast failed; reading the digest instead")
         answer = answer or {"error": f"{type(e).__name__}: {e}"}  # the runtime call itself failed
@@ -104,7 +93,15 @@ def run(day):
     if dg.get(day):
         return {"status": "already sent", "day": day}
     topics = store.list_topics()
-    if not any(t["kind"] == "interest" for t in topics):
+    history_errors = 0
+    try:
+        lines = stories.history(day, topics)
+    except Exception:  # noqa: BLE001 - a history outage must not prevent ordinary selection
+        log.exception("Story history unavailable")
+        history_errors = 1
+        lines = {}
+    active = [e for line in lines.values() for e in line if e["until"] > day and not e["paused"]]
+    if not any(t["kind"] == "interest" for t in topics) and not any(e["following"] for e in active):
         dg.send(
             *dg.notice(
                 f"QuickRead {day}: no topics yet",
@@ -113,13 +110,26 @@ def run(day):
         )
         return {"status": "no topics", "day": day}
 
-    items, errors = collect.collect(json.loads(os.environ["FEEDS"]))
+    items, errors = collect.collect(json.loads(os.environ["FEEDS"]), covered={e["url"] for e in active})
     sent = dg.already_sent([i["url"] for i in items])
-    candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=int(os.environ.get("MAX_CANDIDATES", "40")))
-    candidates, repeats, vectors, memory_errors = memory.drop_repeats(candidates)
+    limit = int(os.environ.get("MAX_CANDIDATES", "40"))
+    stats = dict.fromkeys(
+        ["Repeats", "MemoryErrors", "StoryErrors", "StoryCostUsd", "StoryTokens", "Update", "Correction", "Conflicting reports"],
+        0,
+    )
+    started = time.monotonic()
+    try:
+        candidates, vectors = stories.prepare(items, sent, day, topics, limit, stats, lines)
+    except Exception:  # noqa: BLE001 - retain ordinary digest eligibility if history fails
+        log.exception("Story history unavailable")
+        stats["StoryErrors"] += 1
+        candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=limit)
+        vectors = {}
+    stats["StorySeconds"] = round(time.monotonic() - started, 3)
+    memory_errors = stats.pop("MemoryErrors") + stats["StoryErrors"] + history_errors
     log.info(
         "collected=%d already_sent=%d repeats=%d candidates=%d feed_errors=%s memory_errors=%d",
-        len(items), len(sent), len(repeats), len(candidates), errors, memory_errors,
+        len(items), len(sent), stats["Repeats"], len(candidates), errors, memory_errors,
     )  # fmt: skip
 
     agent_seconds, answer, blocked = 0.0, {}, []
@@ -148,6 +158,7 @@ def run(day):
             log.warning("falling back: %s", problems)
             digest = dg.fallback([c for c in candidates if c["url"] not in blocked], "; ".join(problems))
 
+    stories.finish(digest, candidates, blocked)
     pictures = images.attach(digest["items"], candidates, day)  # specs/012-article-pictures; never raises per story
     if blocked:
         digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
@@ -163,7 +174,7 @@ def run(day):
         except Exception:  # noqa: BLE001 - audio is extra; the email still goes out (specs/007-polly-audio-digest FR-006)
             log.exception("audio digest failed")
             audio_failed = True
-    if not dg.store(day, digest):
+    if not dg.store(day, {**digest, "pending": True}):
         return {"status": "already sent", "day": day}
     try:
         page = f"{feedback.web_url()}digest/{day}"
@@ -171,19 +182,32 @@ def run(day):
         page = None  # Deliver the briefing even if WEB_URL is missing.
     listen = page if digest.get("audio") else None
     dg.send(*dg.render(digest, day, rating_links(day), listen, audio_failed, page=page))
+    # Keep the send lock if SES fails. Only confirmed digests enter story history.
+    if not dg.store(day, digest, confirm=True):
+        raise RuntimeError("Missing pending digest after delivery")
     dg.mark_sent([i["url"] for i in digest["items"]])
     try:
         memory.remember(digest["items"], vectors, day)
     except Exception:  # noqa: BLE001 - the email is out; a missed memory write only weakens tomorrow's dedup
         log.exception("could not remember today's stories")
         memory_errors += 1
-    metrics = {"Collected": len(items), "AlreadySent": len(sent), "Repeats": len(repeats), "Candidates": len(candidates),
+    metrics = {"Collected": len(items), "AlreadySent": len(sent), **stats, "Candidates": len(candidates),
          "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
          "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
          "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0),
          "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback), "ImagesStored": pictures,
          **agent_usage("Digest", answer), **agent_usage("Podcast", podcast_answer)}  # fmt: skip
-    obs.emf(metrics, units={"AgentSeconds": "Seconds", "DigestCostUsd": "None", "PodcastCostUsd": "None"}, day=day)
+    obs.emf(
+        metrics,
+        units={
+            "StorySeconds": "Seconds",
+            "StoryCostUsd": "None",
+            "AgentSeconds": "Seconds",
+            "DigestCostUsd": "None",
+            "PodcastCostUsd": "None",
+        },
+        day=day,
+    )
     ledger.write(
         "run", day, [{"subject": "daily", "passed": not digest["fallback"], "metrics": metrics, "model_id": agents.MODEL}]
     )

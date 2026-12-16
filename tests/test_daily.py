@@ -137,7 +137,8 @@ def test_run_emits_one_metrics_line(setup, capsys):
     [m] = lines
     assert m["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "QuickRead"
     names = {x["Name"]: x["Unit"] for x in m["_aws"]["CloudWatchMetrics"][0]["Metrics"]}
-    assert names == {"Collected": "Count", "AlreadySent": "Count", "Repeats": "Count", "Candidates": "Count",
+    assert names == {"StoryTokens":"Count","StoryCostUsd":"None","StorySeconds":"Seconds","StoryErrors":"Count",
+                     "Update":"Count","Correction":"Count","Conflicting reports":"Count","Collected": "Count", "AlreadySent": "Count", "Repeats": "Count", "Candidates": "Count",
                      "DigestItems": "Count", "FeedErrors": "Count", "DigestFallback": "Count", "MemoryErrors": "Count",
                      "AgentSeconds": "Seconds", "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count",
                      "AudioFailed": "Count", "PodcastFallback": "Count", "ImagesStored": "Count",
@@ -415,3 +416,128 @@ def test_a_failed_agent_call_records_zero_usage_and_the_email_still_goes_out(set
 )
 def test_an_odd_usage_block_counts_as_none(answer):
     assert daily.agent_usage("Digest", answer) == dict.fromkeys(("Digest" + k for k in USAGE_KEYS), 0)
+
+
+def test_followed_revision_survives_cutoff_and_correction_links_back(setup, monkeypatch):
+    from quickread import stories
+
+    url = "https://eval.example/orbit"
+    item = {"url": url, "title": "Rust flight", "excerpt": "Flight starts Monday.", "source": "Space", "published": None}
+    monkeypatch.setattr(collect, "collect", lambda feeds, **kw: ([item], []))
+    daily.run("2026-11-25")
+    stories.action({"day": "2026-11-25", "item": 0, "action": "follow"}, "2026-11-25")
+    store.remove_topic("rust")
+    store.remove_topic("space")
+    item.update(title="Flight date", excerpt="Correction: Flight starts Tuesday.")
+    agent = daily.agents.invoke_runtime
+
+    def runtime(payload, *args):
+        if "comparisons" in payload:
+            return {
+                "results": [
+                    {
+                        "id": 0,
+                        "prior": 0,
+                        "kind": "correction",
+                        "before": "Flight starts Monday.",
+                        "now": "Correction: Flight starts Tuesday.",
+                    }
+                ]
+            }
+        return agent(payload, *args)
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", runtime)
+    daily.run("2026-11-26")
+    [updated] = dg.get("2026-11-26")["items"]
+    assert updated["story"] == "2026-11-25#0" and updated["kind"] == "correction"
+    assert stories.reader(dg.get("2026-11-26"), "2026-11-26")["items"][0]["earlier"][0]["corrected"] == "2026-11-26"
+    assert "Monday" in sent_emails()[-1].body and "Tuesday" in setup.spoken[-1]
+    assert stories.reader(dg.get("2026-11-25"), "2026-11-26")["items"][0]["corrected"] == "2026-11-26"
+
+
+def test_priority_overflow_and_exclusions(setup, monkeypatch):
+    from quickread import stories
+
+    prior = [
+        {"title": f"Atlas mission {i}", "excerpt": "Launch planned.", "source": "Space", "url": f"https://eval.example/{i}"}
+        for i in range(26)
+    ]
+    for day, items in [("2026-11-23", prior[:13]), ("2026-11-24", prior[13:])]:
+        dg.store(day, {"items": items})
+        for i in range(len(items)):
+            stories.action({"day": day, "item": i, "action": "follow"}, day)
+    updates = [{**it, "excerpt": "Launch complete.", "published": None} for it in prior]
+    store.add_topic("Home battery", "Tech", "not_interested", ["home battery"], 1)
+    updates.append({**updates[0], "title": "Atlas home", "excerpt": "battery launches.", "url": "https://eval.example/excluded"})
+    updates.append({**updates[0], "title": "Crypto Atlas", "url": "https://eval.example/blocked"})
+    monkeypatch.setattr(collect, "collect", lambda feeds, **kw: (updates, []))
+    agent = daily.agents.invoke_runtime
+
+    def runtime(payload, *args):
+        if "comparisons" in payload:
+            assert all("Atlas home" not in p["now"] and "Crypto" not in p["now"] for p in payload["comparisons"])
+            return {
+                "usage": None,
+                "results": [
+                    {"id": p["id"], "prior": 0, "kind": "development", "before": "Launch planned.", "now": "Launch complete."}
+                    for p in payload["comparisons"]
+                ],
+            }
+        if payload["agent"] == "digest":
+            return {"digest": {"items": [{"url": prior[0]["url"], "summary": "Launched.", "reason": "Followed"}]}}
+        return agent(payload, *args)
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", runtime)
+    assert daily.run("2026-11-25")["items"] == 25
+    d = dg.get("2026-11-25")
+    assert [i["url"] for i in d["items"]] == [i["url"] for i in prior[:25]]
+    assert d["overflow"][0]["url"] == prior[-1]["url"]
+    timeline = stories.history("2026-11-26", [])["2026-11-24#12"]
+    assert len(timeline) == 1 and timeline[0]["overflow"][0]["url"] == prior[-1]["url"]
+
+
+def test_unsent_digest_is_not_story_history(setup, monkeypatch):
+    from quickread import stories
+
+    def fail(*args):
+        raise TimeoutError
+
+    monkeypatch.setattr(dg, "send", fail)
+    with pytest.raises(TimeoutError):
+        daily.run("2026-11-25")
+    assert not stories.history("2026-11-26", [])
+
+
+def test_podcast_change_keeps_final_segment_within_limit(setup, monkeypatch):
+    item = {
+        "url": "https://eval.example/a",
+        "title": "Rust",
+        "source": "Rust",
+        "summary": "Available.",
+        "topic": "Rust",
+        "change": "Update: Released.",
+    }
+    d = {"intro": "News.", "items": [item], "fallback": False}
+    script = episode([item])
+    script["segments"][0]["script"] = "x" * 3000
+    monkeypatch.setattr(daily.agents, "invoke_runtime", lambda *a: {"podcast": script})
+    spoken, _, fallback, _ = daily.episode("2026-11-26", d, [], daily.time.monotonic())
+    assert fallback and "Update: Released." in spoken
+
+
+def test_comparison_outage_keeps_updated_article(setup, monkeypatch):
+    item = {"url": "https://eval.example/a", "title": "Rust", "excerpt": "Preview.", "source": "News", "published": "2026-11-23"}
+    monkeypatch.setattr(collect, "collect", lambda feeds, **kw: ([item], []))
+    daily.run("2026-11-23")
+    agent = daily.agents.invoke_runtime
+
+    def fail_compare(payload, *args):
+        if "comparisons" in payload:
+            raise TimeoutError
+        return agent(payload, *args)
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", fail_compare)
+    item.update(published="2026-11-24")
+    daily.run("2026-11-24")
+    [result] = dg.get("2026-11-24")["items"]
+    assert "story" not in result and result["url"] == item["url"]

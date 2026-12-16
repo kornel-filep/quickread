@@ -25,6 +25,8 @@ def script(digest, day):
     for i, it in enumerate(items, 1):
         source = f", from {it['source']}" if it.get("source") else ""
         parts.append(f"Story {i} of {len(items)}: {it['title']}{source}. {it['summary']}")
+        if it.get("change"):
+            parts.append(it["change"])
     parts.append("That's all for today.")
     return "\n\n".join(parts)
 

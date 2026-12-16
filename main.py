@@ -4,7 +4,7 @@ import logging
 
 from bedrock_agentcore import BedrockAgentCoreApp
 
-from quickread import agents, metering
+from quickread import agents, metering, stories
 
 app = BedrockAgentCoreApp()
 log = logging.getLogger("quickread")
@@ -21,6 +21,8 @@ def handle(payload, session_id, llm=None):
 def route(payload, session_id, llm):
     try:
         if payload.get("agent") == "digest":
+            if "comparisons" in payload:
+                return stories.compare(payload["comparisons"], llm, session_id)
             if not isinstance(payload.get("candidates"), list) or not isinstance(payload.get("topics"), list):
                 return {"error": "digest needs 'candidates' and 'topics' lists"}
             return agents.run_digest_agent(payload["candidates"], payload["topics"], llm, session_id=session_id)

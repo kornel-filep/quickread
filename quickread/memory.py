@@ -1,7 +1,6 @@
 """Semantic memory of sent stories (specs/007-semantic-memory): Titan embeddings in an S3 Vectors index.
 
-Every story in a sent digest is remembered; the daily run drops candidates that tell a story sent in the last
-30 days, and the chat searches the memory for "what happened with X this week?".
+Every story in a sent digest is remembered; the daily run retrieves candidates for comparison, and the chat searches the memory for "what happened with X this week?".
 """
 
 import json
@@ -21,7 +20,7 @@ INDEX = "stories"
 # Titan V2 (2026-11-26): same-story pairs 0.05-0.28, different stories 0.30 and up (the closest: the next release of
 # the same product). A dropped real story is worse than a repeat, so the cut sits below the gap, not in it.
 REPEAT_DISTANCE = 0.28
-REPEAT_DAYS = 30
+RELATED_DISTANCE = 0.45  # Retrieval only. The golden dedup gate still measures the original Titan threshold.
 MAX_DAYS = 90  # how far back search looks, as long as links are remembered (digest.SEEN_DAYS)
 MAX_ERRORS = 3  # after this many failures in one run the memory counts as down; the rest is kept unchecked
 SEARCH_RESULTS = 8
@@ -64,26 +63,24 @@ def nearest(vector, days, top_k=1):
     return [{"distance": v["distance"], "metadata": v.get("metadata") or {}} for v in resp["vectors"]]
 
 
-def drop_repeats(candidates):
-    """-> (kept, repeats, vectors, errors). Never raises: a candidate that cannot be checked is kept."""
-    kept, repeats, vectors, errors = [], [], {}, 0
-    for i, c in enumerate(candidates):
+def related(candidates):
+    """Return possible matches. Distance alone cannot establish a repeat."""
+    matches, vectors, errors = {}, {}, 0
+    deadline = time.monotonic() + 120
+    for c in candidates:
+        if time.monotonic() >= deadline:
+            errors += 1
+            break
         if errors >= MAX_ERRORS:
-            kept.extend(candidates[i:])
             break
         try:
             vectors[c["url"]] = v = embed(f"{c['title']}\n{c['excerpt']}")
-            hit = nearest(v, REPEAT_DAYS)
-        except Exception:  # noqa: BLE001 - a memory failure must never cost the digest (FR-003)
-            log.exception("memory check failed for %s", c["url"])
+            hits = nearest(v, MAX_DAYS, top_k=3)
+            matches[c["url"]] = [h["metadata"] for h in hits if h["distance"] <= RELATED_DISTANCE]
+        except Exception:  # noqa: BLE001 - keep unchecked candidates when memory fails
+            log.exception("memory check failed")
             errors += 1
-            kept.append(c)
-            continue
-        if hit and hit[0]["distance"] <= REPEAT_DISTANCE:
-            repeats.append({**c, "repeat_of": hit[0]["metadata"].get("url")})
-        else:
-            kept.append(c)
-    return kept, repeats, vectors, errors
+    return matches, vectors, errors
 
 
 def remember(items, vectors, day):
@@ -101,7 +98,7 @@ def remember(items, vectors, day):
         }
         for it in items
     ]
-    if entries:  # a digest has at most 15 items; PutVectors takes 500
+    if entries:  # a digest has at most 25 items; PutVectors takes 500
         _vectors().put_vectors(vectorBucketName=os.environ["MEMORY_BUCKET"], indexName=INDEX, vectors=entries)
 
 

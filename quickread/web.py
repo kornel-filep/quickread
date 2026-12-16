@@ -14,7 +14,7 @@ from pathlib import Path
 
 import boto3
 
-from quickread import agents, audio, digest as dg, feedback, obs, topics as store
+from quickread import agents, audio, digest as dg, feedback, obs, stories, topics as store
 
 SESSION_SECONDS = 7 * 86400
 STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/build.sh
@@ -104,6 +104,7 @@ def signed(d):
     item's stored picture key swapped for its URL (specs/012-article-pictures)."""
     if not d:
         return d
+    stories.reader(d, dg.today())
     d = {**d, "items": [{**it, "image": audio.url(it["image"])} if it.get("image") else it for it in d.get("items", [])]}
     return {**d, "audio_url": audio.url(d["audio"])} if d.get("audio") else d
 
@@ -121,6 +122,18 @@ def api(method, path, data, sid):
         if not d:
             return respond(404, {"error": "No digest for that day."})
         return respond(200, {"day": m[1], "digest": signed(d), "feedback": feedback.for_day(m[1])})
+    if path == "/api/stories" and method == "POST":
+        try:
+            return respond(200, stories.action(data, dg.today()))
+        except ValueError as e:
+            return respond(400, {"error": str(e)})
+    if path == "/api/following" and method == "GET":
+        day = dg.today()
+        lines = stories.history(day, store.list_topics(), archive=True)
+        return respond(
+            200,
+            {"items": [{**line[-1], "expired": line[-1]["until"] <= day} for line in lines.values() if line[-1]["following"]]},
+        )
     if path == "/api/feedback" and method == "POST":
         return rate(data, "web")
     if path == "/api/topics" and method == "GET":
