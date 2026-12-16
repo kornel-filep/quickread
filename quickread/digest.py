@@ -31,7 +31,7 @@ def validate(digest, candidates, topics):
     if not isinstance(digest, dict):
         return None, ["digest must be an object with 'intro' and 'items'"]
     by_url = {c["url"]: c for c in candidates}
-    errors, items, used = [], [], set()
+    errors, items, used = [], [], {}
     raw = digest.get("items")
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_ITEMS:
         return None, [f"items must be a list of 1-{MAX_ITEMS} entries"]
@@ -48,7 +48,7 @@ def validate(digest, candidates, topics):
             errors.append(f"item {i}: url is not one of the candidates")
             continue
         if url in used:
-            errors.append(f"item {i}: duplicate url")
+            errors.append(f"duplicate url in primary URL of item {i} and {used[url]}. Keep only one occurrence.")
             continue
         if not 1 <= len(summary) <= 600:
             errors.append(f"item {i}: summary must be 1-600 characters")
@@ -59,23 +59,25 @@ def validate(digest, candidates, topics):
         bad = rank.blocked(f"{cand['title']} {cand['excerpt']} {summary}", topics)
         if bad:
             errors.append(f"item {i}: matches non-interest '{bad}'")
-        used.add(url)
+        used[url] = f"primary URL of item {i}"
         links = it.get("supporting", [])
         if (
             not isinstance(links, list)
             or len(links) > 3
             or any(
-                not isinstance(u, str)
-                or u not in by_url
-                or u in used
-                or rank.blocked(f"{by_url[u]['title']} {by_url[u]['excerpt']}", topics)
+                not isinstance(u, str) or u not in by_url or rank.blocked(f"{by_url[u]['title']} {by_url[u]['excerpt']}", topics)
                 for u in links
             )
             or len(set(links)) != len(links)
         ):
             errors.append(f"item {i}: invalid supporting URLs")
             continue
-        used.update(links)
+        role = f"supporting links of item {i}"
+        duplicate = next((used[u] for u in links if u in used), None)
+        if duplicate:
+            errors.append(f"duplicate url in {role} and {duplicate}. Keep only one occurrence.")
+            continue
+        used.update(dict.fromkeys(links, role))
         items.append(
             {
                 **({"supporting": links, "sources": [{"url": u, "title": by_url[u]["title"]} for u in links]} if links else {}),

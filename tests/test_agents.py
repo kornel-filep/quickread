@@ -629,7 +629,7 @@ def test_compare_requires_both_sources_and_unique_ids():
     good = {"id": 0, "prior": 0, "kind": "development", "before": "Preview starts in May.", "now": "Preview starts in June."}
 
     def classify(rows):
-        return stories.compare(pairs, FakeLLM([[text(json.dumps(rows))]]), "session")["results"]
+        return stories.compare(pairs, FakeLLM([[tool("record_comparisons", results=rows)]]), "session")["results"]
 
     assert classify([good]) == [good]
     assert classify([{**good, "before": "Delayed because of costs."}]) == []
@@ -643,7 +643,7 @@ def test_incomplete_quotes_cannot_reverse_a_claim():
 
     pair = {"id": 0, "before": ["Atlas is in preview."], "now": "Atlas is not ready for general use."}
     result = {"id": 0, "prior": 0, "kind": "development", "before": pair["before"][0], "now": "ready for general use."}
-    assert stories.compare([pair], FakeLLM([[text(json.dumps([result]))]]), "session")["results"] == []
+    assert stories.compare([pair], FakeLLM([[tool("record_comparisons", results=[result])]]), "session")["results"] == []
 
 
 def test_unrelated_correction_marker_does_not_prove_a_correction():
@@ -655,7 +655,7 @@ def test_unrelated_correction_marker_does_not_prove_a_correction():
         "now": "Atlas opens on Monday. Correction: Our phone number was wrong.",
     }
     answer = {"id": 0, "kind": "correction", "prior": 0, "before": pair["before"][0], "now": "Atlas opens on Monday."}
-    assert stories.compare([pair], FakeLLM([[text(json.dumps([answer]))]]), "session")["results"] == []
+    assert stories.compare([pair], FakeLLM([[tool("record_comparisons", results=[answer])]]), "session")["results"] == []
 
 
 def test_digest_rejects_copied_host_error_even_when_path_matches():
@@ -668,3 +668,21 @@ def test_digest_rejects_copied_host_error_even_when_path_matches():
     out = agents.run_digest_agent(candidates, TOPICS, FakeLLM([[tool("submit_digest", **submission)]] * 3))
     assert out["digest"] is None
     assert out["attempts"] == [["item 8: url is not one of the candidates"]] * 3
+
+
+@pytest.mark.parametrize("lead, support", [(6, 4), (4, 6)])
+def test_digest_retry_identifies_the_supporting_link_that_duplicates_a_pick(lead, support):
+    candidates = [{**CANDS[0], "url": f"https://a.example/{i}"} for i in range(20)]
+    bad = picks(12)
+    for item, index in zip(bad["items"], [0, 1, 2, 3, 6, 7, 8, 10, 12, 9, 18, 19], strict=True):
+        item["url"] = candidates[index]["url"]
+    bad["items"][4]["supporting"] = [candidates[8]["url"]]
+    if lead == 4:
+        bad["items"][4], bad["items"][6] = bad["items"][6], bad["items"][4]
+    corrected = {"intro": "Today", "items": [it for i, it in enumerate(bad["items"]) if i != lead]}
+    llm = FakeLLM([[tool("submit_digest", **bad)], [tool("submit_digest", **corrected)], [text("ok")]])
+    out = agents.run_digest_agent(candidates, TOPICS, llm)
+    error = result_text(llm.requests[1]["messages"][-1]["content"][0])
+    assert f"primary URL of item {lead}" in error and f"supporting links of item {support}" in error
+    assert len(out["digest"]["items"]) == 11
+    assert [it["supporting"] for it in out["digest"]["items"] if "supporting" in it] == [[candidates[8]["url"]]]

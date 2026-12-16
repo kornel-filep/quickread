@@ -19,3 +19,4 @@
 {"id":"story-019","before":["Cedar released a database."],"now":"Cedar released a calendar.","kind":"unrelated"}
 {"id":"story-020","before":["Atlas launches on Tuesday."],"now":"Atlas launches on Tuesday.","kind":"repeat","prior":0}
 {"id":"story-021","before":["Northstar opened a depot in Oslo.","Northstar announced a depot in Riga."],"now":"Northstar opened its Riga depot. The company also operates in Oslo.","kind":"development","prior":1,"evidence":"Riga"}
+{"id":"story-022","before":["Lumen will open its clinic on Friday.","Lumen opened a lab on Friday."],"now":"Correction: Lumen will open its clinic on Thursday. Our earlier date was wrong.","kind":"correction","prior":0,"evidence":"Thursday"}
