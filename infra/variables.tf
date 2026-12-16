@@ -85,3 +85,9 @@ variable "adot_layer_arn" {
   type        = string
   default     = "arn:aws:lambda:eu-central-1:615299751070:layer:AWSOpenTelemetryDistroPython:30"
 }
+
+variable "learning_model_id" {
+  description = "Model for subject and depth classification. Set an empty string to use only deterministic signals."
+  type        = string
+  default     = "gpt-6-luna"
+}

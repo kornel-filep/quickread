@@ -45,7 +45,7 @@ def test_refusals(day, day_, item, rating, status):
     with pytest.raises(fb.FeedbackError) as e:
         fb.record(day_, item, rating, "web")
     assert e.value.status == status
-    assert fb.for_day(day) == {}
+    assert fb.for_day(day)["feedback"] == {}
 
 
 def test_last_rating_wins_and_metric_deltas_match_stored(day, capsys):
@@ -57,7 +57,7 @@ def test_last_rating_wins_and_metric_deltas_match_stored(day, capsys):
     assert [(m["FeedbackUseful"], m["FeedbackNotUseful"]) for m in lines] == [(1, 0), (-1, 1), (0, 1)]
     assert sum(m["FeedbackUseful"] for m in lines) == 0 and sum(m["FeedbackNotUseful"] for m in lines) == 2
     assert lines[0]["channel"] == "email" and lines[0]["topic"] == "Rust" and lines[0]["day"] == day
-    assert fb.for_day(day) == {"0": "down", "1": "down"}
+    assert fb.for_day(day)["feedback"] == {"0": "down", "1": "down"}
     item = table().get_item(Key={"pk": "FEEDBACK", "sk": f"{day}#01"})["Item"]
     assert item["url"] == "https://a.example/2" and item["channel"] == "web" and item["fallback"] is False
 
@@ -66,7 +66,38 @@ def test_for_day_is_only_that_day(day):
     dg.store("2026-11-27", {"intro": "i", "fallback": True, "items": [STORY]})
     fb.record(day, 0, "up", "web")
     fb.record("2026-11-27", 0, "down", "web")
-    assert fb.for_day(day) == {"0": "up"} and fb.for_day("2026-11-27") == {"0": "down"}
+    assert fb.for_day(day)["feedback"] == {"0": "up"} and fb.for_day("2026-11-27")["feedback"] == {"0": "down"}
+
+
+def test_rating_reason_belongs_to_one_digest_item_and_direction(day):
+    fb.record(day, 1, "down", "web", reason="too_shallow")
+    for reason in ("trustworthy_source", "unknown", ["too_shallow"]):
+        with pytest.raises(fb.FeedbackError):
+            fb.record(day, 1, "down", "web", reason=reason)
+    (rated,) = fb.ratings()
+    assert rated["url"] == "https://a.example/2" and rated["reason"] == "too_shallow"
+    fb.record(day, 1, "up", "web")
+    assert "reason" not in fb.ratings()[0]
+
+
+def test_email_replay_keeps_reason_until_rating_changes(day):
+    fb.record(day, 1, "up", "web", reason="practical")
+    fb.record(day, 1, "up", "email")
+    assert fb.ratings()[0]["reason"] == "practical"
+    fb.record(day, 1, "down", "email")
+    assert "reason" not in fb.ratings()[0]
+
+
+def test_clear_removes_only_selected_rating_and_reverses_count_once(day, capsys, ledger_bucket):
+    fb.record(day, 0, "up", "email")
+    fb.record(day, 1, "down", "web", reason="poor_source")
+    emf(capsys)
+    fb.clear(day, 1)
+    fb.clear(day, 1)
+    assert fb.for_day(day)["feedback"] == {"0": "up"}
+    assert [r["item"] for r in fb.ratings()] == [0]
+    assert [(m["FeedbackUseful"], m["FeedbackNotUseful"]) for m in emf(capsys)] == [(0, -1)]
+    assert len(ledger_bucket("feedback")) == 2
 
 
 def test_ledger_keeps_each_rating_change(day, ledger_bucket):

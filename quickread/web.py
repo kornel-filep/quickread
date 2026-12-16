@@ -14,7 +14,7 @@ from pathlib import Path
 
 import boto3
 
-from quickread import agents, audio, digest as dg, feedback, obs, stories, topics as store
+from quickread import agents, audio, comparisons, digest as dg, feedback, learning, obs, stories, topics as store
 
 SESSION_SECONDS = 7 * 86400
 STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/build.sh
@@ -114,14 +114,25 @@ def api(method, path, data, sid):
         return respond(204, cookies=[f"session=; Max-Age=0; {COOKIE}"])
     if path == "/api/digests" and method == "GET":
         days = dg.recent_days()
-        latest = {"day": days[0], "digest": signed(dg.get(days[0])), "feedback": feedback.for_day(days[0])} if days else None
+        latest = {"day": days[0], "digest": signed(dg.get(days[0])), **feedback.for_day(days[0])} if days else None
         return respond(200, {"days": days, "latest": latest})
     m = re.fullmatch(r"/api/digests/(\d{4}-\d{2}-\d{2})", path)
     if m and method == "GET":
         d = dg.get(m[1])
         if not d:
             return respond(404, {"error": "No digest for that day."})
-        return respond(200, {"day": m[1], "digest": signed(d), "feedback": feedback.for_day(m[1])})
+        return respond(200, {"day": m[1], "digest": signed(d), **feedback.for_day(m[1])})
+    if path in ("/api/learning", "/api/comparisons") and method in ("GET", "POST"):
+        day = dg.today()
+        try:
+            if path == "/api/learning":
+                return respond(200, learning.change(data, day) if method == "POST" else learning.view(day))
+            if method == "POST":
+                comparisons.judge(data, day)
+                return respond(204)
+            return respond(200, comparisons.queue(day))
+        except ValueError as exc:
+            return respond(400, {"error": str(exc)})
     if path == "/api/stories" and method == "POST":
         try:
             return respond(200, stories.action(data, dg.today()))
@@ -158,7 +169,9 @@ def api(method, path, data, sid):
             failure = type(ex).__name__
         if failure:
             obs.emf({"ChatFailed": 1}, reason=failure)  # the reason only: never the message, cookie or password
-        return respond(200, {"reply": reply})
+        return respond(
+            200, {"reply": reply, **({"proposal": answer["proposal"]} if not failure and answer.get("proposal") else {})}
+        )
     return respond(404, {"error": "Not found."})
 
 
@@ -166,7 +179,10 @@ def rate(data, channel):
     """Save one rating (specs/007-digest-feedback/contracts/web-api.md)."""
     day, item, rating = data.get("day"), data.get("item"), data.get("rating")
     try:
-        story = feedback.record(day, item, rating, channel)
+        if channel == "web" and "rating" in data and rating is None and "reason" not in data:
+            feedback.clear(day, item)
+            return respond(204)
+        story = feedback.record(day, item, rating, channel, data.get("reason"))
     except feedback.FeedbackError as e:
         return respond(e.status, {"error": str(e)})
     return respond(200, {"day": day, "item": item, "rating": rating, "title": story["title"]})

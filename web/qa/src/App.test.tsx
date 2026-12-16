@@ -609,3 +609,12 @@ describe("QA dashboard", () => {
     expect(long.map((d) => d.op + d.text)).toEqual(["⋯4 unchanged lines", " 5", "-6", "+six"])
   })
 })
+
+it("reports insufficient ranking evidence without inventing scores", async () => {
+  at("/learning")
+  mockApi({ "GET learning": { body: { day: "2026-12-16", shadow: 14, wins: 0, decisive: 0, judgments: 0, month: 1.5,
+    moves: [], history: [], scores: { independent: {}, historical: {} } } } })
+  render(<App />)
+  expect(await screen.findByText(/Insufficient evidence/)).toBeInTheDocument()
+  expect(screen.getByText(/14 shadow runs/)).toBeInTheDocument()
+})

@@ -405,11 +405,12 @@ resource "aws_lambda_function" "app" {
 
   environment {
     variables = {
-      WEB_SECRET_ID = aws_secretsmanager_secret.qa.id # quickread/web.py's sign-in, with this app's password
-      PROJECT       = aws_codebuild_project.evals.name
-      RUNS_BUCKET   = aws_s3_bucket.qa.id
-      QA_MODELS     = jsonencode(var.qa_models)
-      QA_JUDGES     = jsonencode(var.qa_judges)
+      WEB_SECRET_ID  = aws_secretsmanager_secret.qa.id # quickread/web.py's sign-in, with this app's password
+      PROJECT        = aws_codebuild_project.evals.name
+      RUNS_BUCKET    = aws_s3_bucket.qa.id
+      QUALITY_BUCKET = trimprefix(local.ledger, "arn:aws:s3:::")
+      QA_MODELS      = jsonencode(var.qa_models)
+      QA_JUDGES      = jsonencode(var.qa_judges)
     }
   }
 

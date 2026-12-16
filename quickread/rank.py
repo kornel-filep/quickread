@@ -52,7 +52,7 @@ def score(item, topics):
     return total, matched
 
 
-def rank(items, topics, limit=40):
+def rank(items, topics, limit=40, *, adjustments=None):
     """Drop non-interest and zero-score items; best first, newer first among equals.
 
     A topic fills at most a quarter of the slots while other topics still have candidates, so one big
@@ -64,6 +64,8 @@ def rank(items, topics, limit=40):
             continue
         s, matched = score(it, topics)
         if s:
+            if adjustments:
+                s *= 1 + adjustments.get(it["url"], 0) / 100
             scored.append({**it, "score": s, "topics": matched})
     scored.sort(key=lambda it: (it["score"], it["published"] or ""), reverse=True)
     cap, used, picked, rest = max(1, limit // 4), Counter(), [], []

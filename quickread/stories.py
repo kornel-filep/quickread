@@ -314,7 +314,9 @@ def prepare(items, sent, day, catalogue, limit, metrics, lines):
         if not rank.blocked(text(it, " "), catalogue)
         and (it["url"] not in sent or it["url"] in revised or (it["url"] in by_url and text(it) != text(by_url[it["url"]])))
     ]
-    ranked = rank.rank(fresh, catalogue, limit=limit)
+    from quickread import learning
+
+    ranked = learning.select(fresh, catalogue, limit, day, metrics)
     pool = {c["url"]: c for c in ranked}
     hints = {}
     for c in fresh:

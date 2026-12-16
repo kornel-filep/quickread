@@ -197,15 +197,16 @@ locals {
       timeout = 900
       memory  = 512
       env = {
-        FEEDS          = jsonencode(var.feeds)
-        EMAIL          = var.email
-        TIMEZONE       = var.timezone
-        MEMORY_BUCKET  = aws_s3vectors_vector_bucket.memory.vector_bucket_name
-        BEDROCK_REGION = var.bedrock_region
-        SENDER         = local.sender
-        WEB_URL        = local.web_url # rating and listen links in the email (specs/009-custom-domain)
-        WEB_SECRET_ID  = aws_secretsmanager_secret.web.id
-        AUDIO_BUCKET   = aws_s3_bucket.audio.id
+        LEARNING_MODEL_ID = var.learning_model_id
+        FEEDS             = jsonencode(var.feeds)
+        EMAIL             = var.email
+        TIMEZONE          = var.timezone
+        MEMORY_BUCKET     = aws_s3vectors_vector_bucket.memory.vector_bucket_name
+        BEDROCK_REGION    = var.bedrock_region
+        SENDER            = local.sender
+        WEB_URL           = local.web_url # rating and listen links in the email (specs/009-custom-domain)
+        WEB_SECRET_ID     = aws_secretsmanager_secret.web.id
+        AUDIO_BUCKET      = aws_s3_bucket.audio.id
       }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
@@ -226,10 +227,14 @@ locals {
       env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id, AUDIO_BUCKET = aws_s3_bucket.audio.id, TIMEZONE = var.timezone }
       statements = [
         { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
-        # owner ratings and story controls only: the web view must not be able to overwrite topics or digests
+        # owner ratings, learning preferences and story controls only: the web view must not be able to overwrite topics or digests
         {
           actions    = ["dynamodb:PutItem"], resources = [aws_dynamodb_table.main.arn]
-          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK", "FOLLOW"] }]
+          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK", "FOLLOW", "LEARNING", "BLIND"] }]
+        },
+        {
+          actions    = ["dynamodb:DeleteItem"], resources = [aws_dynamodb_table.main.arn]
+          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK"] }]
         },
         { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
         { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*", "${aws_s3_bucket.audio.arn}/images/*"] }, # presigned audio and picture URLs

@@ -90,7 +90,7 @@ test("a session that expires sends you to sign-in", async () => {
 
 test("shows saved ratings and switches one", async () => {
   const calls = mockApi({
-    "GET digests": { body: { days, latest: { ...latest, feedback: { "1": "up" } } } },
+    "GET digests": { body: { days, latest: { ...latest, feedback: { "1": "up" }, reasons: { "1": "practical" } } } },
     "POST feedback": { body: { day: days[0], item: 0, rating: "down", title: "Story 1" } },
   })
   render(<App />)
@@ -101,8 +101,11 @@ test("shows saved ratings and switches one", async () => {
   await userEvent.click(within(first).getByRole("button", { name: "Not for me" }))
   expect(within(first).getByRole("button", { name: "Not for me" })).toHaveAttribute("aria-pressed", "true")
   expect(calls.find((c) => c.route === "POST feedback")?.body).toEqual({ day: days[0], item: 0, rating: "down" })
-  await userEvent.click(within(second).getByRole("button", { name: "Useful" })) // already the rating: nothing sent
-  expect(calls.filter((c) => c.route === "POST feedback")).toHaveLength(1)
+  expect(within(second).getByRole("combobox")).toHaveValue("practical")
+  await userEvent.click(within(second).getByRole("button", { name: "Useful" }))
+  expect(calls.at(-1)?.body).toEqual({ day: days[0], item: 1, rating: null })
+  expect(within(second).queryByRole("combobox")).toBeNull()
+  expect(within(second).getByRole("button", { name: "Useful" })).toHaveAttribute("aria-pressed", "false")
 })
 
 test("a rating that fails to save is put back and explained", async () => {
@@ -151,7 +154,10 @@ test("filtering updates reading time and keeps the original rating index and aud
   expect(screen.getByText("Reason 2")).toBeVisible()
   await userEvent.click(screen.getByRole("button", { name: "Useful" }))
   expect(calls.at(-1)?.body).toEqual({ day: days[0], item: 1, rating: "up" })
+  await userEvent.selectOptions(screen.getByLabelText("Reason for rating story 2"), "practical")
+  expect(calls.at(-1)?.body).toEqual({ day: days[0], item: 1, rating: "up", reason: "practical" })
   await userEvent.click(screen.getByRole("button", { name: "All" }))
+  expect(screen.getByLabelText("Reason for rating story 2")).toHaveValue("practical")
   expect(screen.getAllByRole("listitem")).toHaveLength(2)
 })
 

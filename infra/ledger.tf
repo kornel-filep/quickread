@@ -36,6 +36,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "ledger" {
     }
   }
   rule {
+    id     = "learning-report"
+    status = "Enabled"
+    filter { prefix = "ledger/learning/" }
+    expiration { days = 90 }
+    noncurrent_version_expiration { noncurrent_days = 1 }
+  }
+  rule {
     id     = "incomplete-uploads"
     status = "Enabled"
     filter {}

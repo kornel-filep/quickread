@@ -51,3 +51,18 @@ test("the conversation survives switching tabs", async () => {
   await userEvent.click(screen.getByRole("tab", { name: /Chat/ }))
   expect(screen.getByText("Sure.")).toBeInTheDocument()
 })
+
+test("preference proposals wait for confirmation", async () => {
+  const proposal = { action: "disable", key: "Publisher · news.example", revision: 1 }
+  const calls = mockApi({
+    "POST chat": { body: { reply: "Review this preference.", proposal } },
+    "POST learning": { body: {} },
+  })
+  render(<App />)
+  await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Stop learning from this publisher{Enter}")
+  const confirm = await screen.findByRole("button", { name: /Confirm disable/ })
+  expect(calls).toHaveLength(1)
+  await userEvent.click(confirm)
+  expect(calls.at(-1)).toEqual({ route: "POST learning", body: proposal })
+  expect(await screen.findByText("Preference updated.")).toBeInTheDocument()
+})

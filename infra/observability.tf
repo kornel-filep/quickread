@@ -104,6 +104,16 @@ resource "aws_sns_topic_subscription" "owner" {
 
 locals {
   alarms = {
+    learning-cost = {
+      description = "Estimated learning model cost reached USD 100 this month. Learning stays on."
+      namespace   = "QuickRead", metric = "LearningMonthUsd", stat = "Maximum", period = 86400, periods = 1, dimensions = {}
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 100, missing = "notBreaching"
+    }
+    learning-errors = {
+      description = "Daily learning or the comparison report was incomplete. Check the provider and daily logs."
+      namespace   = "QuickRead", metric = "LearningErrors", stat = "Sum", period = 3600, periods = 1, dimensions = {}
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
     daily-failed = {
       description = "The daily digest run raised an error (a failure email was attempted too)."
       namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600, periods = 1

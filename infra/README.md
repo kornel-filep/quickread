@@ -60,7 +60,11 @@ Restart the process after a key change. Pull request stacks have no access to th
 
 Select `gpt-6-luna` in QA for the agent, the judge, or both. Local evaluations accept the same ID
 with `--model` or `--judge`. Set `model_id` for the production agents. The daily judge stays on Nova Pro.
-A caller can use `agents.run(..., model="gpt-6-luna")` for one run. The defaults do not change.
+A caller can use `agents.run(..., model="gpt-6-luna")` for one run. The daily learning step uses `learning_model_id` separately. Its default is `gpt-6-luna`.
+Set it to a supported Nova or Claude model to change the provider. Set it to an empty string to skip classification.
+Learning sends titles and short excerpts to the selected model. It keeps reader ratings and the ranking calculation
+in AWS. If classification fails, the daily run uses available labels and the remaining signals. The cost alarm sends
+an alert at USD 100 in estimated monthly learning charges. The alarm does not stop calls.
 
 The selected calls send their messages and tool data to OpenAI. API charges can apply.
 QuickRead sets `store=false` and uses no provider fallback. AWS still supplies embeddings and guardrails.

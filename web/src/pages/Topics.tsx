@@ -1,3 +1,5 @@
+import { useState } from "react"
+import Learning from "./Learning"
 import { MessageCircle } from "lucide-react"
 
 import { useData, type Change, type Topic } from "@/api"
@@ -11,6 +13,7 @@ const when = (at: string) =>
   new Date(`${at}Z`).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 
 export default function Topics({ go }: { go: (path: string) => void }) {
+  const [open, setOpen] = useState(false)
   const { data, loading, error } = useData<{ topics: Topic[]; history: Change[] }>("topics")
   const groups = new Map<string, Topic[]>() // not Object.groupBy: Safari before 17.4 lacks it
   for (const t of data?.topics ?? []) groups.set(t.category, [...(groups.get(t.category) ?? []), t])
@@ -29,6 +32,10 @@ export default function Topics({ go }: { go: (path: string) => void }) {
         </Button>
       </div>
 
+      <details className="border-y py-4" onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary className="cursor-pointer font-semibold">Learning from feedback</summary>
+        {open && <Learning />}
+      </details>
       {loading && <Skeleton className="h-48 w-full rounded-xl" aria-label="Loading" />}
       {error && <p className="text-muted-foreground">{error}</p>}
       {data && !byCategory.length && <p className="text-muted-foreground">No topics yet.</p>}

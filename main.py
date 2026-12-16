@@ -4,7 +4,7 @@ import logging
 
 from bedrock_agentcore import BedrockAgentCoreApp
 
-from quickread import agents, metering, stories
+from quickread import agents, learning, metering, stories
 
 app = BedrockAgentCoreApp()
 log = logging.getLogger("quickread")
@@ -20,6 +20,11 @@ def handle(payload, session_id, llm=None):
 
 def route(payload, session_id, llm):
     try:
+        if payload.get("agent") == "classify":
+            model = payload.get("model")
+            if not isinstance(model, str) or not metering.price(model)[0]:
+                return {"error": "Unknown learning model"}
+            return {"labels": learning.classify(payload["texts"], model, llm, session_id)}
         if payload.get("agent") == "digest":
             if "comparisons" in payload:
                 return stories.compare(payload["comparisons"], llm, session_id)
@@ -31,7 +36,9 @@ def route(payload, session_id, llm):
                 return {"error": "podcast needs 'items' and 'topics' lists"}
             return agents.run_podcast_agent(payload["items"], payload["topics"], llm, session_id=session_id)
         if payload.get("agent") == "topics":
-            return {"reply": agents.run_topics_agent(payload.get("message"), session_id or "default", llm)}
+            proposal = {}
+            reply = agents.run_topics_agent(payload.get("message"), session_id or "default", llm, proposal=proposal)
+            return {"reply": reply, **({"proposal": proposal} if proposal else {})}
         return {"error": "unknown agent"}
     except Exception as e:  # noqa: BLE001 - callers get a short reason, details go to the log
         log.exception("agent failed")

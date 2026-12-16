@@ -9,7 +9,18 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { StoryControls } from "@/pages/Following"
 import { Skeleton } from "@/components/ui/skeleton"
 
-type One = { day: string; digest: Digest; feedback?: Ratings }
+type One = { day: string; digest: Digest; feedback?: Ratings; reasons?: Record<string, string> }
+type Vote = { rating?: Rating; reason?: string; saving?: boolean }
+const reasons = {
+  up: {
+    interested: "Interested in this subject", learned_something: "Learned something new", good_depth: "Good technical depth",
+    practical: "Useful in practice", trustworthy_source: "Trustworthy source",
+  },
+  down: {
+    not_interested: "Not interested in this subject", already_knew: "Already knew this", too_shallow: "Too shallow",
+    irrelevant: "Not relevant to me", poor_source: "Poor source", too_much_coverage: "Too much coverage", inaccurate: "Inaccurate or misleading",
+  },
+}
 type List = { days: string[]; latest: One | null }
 
 export const longDate = (day: string) =>
@@ -27,15 +38,16 @@ export default function DigestPage({ archive, day, go }: { archive: HTMLDivEleme
   const loading = list.loading || one.loading
   const error = list.error ?? one.error
   const signedOut = useContext(SignedOutContext)
-  const [rated, setRated] = useState<Record<string, Rating | undefined>>({}) // this visit's changes, by "day#item"
+  const [rated, setRated] = useState<Record<string, Vote>>({}) // this visit's changes, by "day#item"
   const [rateError, setRateError] = useState("")
 
-  async function rate(day: string, item: number, rating: Rating, before?: Rating) {
+  async function rate(day: string, item: number, before: Vote, vote: Vote) {
     const key = `${day}#${item}`
-    setRated((r) => ({ ...r, [key]: rating })) // optimistic; put back on failure
+    setRated((r) => ({ ...r, [key]: { ...vote, saving: true } })) // optimistic; put back on failure
     setRateError("")
     try {
-      await api("feedback", { day, item, rating })
+      await api("feedback", { day, item, rating: vote.rating ?? null, reason: vote.reason })
+      setRated((r) => ({ ...r, [key]: vote }))
     } catch (e) {
       setRated((r) => ({ ...r, [key]: before }))
       if (e instanceof SignedOut) signedOut()
@@ -80,10 +92,10 @@ export default function DigestPage({ archive, day, go }: { archive: HTMLDivEleme
         <DigestContent key={shown.day} digest={shown.digest} day={shown.day} latest={shown.day === days[0]} rateError={rateError}>
           {(item, i, lead) => {
             const key = `${shown.day}#${i}`
-            const rating = key in rated ? rated[key] : shown.feedback?.[String(i)]
+            const vote = rated[key] ?? { rating: shown.feedback?.[i], reason: shown.reasons?.[i] }
             return (
-              <ItemCard key={key} day={shown.day} item={item} n={i + 1} lead={lead} rating={rating}
-                onRate={(r) => r !== rating && rate(shown.day, i, r, rating)} />
+              <ItemCard key={key} day={shown.day} item={item} n={i + 1} lead={lead} vote={vote}
+                onRate={(next) => rate(shown.day, i, vote, next)} />
             )
           }}
         </DigestContent>
@@ -174,11 +186,11 @@ function Player({ url, stories }: { url: string; stories?: string[] }) {
   )
 }
 
-type CardProps = { day: string; item: Item; n: number; lead?: boolean; rating?: Rating; onRate: (r: Rating) => void }
+type CardProps = { day: string; item: Item; n: number; lead?: boolean; vote: Vote; onRate: (vote: Vote) => void }
 
 // The story's picture (specs/012-article-pictures): a banner on the first story, a thumbnail beside the title on
 // the others, nothing when there is none or it fails to load. Decorative, so empty alt text.
-function ItemCard({ day, item, n, lead, rating, onRate }: CardProps) {
+function ItemCard({ day, item, n, lead, vote: { rating, reason, saving }, onRate }: CardProps) {
   const [broken, setBroken] = useState(false)
   const picture = item.image && !broken && (
     <img
@@ -224,13 +236,25 @@ function ItemCard({ day, item, n, lead, rating, onRate }: CardProps) {
                 size="icon-lg"
                 aria-label={label}
                 aria-pressed={rating === value}
-                onClick={() => onRate(value)}
+                disabled={saving}
+                onClick={() => onRate(value === rating ? {} : { rating: value })}
               >
                 <Icon className={rating === value ? "fill-current" : undefined} />
               </Button>
             ))}
           </div>
         </div>
+        {rating && (
+          <div className="flex justify-end pt-1">
+            <NativeSelect aria-label={`Reason for rating story ${n}`} value={reason ?? ""} disabled={saving}
+              onChange={(e) => onRate({ rating, reason: e.target.value })}>
+              <NativeSelectOption value="" disabled>Optional reason</NativeSelectOption>
+              {Object.entries(reasons[rating]).map(([code, label]) => (
+                <NativeSelectOption key={code} value={code}>{label}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+        )}
       </div>
     </li>
   )
