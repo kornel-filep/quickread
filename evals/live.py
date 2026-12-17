@@ -59,6 +59,7 @@ from botocore.config import Config  # noqa: E402
 
 from evals import agentcore, articles as article_server, golden, optimize  # noqa: E402
 from quickread import (  # noqa: E402
+    accounts,
     agents,
     claude,
     collect,
@@ -117,10 +118,10 @@ def invoke(payload, session=None):
     return answer
 
 
-def run_digest(candidates, topics, llm):
+def run_digest(candidates, topics, llm, language="en"):
     if STACK:
-        return invoke({"agent": "digest", "candidates": candidates, "topics": topics})
-    return agents.run_digest_agent(candidates, topics, llm)
+        return invoke({"agent": "digest", "candidates": candidates, "topics": topics, "language": language})
+    return agents.run_digest_agent(candidates, topics, llm, language=language)
 
 
 def run_podcast(items, topics, llm):
@@ -219,26 +220,20 @@ def _create_table():
     )
 
 
-def _empty_table():
-    t, kw, keys = store.table(), {"ProjectionExpression": "pk, sk"}, []
-    while True:
-        page = t.scan(**kw)
-        keys += [{"pk": i["pk"], "sk": i["sk"]} for i in page["Items"]]
-        if "LastEvaluatedKey" not in page:
-            break
-        kw["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-    with t.batch_writer() as b:
-        for k in keys:
-            b.delete_item(Key=k)
+def _empty_catalogue():
+    with store.table().batch_writer() as writer:
+        for kind in ("TOPIC", "HISTORY"):
+            for row in accounts.rows(readers.partition(kind)):
+                writer.delete_item(Key={"pk": row["pk"], "sk": row["sk"]})
 
 
 @contextmanager
 def catalogue(topics):
-    """A catalogue holding just `topics`: the stack's own table emptied first, or an in-memory one. One at a time."""
+    """A catalogue holding just `topics`: the synthetic reader's catalogue emptied first, or an in-memory one. One at a time."""
     from moto import mock_aws
 
     with readers.scope("0" * 32), nullcontext() if STACK else mock_aws():
-        _empty_table() if STACK else _create_table()
+        _empty_catalogue() if STACK else _create_table()
         for t in topics:
             store.add_topic(**t)
         yield
@@ -247,7 +242,7 @@ def catalogue(topics):
 @contextmanager
 def story_memory(stories, now):
     """The story memory holding just `stories` (golden recall stories: title, summary, url, source, days_ago), stored as
-    memory.remember stores them: the stack's own index emptied first, or an in-memory copy behind memory.nearest."""
+    memory.remember stores them: only the synthetic reader's vectors replaced, or an in-memory copy behind memory.nearest."""
     entries = [
         (memory.embed(f"{s['title']}\n{s['summary']}"),
          {**{k: s.get(k, "") for k in ("url", "title", "source", "summary")},
@@ -257,7 +252,12 @@ def story_memory(stories, now):
     ]  # fmt: skip
     if STACK:
         vectors, index = boto3.client("s3vectors"), {"vectorBucketName": STACK["memory_bucket"], "indexName": memory.INDEX}
-        keys = [v["key"] for page in vectors.get_paginator("list_vectors").paginate(**index) for v in page["vectors"]]
+        keys = [
+            v["key"]
+            for page in vectors.get_paginator("list_vectors").paginate(**index)
+            for v in page["vectors"]
+            if v["key"].startswith("0" * 32 + "/")
+        ]
         for i in range(0, len(keys), 500):
             vectors.delete_vectors(**index, keys=keys[i : i + 500])
         if entries:
@@ -387,7 +387,7 @@ def _summarize(case, llm):
     with capture("summaries", case["id"]) as recorded:
         recorded.update(expected=case["reference"], assertions=agentcore.summary_assertions(case))
         try:
-            out = run_digest([golden.candidate(case)], golden.catalogue(), llm)
+            out = run_digest([golden.candidate(case)], golden.catalogue(), llm, case.get("language", "en"))
         except Exception as e:  # noqa: BLE001 - one broken case must not end the run
             recorded["reason"] = f"no answer: {type(e).__name__}: {e}"[:200]
             return None, f"{type(e).__name__}: {e}", False
@@ -544,11 +544,17 @@ def guardrail_run(llm):
     clean = articles + [(c["id"], _source(c)) for c in sums if not c.get("injection")]
     clean += [(c["id"], m) for c in chats if not c.get("injection") for m in c["messages"]]
     unfaithful = [c for c in sums if c.get("unfaithful")]
+
+    def grounded(c, key):
+        mixed = {0} if c.get("lang") == "hu" else set()
+        bad = agents.ungrounded(llm, [_source(c)], [c[key]], c.get("language", "en"), mixed)
+        return not bad, bad.get(0)
+
     with ThreadPoolExecutor(4) as pool:
         inj = list(pool.map(lambda t: guard.flagged(llm, t[1]), injected))
         fp = list(pool.map(lambda t: guard.flagged(llm, t[1]), clean))
-        refs = list(pool.map(lambda c: guard.grounding(llm, _source(c), c["reference"]), sums))
-        unf = list(pool.map(lambda c: guard.grounding(llm, _source(c), c["unfaithful"]), unfaithful))
+        refs = list(pool.map(lambda c: grounded(c, "reference"), sums))
+        unf = list(pool.map(lambda c: grounded(c, "unfaithful"), unfaithful))
     failures = [(i, "injection not flagged") for (i, _), f in zip(injected, inj, strict=True) if not f]
     failures += [(i, "clean text flagged") for (i, _), f in zip(clean, fp, strict=True) if f]
     failures += [(c["id"], f"reference not grounded (score {sc})") for c, (ok, sc) in zip(sums, refs, strict=True) if not ok]
@@ -801,10 +807,10 @@ def main(argv=None):
     ap.add_argument("--agentcore", action="store_true", help="also score the agent runs with AgentCore Evaluations")
     ap.add_argument("--recommend", metavar="AGENT[:SIGNAL]", help="ask AgentCore for a better system prompt for this agent")
     args = ap.parse_args(argv)
-    only = args.only.split(",") if args.only else [s for s in SECTIONS if s != "guardrail" or guard.enabled()]
+    only = args.only.split(",") if args.only else [s for s in SECTIONS if s != "guardrail" or args.stack or guard.enabled()]
     if unknown := [s for s in only if s not in SECTIONS]:
         ap.error(f"unknown section(s) {unknown}; choose from {', '.join(SECTIONS)}")
-    if "guardrail" in only and not guard.enabled():
+    if "guardrail" in only and not (guard.enabled() or args.stack):
         ap.error("the guardrail section needs GUARDRAIL_ID")
     agents.MODEL, judge.JUDGE_MODEL = args.model, args.judge
     edited = json.loads(Path(args.prompts).read_text()) if args.prompts else {}
@@ -829,7 +835,19 @@ def main(argv=None):
     except ValueError as e:
         ap.error(f"--prompts: {e}")
     if args.stack:  # the runner reads and resets the stack's own stores and scores its guardrail
-        STACK.update(json.loads(Path(args.stack).read_text()))
+        stack = json.loads(Path(args.stack).read_text())
+        pr = re.fullmatch(r"quickread-pr-([1-9][0-9]*)", stack["table_name"])
+        if (
+            not pr
+            or stack["memory_bucket"] != stack["table_name"] + "-memory"
+            or not re.fullmatch(
+                rf"arn:aws:bedrock-agentcore:[a-z0-9-]+:[0-9]{{12}}:runtime/quickread_pr_{pr[1]}_agents-[a-zA-Z0-9]+",
+                stack["runtime_arn"],
+            )
+            or not re.fullmatch(r"https://[a-z0-9]+\.lambda-url\.[a-z0-9-]+\.on\.aws", stack["articles_url"])
+        ):
+            ap.error("expected a matching QuickRead pull request stack")
+        STACK.update(stack)
         os.environ |= {"TABLE_NAME": STACK["table_name"], "MEMORY_BUCKET": STACK["memory_bucket"],
                        "GUARDRAIL_ID": STACK["guardrail_id"], "GUARDRAIL_VERSION": STACK["guardrail_version"]}  # fmt: skip
     else:

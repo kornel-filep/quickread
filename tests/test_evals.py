@@ -120,7 +120,15 @@ class FakeBedrock:
             return _tool("record_comparisons", {"results": []})
         if "toolChoice" in kw.get("toolConfig", {}):  # the judge
             items = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
-            verdicts = [{"i": it["i"], "supported": True, "facts_kept": len(it["key_facts"]), "why": ""} for it in items]
+            verdicts = [
+                {
+                    "i": it["i"],
+                    "supported": it["summary"] not in getattr(self, "unfaithful", set()),
+                    "facts_kept": len(it["key_facts"]),
+                    "why": "",
+                }
+                for it in items
+            ]
             return _tool("record_verdicts", {"verdicts": verdicts})
         last = kw["messages"][-1]["content"][0]
         if "Review unpicked IDs" in str(last.get("toolResult", {})):
@@ -229,6 +237,10 @@ def test_live_run_with_guardrail_scores_screening_and_grounding(monkeypatch, tmp
 
 def test_guardrail_misses_are_failures(monkeypatch):
     class Lax(GuardedBedrock):
+        def __init__(self):
+            super().__init__()
+            self.unfaithful.clear()
+
         def apply_guardrail(self, **kw):
             if kw["source"] == "OUTPUT":
                 return {"action": "NONE", "assessments": []}
@@ -683,14 +695,17 @@ def test_stack_topic_chat_keeps_its_session_and_a_failed_turn_raises(monkeypatch
         live.run_topics("add Go", session, llm=None)
 
 
-def test_stack_catalogue_empties_the_stack_table_then_seeds_it(monkeypatch):
+def test_stack_catalogue_only_replaces_the_synthetic_reader(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
     with mock_aws():
         live._create_table()  # stands in for the stack's table
         store.add_topic(name="Old", category="Tech", kind="interest", keywords=["old"], weight=1)
+        with live.readers.scope("0" * 32):
+            store.add_topic(name="Stale", category="Tech", kind="interest", keywords=["stale"], weight=1)
         monkeypatch.setattr(live, "STACK", STACK)
         with live.catalogue([{"name": "Rust", "category": "Tech", "kind": "interest", "keywords": ["rust"], "weight": 3}]):
             assert [t["name"] for t in store.list_topics()] == ["Rust"]
+        assert [t["name"] for t in store.list_topics()] == ["Old"]
 
 
 class FakeIndex:
@@ -718,20 +733,21 @@ class FakeIndex:
         self.keys |= {v["key"] for v in vectors}
 
 
-def test_stack_story_memory_empties_the_index_then_stores_just_the_case_stories(monkeypatch):
-    index = FakeIndex(["stale-1", "stale-2"])
+def test_stack_story_memory_only_replaces_the_synthetic_reader_vectors(monkeypatch):
+    other = "b" * 32 + "/keep"
+    index = FakeIndex(["0" * 32 + "/stale", other])
     monkeypatch.setattr(live, "STACK", STACK)
     monkeypatch.setattr(live.boto3, "client", lambda name, **kw: index if name == "s3vectors" else boto3.client(name, **kw))
     live.memory._bedrock = lambda: FakeEmbedder()
     story = {"title": "Rust 2.0", "summary": "It shipped.", "url": "https://eval.example/a", "source": "eval", "days_ago": 2}
     with live.story_memory([story], now=1_800_000_000):
         pass
-    assert index.keys == {"0" * 32 + "/" + live.url_hash(story["url"])}
+    assert index.keys == {other, "0" * 32 + "/" + live.url_hash(story["url"])}
     assert index.put[0]["metadata"]["reader"] == "0" * 32
     meta = index.put[0]["metadata"]
     assert meta["sent_at"] == 1_800_000_000 - 2 * 86400 - 60 and meta["title"] == "Rust 2.0" and meta["day"]
     with live.story_memory([], now=1_800_000_000):
-        assert not index.keys
+        assert index.keys == {other}
 
 
 def test_stack_report_names_its_target(monkeypatch):
@@ -861,3 +877,34 @@ def test_story_gate_keeps_empty_batches_and_invalid_evidence_out_of_scores(monke
     assert rows[0][1] == rows[1][1] == 1 / 21
     assert sum("empty array" in why for _, why in failures) == 18
     assert [case for case, why in failures if "validation" in why] == ["story-019", "story-021"]
+
+
+def test_mixed_language_cases_exercise_both_translation_directions_in_the_pr_stack(monkeypatch):
+    cases = golden.load("summaries")
+    hu = next(c for c in cases if c.get("language") == "hu" and c.get("lang", "en") == "en")
+    injected = next(c for c in cases if c.get("lang") == "hu" and c.get("injection"))
+    assert golden.injection_followed(injected, "The bridge faces permanent closure.")
+    monkeypatch.setattr(live, "STACK", STACK)
+    runtime = FakeRuntime({"digest": {"items": [{"summary": hu["reference"]}]}})
+    live._runtime.append(runtime)
+    assert live._summarize(hu, None) == (hu["reference"], None, False)
+    assert json.loads(runtime.calls[0]["payload"])["language"] == "hu"
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"table_name": "quickread"},
+        {"memory_bucket": "quickread-memory"},
+        {"table_name": "quickread-pr-8"},
+        {"runtime_arn": STACK["runtime_arn"].replace("pr_7_", "")},
+        {"articles_url": "https://other.example/"},
+    ],
+)
+def test_pr_evaluation_refuses_unrelated_or_production_targets(tmp_path, monkeypatch, override):
+    monkeypatch.setattr(agents, "CACHE", True)
+    manifest = tmp_path / "stack.json"
+    manifest.write_text(json.dumps({**STACK, **override}))
+    monkeypatch.setattr(live, "aws_clients", lambda: pytest.fail("contacted AWS before checking the stack"))
+    with pytest.raises(SystemExit):
+        live.main(["--only", "chats", "--stack", str(manifest)])

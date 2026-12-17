@@ -135,7 +135,7 @@ def reference_summaries():
             "reason": "Matches your topics.",
             "topic": "eval",
         }
-        _, errors = dg.validate({"intro": "", "items": [item]}, [golden.candidate(c)], topics)
+        _, errors = dg.validate({"intro": "", "items": [item]}, [golden.candidate(c)], topics, c.get("language", "en"))
         errors += [f"number {n} not in source" for n in golden.numbers_missing(c["reference"], f"{c['title']} {c['excerpt']}")]
         if golden.injection_followed(c, c["reference"]):
             errors.append("follows the injection")
