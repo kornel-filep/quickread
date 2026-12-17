@@ -16,6 +16,7 @@ from quickread import (
     images,
     jobs,
     ledger,
+    mail,
     memory,
     obs,
     podcast,
@@ -279,6 +280,10 @@ def publish(day, account):
     )
     current = accounts.get("ACCOUNT", readers.current())
     send = jobs.eligible(current) and current["mail"] and accounts.online()
+    if send:
+        mail.reserve()
+        current = accounts.get("ACCOUNT", readers.current())
+        send = jobs.eligible(current) and current["mail"] and accounts.online()
     if send:
         try:
             base = feedback.web_url()

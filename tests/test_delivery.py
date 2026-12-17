@@ -8,6 +8,7 @@ import pytest
 from conftest import sent_emails
 
 from quickread import accounts, collect, daily, digest, jobs, readers, topics
+from quickread.mail import reserve
 
 
 @pytest.fixture
@@ -143,3 +144,30 @@ def test_account_or_operator_pause_at_the_write_boundary_cancels_publication(new
         assert not digest.recent_days()
         assert not sent_emails()
         assert not list(accounts.rows(readers.partition("SEEN")))
+
+
+def test_sandbox_paces_concurrent_senders_and_stops_at_quota(aws, monkeypatch):
+    from types import SimpleNamespace
+
+    from quickread import mail
+
+    clock = [100.0]
+    quota = {"Max24HourSend": 200, "MaxSendRate": 1, "SentLast24Hours": 0}
+    account = {"ProductionAccessEnabled": False, "SendingEnabled": True, "SendQuota": quota}
+    ses = SimpleNamespace(get_account=lambda: account)
+    monkeypatch.setattr(mail, "directory", lambda: ses)
+    monkeypatch.setattr(
+        mail, "time", SimpleNamespace(time=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    )
+    assert reserve() is ses
+    assert reserve() is ses
+    assert 101 <= clock[0] < 103
+    quota["SentLast24Hours"] = 200
+    with pytest.raises(mail.Unavailable):
+        reserve()
+    quota["SentLast24Hours"] = 0
+    account["ProductionAccessEnabled"] = True
+    assert reserve() is None
+    account["SendingEnabled"] = False
+    with pytest.raises(mail.Unavailable):
+        reserve()

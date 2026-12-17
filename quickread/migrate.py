@@ -11,7 +11,7 @@ import time
 import boto3
 from botocore.exceptions import ClientError
 
-from quickread import accounts, audio, lifecycle, memory, rank, readers, topics
+from quickread import accounts, audio, lifecycle, mail, memory, rank, readers, topics
 
 
 def require(condition):
@@ -50,6 +50,16 @@ def checksum(s3, bucket, key):
     return result.digest()
 
 
+def media_target(key):
+    # A previous rebuild kept a second set of pictures for the same day and item numbers.
+    revised = re.fullmatch(r"images/(\d{4}-\d\d-\d\d)/[A-Za-z0-9_-]+/\d+\.(jpg|webp|gif|png)", key)
+    if revised:
+        return f"images/{readers.current()}/{revised[1]}/{hashlib.sha256(key.encode()).hexdigest()}.{revised[2]}"
+    require(re.fullmatch(r"(audio|images)/\d{4}-\d\d-\d\d/[A-Za-z0-9._-]+\.(mp3|jpg|webp|gif|png)", key))
+    folder, path = key.split("/", 1)
+    return f"{folder}/{readers.current()}/{path}"
+
+
 def media(s3, bucket, copy, verify):
     keys = {}
     counts = {"media_versions": 0, "media_delete_markers": 0}
@@ -62,12 +72,12 @@ def media(s3, bucket, copy, verify):
                     key = obj["Key"]
                     scoped = key.startswith(prefix + "/")
                     if not scoped:
-                        require(re.fullmatch(r"[a-z]+/\d{4}-\d\d-\d\d/[^/]+", key))
+                        media_target(key)
                         counts[field] += 1
                     if kind == "Versions" and obj["IsLatest"]:
                         (existing if scoped else old).add(key)
         for key in old:
-            dest = prefix + key[len(folder) :]
+            dest = media_target(key)
             keys[key] = dest
             if copy and dest not in existing:
                 s3.copy_object(Bucket=bucket, Key=dest, CopySource={"Bucket": bucket, "Key": key})
@@ -95,6 +105,7 @@ def inventory():
         "LIMIT",
         "USAGE",
         "PROVISION",
+        "RECIPIENT",
         "CHAT",
         "INVITE",
     }
@@ -269,8 +280,11 @@ def run(action, *, isolation_checked=False):
         monitor = accounts.get("ACCOUNT", state["canary"])
         require(monitor.get("synthetic") and monitor["status"] == "active" and not monitor["admin"])
         require(not list(accounts.rows("DIGEST#" + state["canary"])))
-        mail = boto3.client("sesv2").get_account()
-        require(mail.get("ProductionAccessEnabled") and mail.get("SendingEnabled"))
+        ses = boto3.client("sesv2")
+        sending = ses.get_account()
+        require(mail.available(sending))
+        if not sending.get("ProductionAccessEnabled"):
+            require(ses.get_email_identity(EmailIdentity=a["email"]).get("VerifiedForSendingStatus"))
         bedrock = boto3.client("bedrock", region_name=os.environ["BEDROCK_REGION"])
         require(not bedrock.get_model_invocation_logging_configuration().get("loggingConfig"))
         control(state, admission=True, opened=True)

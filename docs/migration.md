@@ -17,7 +17,7 @@ Use [infrastructure setup](../infra/README.md) for the backend and provider conf
 | Catalogue and history | Copy `TOPIC` and `HISTORY` with versions, exclusions, categories and undo records. Compare ranking on the saved digest items in catalogue order. |
 | Digests and stories | Copy `DIGEST`, `FEEDBACK`, `FOLLOW` and `SEEN`. Keep timelines, earlier coverage, rating reasons and references. Check the URL at each rated item position. Stop for a pending digest. |
 | Personal learning | Copy `LEARNING`, `LABEL`, `RANKING` and `BLIND`. Preserve the ranking mode and history. Keep prior ratings private. |
-| S3 media | Inventory original audio and image versions and deletion markers. Copy the current objects into `audio/<reader ID>/` and `images/<reader ID>/`. Update the digest references. Compare content hashes and check signing. Keep prior versions at the original keys. |
+| S3 media | Inventory original audio and image versions and deletion markers. Copy the current objects into `audio/<reader ID>/` and `images/<reader ID>/`. Keep pictures from an earlier rebuild under distinct names. Update the digest references. Compare content hashes and check signing. Keep prior versions at the original keys. |
 | S3 Vectors | Keep the original index. Copy the data and metadata under `<reader ID>/<URL hash>`. Include the ID in filterable metadata. Verify each vector. Filter before nearest-neighbor selection. |
 | Public feeds | The dispatcher replaces `feeds/current.json.gz`. It contains no reader choices. Previous versions expire after one day. |
 | Accounts | Cognito holds passwords and authenticators under opaque usernames. DynamoDB holds verified addresses, roles, preferences and a hashed lookup key. Store hashes of invitations, verification codes, session tokens and recovery codes. The MFA setup record holds a short-lived access token for verification. Restrict its table access. |
@@ -30,6 +30,28 @@ Keep the original data and backups inaccessible to runtime roles. Keep the state
 The previous configuration put the web password and cookie key in state. Removing the resources from current state
 does not remove old versions. Treat all versions as secret. The new state includes a confidential Cognito client secret.
 Restrict state and backup access, audit readers and set an approved expiry for obsolete copies.
+
+## Email in the SES sandbox
+
+Keep SES in the [sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html).
+Send only to an eligible address. The regional limit is 200 messages in 24 hours and one per second.
+The app and daily jobs reserve one shared sending slot in DynamoDB. They check the remaining SES quota.
+A full quota or a delivery failure leaves the digest on the web. Do not retry an uncertain delivery.
+The quota includes other senders in the same AWS account and region.
+
+1. Enter a valid invitation or confirm a change of address in Settings.
+   For a new address, Amazon sends an [identity verification link](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_CreateEmailIdentity.html).
+   Amazon adds the address as a sending identity in this AWS account. The app roles can send only from the QuickRead sender.
+   Accept only a request that you started. Amazon controls the language of this first message.
+2. Open that link. Return to the app and select **Request QuickRead code**.
+   If a QuickRead code arrived directly, use it. A code expires after 15 minutes.
+   The Amazon link alone cannot create a reader, change an account or redeem an invitation.
+   Password recovery uses only the existing verified address.
+3. The web role tags new identities with `Project=quickread-reader`.
+   The hourly job removes unused addresses with this tag after 22 hours. A new request can then start again.
+   The job also removes these identities after a reader changes the address or deletes the account.
+   It leaves other SES identities and the configured owner identity intact.
+   During restore, reconcile the recipient records against the current tagged identities and account addresses.
 
 ## Before the maintenance window
 
@@ -46,9 +68,8 @@ Restrict state and backup access, audit readers and set an approved expiry for o
    Confirm that the administrator controls the address and still knows the current app password.
    Use only public feeds. Do not put subscriptions, access tokens or credentials in feed URLs.
    The collector uses the feed host as the source name. It omits invalid article links and links over 2,048 bytes.
-4. Check [SES production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html)
-   in the sending region, sender verification, DKIM, quotas, bounces and suppression.
-   The sandbox restricts recipients. Leave admission closed until verification and recovery mail can reach readers.
+4. Check SES sending, the verified owner address, sender verification, DKIM, quotas, bounces and suppression.
+   Use the sandbox procedure above. Leave admission closed until the identity and delivery checks pass.
    Confirm the alarms subscription. Check Lambda concurrency for five workers and the unreserved capacity.
    Check model, guardrail, embedding, Polly and SES quotas and costs for the group.
 5. The deployment removes [Bedrock invocation logging](https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html)
@@ -71,11 +92,11 @@ Restrict state and backup access, audit readers and set an approved expiry for o
 2. Deploy the reviewed version in the maintenance window. Wait for all application, agent and QA updates.
    The new code checks the migration record and table ID. A missing record keeps reader requests and jobs closed.
    Keep the schedules and access under operator control until verification. Check that the old app cannot serve requests.
-   Allow time for S3 versioning to take effect. Check the new pool, web origin, IAM grants and secret identifiers.
+   [Wait 15 minutes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/manage-versioning-examples.html) after you first enable S3 versioning. Check the new pool, web origin, IAM grants and secret identifiers.
 3. Use a separate, temporary migration role. It needs access to the named table and its backups, the media bucket
    and versions, the story index, the two migration secrets and the new pool. Permit read of the legacy value
    and write of the synthetic secret only. The dry run needs no secret, mail or Cognito access.
-   For `open`, permit `ses:GetAccount` and `bedrock:GetModelInvocationLoggingConfiguration`.
+   For `open`, permit `ses:GetAccount`, `ses:GetEmailIdentity` for the owner and `bedrock:GetModelInvocationLoggingConfiguration`.
    These checks read service settings. They do not send mail or run a model.
    Install locked dependencies with `uv sync --locked`. The AWS SDK needs an input session it can use.
    Use an AWS profile with short-lived credentials. Keep login support packages out of deployment bundles.
@@ -155,7 +176,8 @@ aws lambda invoke --function-name quickread-dispatch --cli-binary-format raw-in-
 
 If any check fails, keep registration closed. After all checks pass, the owner can attest to the isolation tests.
 This command also checks the sole administrator, the registered factor in Cognito and the empty monitor.
-It requires [SES production access and sending](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_GetAccount.html).
+It checks [SES sending and the available quota](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_GetAccount.html).
+In the sandbox it also checks the administrator's verified address.
 It requires no [model invocation logging configuration](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_GetModelInvocationLoggingConfiguration.html) in the Bedrock region.
 It closes registration before it checks these conditions. It does not send an invitation.
 

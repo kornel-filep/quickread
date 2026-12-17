@@ -1,7 +1,7 @@
-import { useContext, useState, type FormEvent } from "react"
+import { useContext, useState } from "react"
 
 import { api, SignedOut, SignedOutContext, type Reader } from "@/api"
-import { Field, Otp, Password, Step, Submit } from "@/components/forms"
+import { accountFields, EmailDelivery, Field, Otp, Password, Step, Submit, type AccountEvent } from "@/components/forms"
 import { Languages, PreferencesList } from "@/components/preferences"
 import { Button } from "@/components/ui/button"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -45,9 +45,8 @@ export default function Settings({ reader, save, go }: Props) {
     setSaved(true)
   }
 
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const fields = Object.fromEntries(new FormData(e.currentTarget))
+  async function submit(e: AccountEvent) {
+    const { fields, resend } = accountFields(e)
     setBusy(true)
     setError("")
     setSaved(false)
@@ -62,7 +61,10 @@ export default function Settings({ reader, save, go }: Props) {
       if ("deleted" in result) return signedOut()
       if ("step" in result) {
         if (result.step === "login") return signedOut()
-        if (result.step === "verify") return setNextEmail(String(fields.email))
+        if (result.step === "verify") {
+          setSaved(resend)
+          return setNextEmail(String(fields.email))
+        }
         if (result.step === "enroll") setSetup(result)
       } else if (result.codes) setSetup(result)
       else apply(result)
@@ -100,13 +102,14 @@ export default function Settings({ reader, save, go }: Props) {
                 autoComplete="email"
                 readOnly={!!nextEmail}
               />
+              {!nextEmail && <EmailDelivery />}
               {nextEmail && (
                 <Field label={t("Email verification code", "E-mailben kapott kód")} id="proof" autoComplete="one-time-code" />
               )}
             </>
           )}
           <Password />
-          {reader.mfa && <Otp key={nextEmail} />}
+          {reader.mfa && <Otp key={nextEmail + saved} />}
           {action === "password" && (
             <>
               <Password fresh />
@@ -118,10 +121,19 @@ export default function Settings({ reader, save, go }: Props) {
               </p>
             </>
           )}
+          {saved && (
+            <p role="status">
+              {t(
+                "Check your inbox again for the QuickRead code.",
+                "Nézd meg újra a leveleidet, hogy megérkezett-e a QuickRead-kód."
+              )}
+            </p>
+          )}
           {error && <p role="alert">{error}</p>}
           <Submit busy={busy} variant={action === "delete" ? "destructive" : "default"}>
             {action === "email" && !nextEmail ? t("Send code", "Kód küldése") : labels[action]}
           </Submit>
+          {nextEmail && <EmailDelivery request={submit} busy={busy} />}
           <Button variant="ghost" type="button" onClick={() => edit()}>
             {t("Cancel", "Mégse")}
           </Button>

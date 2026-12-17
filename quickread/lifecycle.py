@@ -6,7 +6,7 @@ import os
 import boto3
 from botocore.exceptions import ClientError
 
-from quickread import accounts, memory, obs, readers, topics
+from quickread import accounts, mail, memory, obs, readers, topics
 
 LEGACY = ("TOPIC", "HISTORY", "DIGEST", "FEEDBACK", "FOLLOW", "SEEN", "LEARNING", "LABEL", "RANKING", "BLIND")
 PRIVATE = (*LEGACY, "RUN", "CALIBRATION")
@@ -122,6 +122,14 @@ def cleanup():
             topics.table().delete_item(Key={"pk": "PROVISION", "sk": uid})
         except Exception as exc:
             logging.error("Provision cleanup failed (%s)", type(exc).__name__)
+            failures += 1
+    for item in accounts.rows("RECIPIENT"):
+        if item["expires"] > accounts.now() or accounts.get("EMAIL", item["sk"]):
+            continue
+        try:
+            mail.remove_unused(item, accounts.now())
+        except Exception as exc:
+            logging.error("Recipient cleanup failed (%s)", type(exc).__name__)
             failures += 1
     # Synthesis tasks may finish after the invocation that submitted them.
     for uid, at in markers.items():

@@ -18,6 +18,7 @@ export function useText() {
 
 const errors: Record<string, string> = {
   "Sign-in failed.": "Nem sikerült bejelentkezni. Ellenőrizd az adatokat.",
+  "Email is temporarily unavailable. Try again later.": "Az e-mail-küldés átmenetileg nem működik. Próbáld újra később.",
   "Please try again later.": "Próbáld újra később.",
   "Invalid or expired invitation.": "A meghívó érvénytelen vagy lejárt.",
   "The request expired or changed. Please try again.": "A kérés lejárt vagy módosult. Próbáld újra.",

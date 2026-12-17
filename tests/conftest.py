@@ -14,7 +14,7 @@ from botocore.session import get_session
 from botocore.validate import validate_parameters
 from moto import mock_aws
 
-from quickread import accounts, readers
+from quickread import accounts, mail, readers
 
 
 @pytest.fixture(autouse=True)
@@ -128,6 +128,7 @@ def aws(monkeypatch, fake_memory):
     }.items():
         monkeypatch.setenv(k, v)
     monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.setattr(mail, "reserve", lambda: None)
     with mock_aws():
         boto3.client("dynamodb").create_table(
             TableName="quickread",

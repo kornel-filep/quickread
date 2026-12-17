@@ -755,3 +755,12 @@ def test_final_language_check_can_veto_speech_without_losing_publication(setup, 
     assert not setup.spoken and len(sent_emails()) == 1
     assert len(checked) == 1 and "Viszontlatasra." in checked[0]
     assert "audio" not in dg.get("2026-11-26")
+
+
+def test_email_preference_is_checked_after_the_sandbox_wait(setup, monkeypatch):
+    def opt_out():
+        accounts.save(accounts.get("ACCOUNT", "a" * 32), mail=False)
+
+    monkeypatch.setattr(daily.mail, "reserve", opt_out)
+    assert daily.run("2026-11-26")["status"] == "published"
+    assert dg.get("2026-11-26")["items"] and not sent_emails()

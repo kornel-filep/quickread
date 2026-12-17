@@ -39,7 +39,11 @@ test("only a verified invitation starts calibration, edits are applied after rev
   await click("Use an invite code")
   await fill("Invite code", "ABC123")
   await fill("Email", reader.email)
+  expect(screen.getByText(/sending identity/)).toBeInTheDocument()
   await click("Send code")
+  await click("Request QuickRead code")
+  expect(await screen.findByText(/Check your inbox again/)).toBeInTheDocument()
+  expect(calls.filter((c) => c.route === "POST register")).toHaveLength(2)
   await fill("Email verification code", "demo")
   await fill("First name", reader.name)
   await fill("New password", "kiwi orchard and lime")
@@ -253,4 +257,27 @@ test("shows codes after a verified login resumes interrupted enrollment", async 
   await click("Verify")
   expect(await screen.findByText("saved-after-retry")).toBeInTheDocument()
   expect(await button("I saved my codes")).toBeEnabled()
+})
+
+test("changing an address keeps the old account until the separate QuickRead code is verified", async () => {
+  at("/settings")
+  const calls = mockApi({
+    "POST security": (init) => ({
+      body: JSON.parse(String(init?.body)).proof ? { ...reader, email: "new@example.com" } : { step: "verify" },
+    }),
+  })
+  render(<App />)
+  await click("Change email")
+  expect(screen.getByText(/sending identity/)).toBeInTheDocument()
+  await fill("New email", "new@example.com")
+  await fill("Password", "old-password")
+  await click("Send code")
+  await fill("Email verification code", "invalid")
+  await click("Request QuickRead code")
+  expect(await screen.findByText(/Check your inbox again/)).toBeInTheDocument()
+  expect(calls.at(-1)?.body).toEqual({ action: "email", email: "new@example.com", password: "old-password" })
+  await userEvent.clear(await screen.findByLabelText("Email verification code"))
+  await fill("Email verification code", "confirmed")
+  await click("Change email")
+  expect(await screen.findByText("new@example.com")).toBeInTheDocument()
 })

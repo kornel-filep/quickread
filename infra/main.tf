@@ -294,16 +294,19 @@ locals {
     resources  = [aws_sesv2_email_identity.domain.arn]
     conditions = [{ test = "StringEquals", variable = "ses:FromAddress", values = [local.sender] }]
   }
-  snapshot       = "${aws_s3_bucket.audio.arn}/feeds/current.json.gz"
-  media          = [for folder in ["audio", "images"] : "${aws_s3_bucket.audio.arn}/${folder}/????????????????????????????????/*"]
-  ledger_writers = ["daily", "judge"]
+  mail_quota       = { actions = ["ses:GetAccount"], resources = ["*"] }
+  recipients       = ["${format(local.arn_pfx, "ses")}:identity/*@*"]
+  recipient_lookup = { actions = ["ses:GetEmailIdentity"], resources = local.recipients }
+  snapshot         = "${aws_s3_bucket.audio.arn}/feeds/current.json.gz"
+  media            = [for folder in ["audio", "images"] : "${aws_s3_bucket.audio.arn}/${folder}/????????????????????????????????/*"]
+  ledger_writers   = ["daily", "judge"]
   # Only scoped keys are accessible. The legacy partitions stay offline for rollback.
   private_keys = ["TOPIC#*", "HISTORY#*", "DIGEST#*", "FEEDBACK#*", "FOLLOW#*", "LEARNING#*", "RANKING#*", "BLIND#*"]
   db_grants = {
     web = {
       GetItem            = concat(local.private_keys, ["CALIBRATION#*", "ACCOUNT", "SESSION", "EMAIL", "INVITE", "VERIFY", "USAGE", "CONTROL", "MFA"])
       Query              = concat(local.private_keys, ["ACCOUNT", "INVITE"])
-      PutItem            = ["TOPIC#*", "HISTORY#*", "FEEDBACK#*", "FOLLOW#*", "LEARNING#*", "BLIND#*", "CALIBRATION#*", "ACCOUNT", "EMAIL", "MFA", "SESSION", "CHAT", "VERIFY", "INVITE", "PROVISION"]
+      PutItem            = ["LIMIT", "RECIPIENT", "TOPIC#*", "HISTORY#*", "FEEDBACK#*", "FOLLOW#*", "LEARNING#*", "BLIND#*", "CALIBRATION#*", "ACCOUNT", "EMAIL", "MFA", "SESSION", "CHAT", "VERIFY", "INVITE", "PROVISION"]
       UpdateItem         = ["INVITE", "LIMIT", "USAGE", "ACCOUNT", "SESSION"]
       DeleteItem         = ["CALIBRATION#*", "FEEDBACK#*", "EMAIL", "SESSION", "MFA", "PROVISION", "VERIFY"]
       ConditionCheckItem = ["CONTROL"]
@@ -312,7 +315,7 @@ locals {
     daily = {
       GetItem            = ["ACCOUNT", "CONTROL", "DIGEST#*", "LEARNING#*"]
       Query              = ["TOPIC#*", "FEEDBACK#*", "DIGEST#*", "FOLLOW#*"]
-      PutItem            = ["DIGEST#*", "RANKING#*", "LEARNING#*", "RUN#*", "SEEN#*"]
+      PutItem            = ["LIMIT", "DIGEST#*", "RANKING#*", "LEARNING#*", "RUN#*", "SEEN#*"]
       UpdateItem         = ["USAGE"]
       DeleteItem         = ["RUN#*"]
       BatchGetItem       = ["SEEN#*", "LABEL#*"]
@@ -320,9 +323,10 @@ locals {
       ConditionCheckItem = ["ACCOUNT", "CONTROL"]
     }
     cleanup = {
-      GetItem        = ["ACCOUNT", "CONTROL"]
-      Query          = concat(local.private_keys, ["SEEN#*", "LABEL#*", "RUN#*", "CALIBRATION#*", "ACCOUNT", "SESSION", "MFA", "CHAT", "PROVISION"])
-      DeleteItem     = ["ACCOUNT", "EMAIL", "PROVISION"]
+      GetItem        = ["ACCOUNT", "CONTROL", "EMAIL"]
+      UpdateItem     = ["RECIPIENT"]
+      Query          = concat(local.private_keys, ["RECIPIENT", "SEEN#*", "LABEL#*", "RUN#*", "CALIBRATION#*", "ACCOUNT", "SESSION", "MFA", "CHAT", "PROVISION"])
+      DeleteItem     = ["ACCOUNT", "EMAIL", "PROVISION", "RECIPIENT"]
       BatchWriteItem = concat(local.private_keys, ["SEEN#*", "LABEL#*", "RUN#*", "CALIBRATION#*", "SESSION", "MFA", "CHAT"])
     }
     judge = {
@@ -360,7 +364,7 @@ locals {
         AUDIO_BUCKET      = aws_s3_bucket.audio.id
       }
       statements = [
-        local.mail,
+        local.mail, local.mail_quota,
         { actions = ["s3vectors:QueryVectors", "s3vectors:GetVectors", "s3vectors:PutVectors"], resources = [aws_s3vectors_index.stories.index_arn] },
         { actions = ["bedrock:InvokeModel"], resources = [local.embed_model] },
         local.invoke_judge,
@@ -393,7 +397,11 @@ locals {
           resources = [aws_cognito_user_pool.readers.arn]
         },
         { actions = ["s3:GetObject"], resources = concat(local.media, [local.snapshot]) },
-        local.invoke_runtime, local.mail, local.worker,
+        local.invoke_runtime, local.mail, local.mail_quota, local.worker, local.recipient_lookup,
+        {
+          actions    = ["ses:CreateEmailIdentity", "ses:TagResource"], resources = local.recipients
+          conditions = [{ test = "StringEquals", variable = "aws:RequestTag/Project", values = ["quickread-reader"] }]
+        },
       ]
     }
     cleanup = {
@@ -406,6 +414,11 @@ locals {
         MEMORY_BUCKET = aws_s3vectors_vector_bucket.memory.vector_bucket_name
       }
       statements = [
+        local.recipient_lookup,
+        {
+          actions    = ["ses:DeleteEmailIdentity"], resources = local.recipients
+          conditions = [{ test = "StringEquals", variable = "aws:ResourceTag/Project", values = ["quickread-reader"] }]
+        },
         { actions = ["cognito-idp:AdminDeleteUser"], resources = [aws_cognito_user_pool.readers.arn] },
         { actions = ["s3vectors:ListVectors", "s3vectors:DeleteVectors"], resources = [aws_s3vectors_index.stories.index_arn] },
         { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/erased/*"] },

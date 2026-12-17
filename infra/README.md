@@ -45,7 +45,9 @@ The daily worker requires a trusted event. Use the dispatcher to refresh the pub
 See [migration](../docs/migration.md) for the commands.
 
 The deployed app uses a private Cognito user pool and an app client with a secret.
-QuickRead verifies the address with SES. Cognito checks passwords and TOTP codes.
+QuickRead verifies the address with a code. Cognito checks passwords and TOTP codes.
+The [SES sandbox procedure](../docs/migration.md#email-in-the-ses-sandbox) keeps the regional account in the sandbox.
+The reader must confirm a new address with Amazon before SES can deliver the QuickRead code.
 The administrator creates each invitation. Keep the old web secret available to the operator until verification.
 The monitoring account uses its own secret. The QA app keeps its existing separate secret.
 

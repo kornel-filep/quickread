@@ -410,3 +410,119 @@ def test_recover_code_issuance_after_provider_enrollment_succeeded(pool, monkeyp
     assert body(resumed)["mfa"] and len(body(resumed)["codes"]) == 8
     assert request("me", session=reader)["statusCode"] == 401
     assert "codes" not in body(login(otp="123456"))
+
+
+def test_sandbox_inbox_link_is_not_account_proof(admin, media, monkeypatch):
+    from conftest import sent_emails
+
+    from quickread import lifecycle
+
+    open_registration()
+    code = invite(admin)
+    data = {"code": code, "email": "member@example.net", "ui": "hu"}
+    client = sandbox(monkeypatch)
+    assert request("register", {**data, "code": "bad"})["statusCode"] == 400
+    assert not client.boxes
+    response = request("register", data)
+    assert body(response) == {"step": "verify"}
+    assert not sent_emails()
+    assert request("register", data)["body"] == response["body"]
+    assert client.created == [data["email"]]
+    assert request("register", {**data, "email": "alice@example.com"})["body"] == response["body"]
+    assert not sent_emails()
+    client.boxes[data["email"]]["VerifiedForSendingStatus"] = True
+    fields = {**data, "name": "Éva", "password": PASSWORD}
+    assert request("register", {**fields, "proof": "clicked link"})["statusCode"] == 400
+    assert not accounts.by_email(data["email"])
+    assert body(request("register", data)) == {"step": "verify"}
+    assert len(sent_emails()) == 1
+    assert request("register", {**fields, "proof": last_code()})["statusCode"] == 200
+    user = accounts.by_email(data["email"])
+    assert user and not user["admin"]
+    old = accounts.now()
+    monkeypatch.setattr(accounts, "now", lambda: old + 86400)
+    lifecycle.cleanup()
+    assert data["email"] in client.boxes
+    accounts.save(user, status="deleting", deleted=old)
+    lifecycle.cleanup()
+    assert not client.boxes
+    assert not list(accounts.rows("RECIPIENT"))
+
+
+def sandbox(monkeypatch):
+    from botocore.exceptions import ClientError
+
+    from quickread import mail
+
+    class Client:
+        def __init__(self):
+            self.boxes = {}
+            self.created = []
+
+        def get_email_identity(self, EmailIdentity):
+            if EmailIdentity not in self.boxes:
+                raise ClientError({"Error": {"Code": "NotFoundException"}}, "GetEmailIdentity")
+            return self.boxes[EmailIdentity]
+
+        def create_email_identity(self, EmailIdentity, Tags):
+            assert Tags == [{"Key": "Project", "Value": "quickread-reader"}]
+            self.created.append(EmailIdentity)
+            self.boxes[EmailIdentity] = {"Tags": Tags, "VerifiedForSendingStatus": False}
+
+        def delete_email_identity(self, EmailIdentity):
+            assert self.boxes[EmailIdentity].get("Tags")
+            del self.boxes[EmailIdentity]
+
+    ses = Client()
+    monkeypatch.setattr(mail, "directory", lambda: ses)
+    monkeypatch.setattr(mail, "reserve", lambda: ses)
+    return ses
+
+
+def test_sandbox_change_cleanup_and_unowned_identity(admin, media, monkeypatch):
+    from conftest import sent_emails
+
+    from quickread import lifecycle
+
+    ses = sandbox(monkeypatch)
+    session = cookie(login())
+    data = {"action": "email", "email": "new@example.net", "password": PASSWORD}
+    assert request("security", {**data, "password": "wrong"}, session)["statusCode"] == 401
+    assert not ses.created
+    assert body(request("security", data, session)) == {"step": "verify"}
+    assert len(ses.created) == 1 and not sent_emails()
+    assert accounts.get("ACCOUNT", ALICE)["email"] == "alice@example.com"
+    ses.boxes[data["email"]]["VerifiedForSendingStatus"] = True
+    request("security", data, session)
+    session = cookie(request("security", {**data, "proof": last_code()}, session))
+    assert accounts.by_email(data["email"])["sk"] == ALICE
+    other = "existing@example.net"
+    ses.boxes[other] = {"VerifiedForSendingStatus": True}
+    data["email"] = other
+    request("security", data, session)
+    assert request("security", {**data, "proof": last_code()}, session)["statusCode"] == 200
+    open_registration()
+    request("register", {"code": invite(admin), "email": "abandoned@example.net"})
+    assert len(ses.created) == 2
+    before = accounts.now()
+    monkeypatch.setattr(accounts, "now", lambda: before + 86400)
+    lifecycle.cleanup()
+    assert list(ses.boxes) == [other]
+    assert not list(accounts.rows("RECIPIENT"))
+
+
+def test_sandbox_quota_cannot_reveal_accounts(pool, admin, monkeypatch):
+    from quickread import mail
+
+    open_registration()
+    code = invite(admin)
+
+    def full():
+        raise mail.Unavailable()
+
+    monkeypatch.setattr(mail, "reserve", full)
+    for endpoint, params in [("forgot", {}), ("register", {"code": code})]:
+        known, unknown = [request(endpoint, {**params, "email": email}) for email in ("alice@example.com", "nobody@example.com")]
+        assert (known["statusCode"], known["body"]) == (unknown["statusCode"], unknown["body"])
+        assert "example.com" not in known["body"]
+        assert known["statusCode"] == 429

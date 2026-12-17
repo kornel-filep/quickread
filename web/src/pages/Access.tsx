@@ -1,8 +1,8 @@
 import { ArrowRight, Copy } from "lucide-react"
-import { lazy, Suspense, useState, type FormEvent } from "react"
+import { lazy, Suspense, useState } from "react"
 
 import { api, type Reader } from "@/api"
-import { Field, Otp, Password, Step, Submit } from "@/components/forms"
+import { accountFields, EmailDelivery, Field, Otp, Password, Step, Submit, type AccountEvent } from "@/components/forms"
 import { Button } from "@/components/ui/button"
 import { useText, type Language } from "@/lib/language"
 
@@ -175,12 +175,19 @@ export default function Access({ done, language }: { done: (account: Reader) => 
     setMode(next)
   }
 
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const fields = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
+  async function submit(e: AccountEvent) {
+    const { fields, resend } = accountFields(e)
     setError("")
     setBusy(true)
     try {
+      if (register && resend) {
+        setNotice("")
+        await api("register", { ...identity, ui: language })
+        setNotice(
+          t("Check your inbox again for the QuickRead code.", "Nézd meg újra a leveleidet, hogy megérkezett-e a QuickRead-kód.")
+        )
+        return
+      }
       if (mode === "invite" || mode === "forgot") {
         await api(mode === "invite" ? "register" : "forgot", { ...fields, ui: language })
         setIdentity({ email: fields.email, code: fields.code ?? "" })
@@ -239,7 +246,10 @@ export default function Access({ done, language }: { done: (account: Reader) => 
             {!challenge && !verify && (
               <Field id="email" label={t("Email", "E-mail-cím")} type="email" autoComplete="username" autoCapitalize="none" />
             )}
+            {mode === "invite" && <EmailDelivery />}
             {login && <Password />}
+            {register && <EmailDelivery request={submit} busy={busy} />}
+            {notice && <p role="status">{notice}</p>}
             {verify && (
               <>
                 <input type="hidden" name="email" autoComplete="username" value={identity.email} />
@@ -257,7 +267,6 @@ export default function Access({ done, language }: { done: (account: Reader) => 
             {mode === "recovery" && (
               <Field id="recovery" label={t("Recovery code", "Helyreállító kód")} autoCapitalize="none" autoComplete="off" />
             )}
-            {notice && <p role="status">{notice}</p>}
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}

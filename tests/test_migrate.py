@@ -12,20 +12,28 @@ from quickread import accounts, audio, collect, digest, learning, lifecycle, mig
 
 @pytest.fixture
 def readiness(monkeypatch):
-    mail = {"ProductionAccessEnabled": True, "SendingEnabled": True}
+    mail = {
+        "ProductionAccessEnabled": False,
+        "SendingEnabled": True,
+        "SendQuota": {"Max24HourSend": 200, "MaxSendRate": 1, "SentLast24Hours": 0},
+    }
+    identity = {"VerifiedForSendingStatus": True}
     logs = {}
     monkeypatch.setenv("BEDROCK_REGION", "eu-central-1")
 
     def client(name, **kwargs):
         if name == "sesv2":
-            return SimpleNamespace(get_account=lambda: mail)
+            return SimpleNamespace(
+                get_account=lambda: mail,
+                get_email_identity=lambda EmailIdentity: identity if EmailIdentity == "owner@example.com" else {},
+            )
         if name == "bedrock":
             assert kwargs["region_name"] == "eu-central-1"
             return SimpleNamespace(get_model_invocation_logging_configuration=lambda: logs)
         return boto3.client(name, **kwargs)
 
     monkeypatch.setattr(migrate, "boto3", SimpleNamespace(client=client))
-    return mail, logs
+    return mail, logs, identity
 
 
 @pytest.fixture
@@ -111,13 +119,23 @@ def test_resume_verify_and_gate(legacy, fake_memory, readiness, capsys):
     assert not accounts.admission()
     migrate.run("open", isolation_checked=True)
     assert accounts.admission()
-    mail, logs = readiness
-    for key in ("ProductionAccessEnabled", "SendingEnabled"):
-        mail[key] = False
+    mail, logs, identity = readiness
+    for target, key, bad in [
+        (mail, "SendingEnabled", False),
+        (identity, "VerifiedForSendingStatus", False),
+        (mail["SendQuota"], "Max24HourSend", 0),
+        (mail["SendQuota"], "MaxSendRate", 0),
+        (mail["SendQuota"], "SentLast24Hours", 200),
+    ]:
+        previous = target[key]
+        target[key] = bad
         with pytest.raises(RuntimeError):
             migrate.run("open", isolation_checked=True)
         assert not accounts.admission()
-        mail[key] = True
+        target[key] = previous
+    mail["ProductionAccessEnabled"] = True
+    identity["VerifiedForSendingStatus"] = False
+    migrate.run("open", isolation_checked=True)
     logs["loggingConfig"] = {"textDataDeliveryEnabled": True}
     with pytest.raises(RuntimeError):
         migrate.run("open", isolation_checked=True)
@@ -240,5 +258,40 @@ def test_inventory_counts_archived_versions_without_copying_over_them(legacy):
 
 def test_inventory_rejects_an_unrecognized_original_media_key(legacy):
     boto3.client("s3").put_object(Bucket="private-media", Key="audio/unknown.mp3", Body=b"old")
+    with pytest.raises(RuntimeError):
+        migrate.run("dry-run")
+
+
+def test_migration_keeps_revised_and_original_pictures_with_the_same_name(legacy):
+    s3 = boto3.client("s3")
+    key = "images/2026-12-01/rebuild-001a/0.jpg"
+    s3.put_object(Bucket="private-media", Key=key, Body=b"revised")
+    d = accounts.get("DIGEST", "2026-12-01")
+    d["items"][0]["image"] = key
+    topics.table().put_item(Item=d)
+    assert migrate.run("dry-run")["media"] == 3
+    migrate.run("pause")
+    migrate.run("copy")
+    assert migrate.run("verify")["media"] == 3
+    owner = accounts.get("CONTROL", "migration")["owner"]
+    with readers.scope(owner):
+        actual = digest.get("2026-12-01")["items"][0]["image"]
+        assert owner in audio.url(actual)
+        assert s3.get_object(Bucket="private-media", Key=actual)["Body"].read() == b"revised"
+        assert s3.get_object(Bucket="private-media", Key=f"images/{owner}/2026-12-01/0.jpg")["Body"].read() == b"private"
+        assert s3.get_object(Bucket="private-media", Key=key)["Body"].read() == b"revised"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "images/2026-12-01/../0.jpg",
+        "audio/2026-12-01/rev-1/0.mp3",
+        "images/2026-12-01/a/b/0.jpg",
+        "images/2026-12-01/rev-1/0.html",
+    ],
+)
+def test_migration_stops_on_an_unknown_nested_layout(legacy, key):
+    boto3.client("s3").put_object(Bucket="private-media", Key=key, Body=b"unexpected")
     with pytest.raises(RuntimeError):
         migrate.run("dry-run")

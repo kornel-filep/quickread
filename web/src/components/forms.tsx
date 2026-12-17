@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from "motion/react"
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react"
+import { useEffect, useRef, type ComponentProps, type FormEvent, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -48,6 +48,45 @@ export function Field({ label, id, type, ...props }: ComponentProps<"input"> & {
           className="h-12 min-w-0 rounded-lg border border-input bg-transparent px-3 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:bg-input/30"
           {...input}
         />
+      )}
+    </div>
+  )
+}
+
+export type AccountEvent = FormEvent<HTMLFormElement | HTMLButtonElement>
+
+export function accountFields(event: AccountEvent) {
+  event.preventDefault()
+  const target = event.currentTarget
+  const resend = target instanceof HTMLButtonElement
+  const fields = Object.fromEntries(new FormData(resend ? target.form! : target)) as Record<string, string>
+  if (resend) delete fields.proof
+  return { fields, resend }
+}
+
+export function EmailDelivery({ request, busy }: { request?: (event: AccountEvent) => void; busy?: boolean }) {
+  const t = useText()
+  return (
+    <div className="grid gap-3 text-sm text-muted-foreground">
+      {request ? (
+        <>
+          <p>
+            {t(
+              "Got a link from Amazon instead? Open it, then come back here to request your QuickRead code.",
+              "Kód helyett hivatkozást küldött az Amazon? Nyisd meg, majd itt kérd a QuickRead-kódot."
+            )}
+          </p>
+          <Button type="button" onClick={request} disabled={busy} variant="outline" className="h-auto min-h-11 text-foreground">
+            {t("Request QuickRead code", "QuickRead-kód kérése")}
+          </Button>
+        </>
+      ) : (
+        <p>
+          {t(
+            "Amazon may ask to verify your address as a sending identity in our AWS account. QuickRead sends mail only from its own address.",
+            "Az Amazon kérheti, hogy a címedet feladóként igazold az AWS-fiókunkban. A QuickRead csak a saját címéről küld levelet."
+          )}
+        </p>
       )}
     </div>
   )

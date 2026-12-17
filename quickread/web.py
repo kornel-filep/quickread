@@ -19,6 +19,7 @@ from quickread import (
     digest as dg,
     feedback,
     learning,
+    mail,
     obs,
     readers,
     stories,
@@ -285,6 +286,8 @@ def route(event):
 def handler(event, context=None):
     try:
         return route(event)
+    except mail.Unavailable:
+        return respond(429, {"error": "Email is temporarily unavailable. Try again later."})
     except accounts.Refused as exc:
         return respond(exc.status, {"error": exc.message})
     except ClientError as exc:

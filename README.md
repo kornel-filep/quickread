@@ -7,7 +7,9 @@ The interface and written digest can use English or Hungarian. Readers can use s
 ## First use
 
 1. The administrator generates a random code and copies it once. It expires in seven days.
-2. The reader enters the code, chooses an available email address and verifies it.
+2. The reader enters the code and chooses an available email address.
+   In the SES sandbox, Amazon can send a verification link first. Open it and return to QuickRead.
+   Select **Request QuickRead code**. Enter the separate code from QuickRead to verify the address.
    The reader sets a first name and password. The administrator must use an authenticator.
    Other readers can set one up in Settings. Save the single-use recovery codes separately.
 3. Choose interests, exclusions and languages. Check recent coverage.

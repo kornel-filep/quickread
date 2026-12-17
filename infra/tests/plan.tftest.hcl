@@ -230,6 +230,23 @@ run "plan" {
     error_message = "the digest must be sent from the domain with DKIM, an aligned MAIL FROM and DMARC (specs/009-custom-domain)"
   }
   assert {
+    condition = (
+      alltrue([for k in ["web", "daily"] :
+        contains(local.db_grants[k].PutItem, "LIMIT") &&
+        anytrue([for st in data.aws_iam_policy_document.fn[k].statement : contains(st.actions, "ses:GetAccount")]) &&
+        anytrue([for st in data.aws_iam_policy_document.fn[k].statement : contains(st.actions, "ses:SendEmail") && one(st.condition).variable == "ses:FromAddress" && one(one(st.condition).values) == local.sender])
+      ])
+      && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement :
+        contains(st.actions, "ses:CreateEmailIdentity") && endswith(one(st.resources), ":identity/*@*") && anytrue([for c in st.condition : c.variable == "aws:RequestTag/Project" && one(c.values) == "quickread-reader"])
+      ])
+      && anytrue([for st in data.aws_iam_policy_document.fn["cleanup"].statement :
+        contains(st.actions, "ses:DeleteEmailIdentity") && endswith(one(st.resources), ":identity/*@*") && one(st.condition).variable == "aws:ResourceTag/Project" && one(one(st.condition).values) == "quickread-reader"
+      ])
+      && alltrue([for k, f in data.aws_iam_policy_document.fn : alltrue([for st in f.statement : k == "cleanup" || !contains(st.actions, "ses:DeleteEmailIdentity")])])
+    )
+    error_message = "Pace SES sends, restrict the sender and manage only tagged reader email addresses."
+  }
+  assert {
     condition = (aws_s3_bucket_public_access_block.audio.block_public_acls && aws_s3_bucket_public_access_block.audio.block_public_policy
       && aws_s3_bucket_public_access_block.audio.ignore_public_acls && aws_s3_bucket_public_access_block.audio.restrict_public_buckets
     && aws_lambda_function.fn["daily"].environment[0].variables.AUDIO_BUCKET == aws_s3_bucket.audio.id && aws_lambda_function.fn["web"].environment[0].variables.AUDIO_BUCKET == aws_s3_bucket.audio.id)

@@ -13,8 +13,10 @@ from decimal import Decimal
 from functools import lru_cache
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from quickread import mail
 from quickread.topics import table
 
 MFA_IDLE = 3600
@@ -338,6 +340,15 @@ def strong_password(value, email):
 
 
 def send_code(email, ui, purpose, binding):
+    sandbox = mail.reserve()
+    # Check quota before availability. Even a full sandbox must not identify an existing account.
+    if purpose == "reset":
+        if not binding:
+            return
+    else:
+        key = hashed(email)
+        if get("EMAIL", key) or (sandbox and not mail.eligible(sandbox, email, key, now())):
+            return
     code = secrets.token_urlsafe(18)
     table().put_item(
         Item={
@@ -353,7 +364,7 @@ def send_code(email, ui, purpose, binding):
         if ui == "hu"
         else ("QuickRead verification code", "Ignore this message if you did not request it. Your code expires in 15 minutes.")
     )
-    boto3.client("ses").send_email(
+    boto3.client("ses", config=Config(retries={"total_max_attempts": 1})).send_email(
         Source=os.environ["SENDER"],
         Destination={"ToAddresses": [email]},
         Message={
@@ -477,8 +488,7 @@ def register(data):
     if not data.get("proof"):
         throttle("invite:" + key, 8, 3600)
         throttle("send:" + email, 4)
-        if not get("EMAIL", hashed(email)):
-            send_code(email, ui, "register", key)
+        send_code(email, ui, "register", key)
         return {"step": "verify"}
     verified = proof(data, email, "register", key)
     name = first_name(data.get("name"))
@@ -573,8 +583,7 @@ def security(account, data):
         binding = f"{uid}:{account['epoch']}"
         if not data.get("proof"):
             throttle("send:" + email, 4)
-            if not get("EMAIL", hashed(email)):
-                send_code(email, account["ui"], "email", binding)
+            send_code(email, account["ui"], "email", binding)
             return {"step": "verify"}, None
         updated = save(
             account,
@@ -622,14 +631,13 @@ def change_password(account, data, *ops):
 def forgot(data):
     email = address(data.get("email"))
     account = by_email(email)
-    binding = f"{account['sk']}:{account['epoch']}" if account else ""
+    binding = f"{account['sk']}:{account['epoch']}" if account and not account.get("synthetic") else ""
     if data.get("proof"):
         verified = proof(data, email, "reset", binding)
         change_password(account, data, verified)
         return {"step": "login"}
     throttle("send:" + email, 4)
-    if account and not account.get("synthetic"):
-        send_code(email, account["ui"], "reset", binding)
+    send_code(email, account.get("ui", "en"), "reset", binding)
     return {"step": "verify"}
 
 
