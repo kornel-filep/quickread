@@ -44,6 +44,8 @@ Restrict state and backup access, audit readers and set an approved expiry for o
    Use the same verified address for `EMAIL` during migration. Do not put a password in either file.
    Check the version and access policy of `quickread/web` without retrieving the value.
    Confirm that the administrator controls the address and still knows the current app password.
+   Use only public feeds. Do not put subscriptions, access tokens or credentials in feed URLs.
+   The collector uses the feed host as the source name. It omits invalid article links and links over 2,048 bytes.
 4. Check [SES production access](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html)
    in the sending region, sender verification, DKIM, quotas, bounces and suppression.
    The sandbox restricts recipients. Leave admission closed until verification and recovery mail can reach readers.

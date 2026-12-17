@@ -118,12 +118,18 @@ def html_to_text(html):
 
 def normalize_url(url):
     """Canonical form for dedupe: http(s) only, lower-case host, no fragment or tracking params."""
-    parts = urlsplit((url or "").strip())
+    try:
+        parts = urlsplit((url or "").strip())
+        port = parts.port
+    except ValueError:
+        return None
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname or parts.username is not None or "\\" in parts.netloc:
         return None
     query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not TRACKING.match(k)])
-    netloc = parts.hostname.lower() + (f":{parts.port}" if parts.port else "")
-    return urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", query, ""))
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    netloc = host + (f":{port}" if port is not None else "")
+    link = urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", query, ""))
+    return link if len(link.encode()) <= 2048 else None
 
 
 def web_url(url):
@@ -231,12 +237,12 @@ def collect(feeds, now=None, *, covered=()):
     now = now or datetime.now(UTC)
     seen, items, errors = set(), [], []
     for feed_url in feeds:
+        source = ""
         try:
-            entries = parse_feed(
-                fetch(feed_url, "application/rss+xml, application/atom+xml, application/xml, text/xml"), feed_url
-            )
-        except Exception as e:  # noqa: BLE001 - any feed failure is logged and skipped (FR-002)
-            errors.append(f"{feed_url}: {e}")
+            source = urlsplit(feed_url).hostname or ""
+            entries = parse_feed(fetch(feed_url, "application/rss+xml, application/atom+xml, application/xml, text/xml"), source)
+        except Exception as e:  # noqa: BLE001 - keep other feeds. Do not copy feed paths or query strings.
+            errors.append(f"{source}: {type(e).__name__}")
             continue
         for it in entries:
             published = datetime.fromisoformat(it["published"]) if it["published"] else None
