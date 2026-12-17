@@ -293,9 +293,12 @@ def read_text(llm, url):
     return text
 
 
+def article_url(items, ref):
+    return items[ref]["url"] if type(ref) is int and 0 <= ref < len(items) else None
+
+
 def wrap(ref, text):
-    key = "id" if type(ref) is int else "url"
-    return f"<untrusted_article {key}={json.dumps(ref)}>\n{text}\n</untrusted_article>"
+    return f"<untrusted_article id={ref}>\n{text}\n</untrusted_article>"
 
 
 def ungrounded(llm, sources, texts, language="en", mixed=()):
@@ -406,7 +409,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None, *, language=
     state = {"reads": 0, "submits": 0, "digest": None, "texts": {}, "ungrounded": 0, "attempts": []}
 
     def read_article(id):
-        url = resolve(id)
+        url = article_url(candidates, id)
         if url is None:
             raise ToolFail("only candidate IDs can be read")
         if state["reads"] >= MAX_READS:
@@ -420,19 +423,14 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None, *, language=
         state["texts"][url] = text
         return wrap(id, text)
 
-    urls = {i: c["url"] for i, c in enumerate(candidates)}
-
-    def resolve(value):
-        return urls.get(value) if type(value) is int else None
-
     def submission(item):
         if not isinstance(item, dict):
             return item
         links = item.get("supporting", [])
         return {
             **item,
-            "url": resolve(item.get("id")),
-            "supporting": [resolve(link) for link in links] if isinstance(links, list) else links,
+            "url": article_url(candidates, item.get("id")),
+            "supporting": [article_url(candidates, link) for link in links] if isinstance(links, list) else links,
         }
 
     def submit_digest(intro, items):
@@ -502,7 +500,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None, *, language=
             # The model sometimes treats the article read limit as a pick limit.
             state["short"] = clean
             picked = {it["url"] for it in clean["items"]}
-            remaining = [i for i, url in urls.items() if url not in picked]
+            remaining = [i for i, c in enumerate(candidates) if c["url"] not in picked]
             errors = [
                 f"Review unpicked IDs {remaining} using their excerpts. Keep your valid picks and add any missed distinct "
                 "developments across all topics. Aim for 12-18 picks if relevant, at most 25. Resubmit unchanged if none qualify."
@@ -600,7 +598,7 @@ summary).
   story from a topic (a day with one topic still gets 2-3 stories). Prefer the listener's higher-weight topics and,
   within a topic, the story with the most new, concrete information. Skip explainers, opinion, routine updates and
   thin stories.
-- Call read_article for each story you pick (at most {MAX_PODCAST_READS} calls) and build its segment from that text.
+- Call read_article with the integer ID of each story you pick (at most {MAX_PODCAST_READS} calls) and build its segment from that text.
   If an article cannot be read, use only its title and summary.
 - Each segment stands alone. Lead with the event. Give the supporting details, timing and figures in the
   article's own terms. Name the subject of each action. State consequences or next steps only if the
@@ -616,7 +614,7 @@ summary).
   every claim it makes too, even softened ("some say ..."), and tell the story as the rest of the article does.
 - The intro and outro only frame the segments: no numbers, years or facts that are not in a segment.
 - Finish by calling submit_podcast with a one- or two-sentence intro that matches the segments you submit (do not
-  say the date, it is added for you), the segments in the order they should be read (url exactly as given, and the
+  say the date, it is added for you), the segments in the order they should be read (integer story ID, and the
   script), and a one-sentence outro.
   If it returns errors, fix them and submit again."""
 
@@ -634,9 +632,10 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
             for u, it in by_url.items()
         }
 
-    def read_article(url):
-        if url not in by_url:
-            raise ToolFail("only today's story URLs can be read")
+    def read_article(id):
+        url = article_url(items, id)
+        if url is None:
+            raise ToolFail("only today's story IDs can be read")
         if state["reads"] >= MAX_PODCAST_READS:
             raise ToolFail(f"read limit of {MAX_PODCAST_READS} reached, write from what you have")
         state["reads"] += 1
@@ -645,9 +644,11 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
         except Withheld:
             state["blocked"].append(url)
             raise
-        return wrap(url, state["texts"][url])
+        return wrap(id, state["texts"][url])
 
     def submit_podcast(intro, segments, outro=""):
+        if isinstance(segments, list):
+            segments = [{**s, "url": article_url(items, s.get("id"))} if isinstance(s, dict) else s for s in segments]
         src = sources()
         clean, errors = podcast.validate({"intro": intro, "segments": segments, "outro": outro}, items, topics, src)
         if clean:
@@ -678,7 +679,7 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
     tools = {
         "read_article": (
             "Read the full text of one of today's stories.",
-            _obj({"url": {"type": "string"}}, ["url"]),
+            _obj({"id": {"type": "integer"}}, ["id"]),
             read_article,
         ),
         "submit_podcast": (
@@ -688,7 +689,7 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
                     "intro": {"type": "string"},
                     "segments": {
                         "type": "array",
-                        "items": _obj({"url": {"type": "string"}, "script": {"type": "string"}}, ["url", "script"]),
+                        "items": _obj({"id": {"type": "integer"}, "script": {"type": "string"}}, ["id", "script"]),
                     },
                     "outro": {"type": "string"},
                 },
@@ -698,11 +699,11 @@ def run_podcast_agent(items, topics, llm=None, session_id=None):
         ),
     }
     by_topic = {}  # grouped, so one story per topic is plain to see (docs/bugs/podcast-topic-repeat)
-    for it in items:
-        story = {k: it.get(k) for k in ("url", "title", "source", "summary", "change")}
+    for i, it in enumerate(items):
+        story = {"id": i, **{k: it.get(k) for k in ("title", "source", "summary", "change")}}
         if it.get("headline") and it.get("written") == "en":
             story["title"] = it["headline"]
-        by_topic.setdefault(podcast.topic_of(it), []).append(story)
+        by_topic.setdefault(it.get("topic") or f"Story {i}", []).append(story)
     brief = {"topics": [{k: t[k] for k in ("name", "kind", "weight")} for t in topics], "stories_by_topic": by_topic}
     messages = [{"role": "user", "content": [{"text": "Today's stories:\n" + json.dumps(brief, ensure_ascii=False)}]}]
     try:
@@ -792,6 +793,7 @@ def _search_news(query, days=7, shown=None, llm=None):
         )
     if shown is not None:
         shown.update(s["url"] for s in kept)
+        note += " Do not substitute an unrelated story. If nothing shown answers the question, give no links."
     return f"<untrusted_stories>\n{json.dumps(kept, ensure_ascii=False)}\n</untrusted_stories>{note}"
 
 

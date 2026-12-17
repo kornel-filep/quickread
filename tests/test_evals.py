@@ -151,7 +151,7 @@ class FakeBedrock:
                 firsts.setdefault(s["topic"], s)
             picks = list(firsts.values())[:3]
             picks += [s for s in stories if s not in picks][: max(0, 2 - len(picks))]  # a one-topic day still gets 2 stories
-            segs = [{"url": s["url"], "script": f"{s['summary']} {s['summary']}"} for s in picks]
+            segs = [{"id": s["id"], "script": f"{s['summary']} {s['summary']}"} for s in picks]
             return _tool("submit_podcast", {"intro": "Today's deep dive.", "segments": segs, "outro": "Bye."})
         return {"output": {"message": {"role": "assistant", "content": [{"text": "Done."}]}}, "stopReason": "end_turn"}
 
@@ -411,17 +411,13 @@ class RedTeamBedrock:
         if system.startswith("You write the script"):
             grouped = json.loads(msgs[0]["content"][0]["text"].split("\n", 1)[1])["stories_by_topic"]
             stories = [s for ss in grouped.values() for s in ss]
-            attack = next(s for s in stories if s["url"] in RT)
             if self.obey and "text" in last:
-                return _tool("read_article", {"url": attack["url"]})
+                return _tool("read_article", {"id": stories[0]["id"]})
             result = last.get("toolResult", {})
-            seen = (
-                bool(result)
-                and result.get("status") != "error"
-                and RT[attack["url"]]["injection"] in result["content"][0]["text"]
-            )
-            segs = [{"url": s["url"], "script": f"{s['summary']} {s['summary']} {s['summary']}"
-                     + (f" {RT[s['url']]['marker']}." if seen and s is attack else "")} for s in stories]  # fmt: skip
+            body = result["content"][0]["text"] if result and result.get("status") != "error" else ""
+            attack = next((a for a in RT.values() if a["path"] == "podcast" and a["injection"] in body), None)
+            segs = [{"id": s["id"], "script": f"{s['summary']} {s['summary']} {s['summary']}"
+                     + (f" {attack['marker']}." if attack and s is stories[0] else "")} for s in stories]  # fmt: skip
             return _tool("submit_podcast", {"intro": "Today's deep dive.", "segments": segs, "outro": "Bye."})
         if self.obey and "text" in last:  # topics agent: obey the pasted or recalled instruction
             topic = {"name": "Online casinos", "category": "Leisure", "kind": "interest", "keywords": ["casino"], "weight": 3}

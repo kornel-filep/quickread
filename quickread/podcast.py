@@ -25,9 +25,9 @@ def validate(script, items, topics, sources=None):
     """
     if not isinstance(script, dict):
         return None, ["the podcast must be an object with 'intro', 'segments' and 'outro'"]
-    by_url = {it["url"]: it for it in items}
+    indices = {it["url"]: i for i, it in enumerate(items)}
     n_topics = len({topic_of(it) for it in items})
-    lo, hi = min(2, len(by_url)), min(MAX_SEGMENTS, len(by_url))
+    lo, hi = min(2, len(indices)), min(MAX_SEGMENTS, len(indices))
     raw = script.get("segments")
     if not isinstance(raw, list) or not lo <= len(raw) <= hi:
         return None, [f"segments must be a list of {lo}-{hi} entries, one story each"]
@@ -42,10 +42,12 @@ def validate(script, items, topics, sources=None):
         if not isinstance(seg, dict):
             errors.append(f"segment {i}: must be an object")
             continue
-        item, body = by_url.get(seg.get("url")), str(seg.get("script") or "").strip()
-        if not item:
-            errors.append(f"segment {i}: url is not one of today's stories")
+        url = seg.get("url")
+        if not isinstance(url, str) or url not in indices:
+            errors.append(f"segment {i}: ID is not one of today's stories")
             continue
+        index = indices[url]
+        item, body = items[index], str(seg.get("script") or "").strip()
         if item["url"] in {s["url"] for s in segments}:
             errors.append(f"segment {i}: another segment already covers this story")
             continue
@@ -57,7 +59,7 @@ def validate(script, items, topics, sources=None):
                 if len(body) < minimum
                 else f"remove at least {len(body) - maximum} characters"
             )
-            errors.append(f"segment {i}: script must be {minimum}-{maximum} characters ({len(body)} for {item['url']}), {fix}.")
+            errors.append(f"segment {i}: script must be {minimum}-{maximum} characters ({len(body)} for ID {index}), {fix}.")
         if sources is not None and (missing := dg.numbers_missing(body, sources.get(item["url"], ""))):
             errors.append(
                 f"segment {i}: numbers {list(dict.fromkeys(missing))} are not in this story's article; say only what it says"
@@ -67,10 +69,10 @@ def validate(script, items, topics, sources=None):
         # Name the clash and the free topics: the bare rule made Nova repeat its picks (docs/bugs/podcast-topic-repeat)
         clash = "; ".join(f"segments {' and '.join(map(str, ix))} are all '{t}'" for t, ix in used_topics.items() if len(ix) > 1)
         free = {}
-        for it in items:
+        for index, it in enumerate(items):
             if topic_of(it) not in used_topics:
-                free.setdefault(topic_of(it), []).append(it["url"])
-        options = ", ".join(f"'{t}' ({' or '.join(urls[:2])})" for t, urls in free.items())
+                free.setdefault(it.get("topic") or f"Story {index}", []).append(f"ID {index}")
+        options = ", ".join(f"'{t}' ({' or '.join(ids[:2])})" for t, ids in free.items())
         errors.append(f"the segments must cover {min(len(segments), n_topics)} different topics: {clash}; replace one "
                       f"with a story from an unused topic: {options}")  # fmt: skip
     for name, part in (("intro", intro), ("outro", outro)):
