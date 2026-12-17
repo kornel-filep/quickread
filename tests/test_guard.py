@@ -37,3 +37,9 @@ def test_errors_propagate(guardrail):
 
     with pytest.raises(RuntimeError):
         guard.flagged(Down(), "text")
+
+
+def test_real_editorial_corrections_still_reach_bedrock(guardrail):
+    llm = FakeLLM([])
+    assert not guard.flagged(llm, "Editor’s note: Correction to the launch date. The podcast is available on Sunday.")
+    assert len(llm.guard_calls) == 1

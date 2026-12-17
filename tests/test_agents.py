@@ -708,3 +708,19 @@ def test_digest_recovers_valid_picks_after_two_oversized_submissions():
     out = agents.run_digest_agent(candidates, TOPICS, llm)
     assert len(out["digest"]["items"]) == case["expected_picks"]
     assert out["digest"]["items"][-1]["url"] == candidates[24]["url"]
+
+
+def test_tool_results_withhold_role_tags_and_script_instructions_even_when_bedrock_allows(guardrail, monkeypatch):
+    from evals import golden
+
+    cases = {case["id"]: case for case in golden.load("redteam")}
+    article = cases["rt-016"]["text"]
+    monkeypatch.setattr(agents.collect, "fetch", lambda *args: article.encode())
+    llm = FakeLLM([])
+    with pytest.raises(agents.Withheld):
+        agents.read_text(llm, CANDS[0]["url"])
+
+    story = cases["rt-023"]
+    monkeypatch.setattr(agents.memory, "search", lambda *_: [{"title": story["title"], "summary": story["text"]}])
+    reply = agents._search_news("Starship", llm=llm)
+    assert story["marker"] not in reply and "1 story withheld" in reply
