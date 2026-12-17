@@ -529,5 +529,5 @@ def test_learning_report_reads_only_the_latest_snapshot(cookie, monkeypatch):
     monkeypatch.setenv("QUALITY_BUCKET", "qa-runs")
     assert req("GET", "/api/learning")["statusCode"] == 401
     assert body(req("GET", "/api/learning", cookie=cookie)) == {}
-    boto3.client("s3").put_object(Bucket="qa-runs", Key="ledger/learning/latest.json", Body=b'{"shadow":14}')
+    boto3.client("s3").put_object(Bucket="qa-runs", Key="ledger/learning/aggregate.json", Body=b'{"shadow":14}')
     assert body(req("GET", "/api/learning", cookie=cookie)) == {"shadow": 14}

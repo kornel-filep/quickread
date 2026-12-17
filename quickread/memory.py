@@ -11,6 +11,7 @@ import time
 import boto3
 from botocore.config import Config
 
+from quickread import readers
 from quickread.collect import url_hash
 
 EMBED_MODEL = "amazon.titan-embed-text-v2:0"
@@ -56,11 +57,15 @@ def nearest(vector, days, top_k=1):
         indexName=INDEX,
         queryVector={"float32": vector},
         topK=top_k,
-        filter={"sent_at": {"$gte": int(time.time()) - days * 86400}},
+        filter={"$and": [{"reader": {"$eq": readers.current()}}, {"sent_at": {"$gte": int(time.time()) - days * 86400}}]},
         returnMetadata=True,
         returnDistance=True,
     )
-    return [{"distance": v["distance"], "metadata": v.get("metadata") or {}} for v in resp["vectors"]]
+    return [
+        {"distance": v["distance"], "metadata": v.get("metadata") or {}}
+        for v in resp["vectors"]
+        if v.get("metadata", {}).get("reader") == readers.current()
+    ]
 
 
 def related(candidates):
@@ -78,23 +83,24 @@ def related(candidates):
             hits = nearest(v, MAX_DAYS, top_k=3)
             matches[c["url"]] = [h["metadata"] for h in hits if h["distance"] <= RELATED_DISTANCE]
         except Exception:  # noqa: BLE001 - keep unchecked candidates when memory fails
-            log.exception("memory check failed")
+            log.warning("memory check failed")
             errors += 1
     return matches, vectors, errors
 
 
 def remember(items, vectors, day):
-    """Store every sent digest item. Items whose candidate was never embedded are embedded from title + summary.
-
-    shortcut: vectors are never deleted, searches filter on sent_at instead (S3 Vectors has no TTL; ~2 MB a
-    month). Add a list-and-delete sweep if storage ever matters.
-    """
+    """Store every sent digest item. Items whose candidate was never embedded are embedded from title + summary."""
     now = int(time.time())
     entries = [
         {
-            "key": url_hash(it["url"]),
+            "key": readers.current() + "/" + url_hash(it["url"]),
             "data": {"float32": vectors.get(it["url"]) or embed(f"{it['title']}\n{it['summary']}")},
-            "metadata": {"sent_at": now, "day": day, **{k: it.get(k, "") for k in ("url", "title", "source", "summary")}},
+            "metadata": {
+                "reader": readers.current(),
+                "sent_at": now,
+                "day": day,
+                **{k: it.get(k, "") for k in ("url", "title", "source", "summary")},
+            },
         }
         for it in items
     ]

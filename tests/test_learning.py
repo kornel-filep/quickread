@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from quickread import comparisons, learning
+from quickread.readers import partition
 
 GOLD = json.loads(Path("evals/golden/learning.json").read_text())
 DAY = "2026-12-16"
@@ -51,7 +52,7 @@ def test_shadow_uses_original_pool_and_survives_provider_outage(aws, monkeypatch
     from quickread import agents, topics
 
     for it in votes():
-        topics.table().put_item(Item={**it, "pk": "FEEDBACK"})
+        topics.table().put_item(Item={**it, "pk": partition("FEEDBACK")})
     monkeypatch.setenv("LEARNING_MODEL_ID", "gpt-6-luna")
 
     def unavailable(*args):
@@ -203,7 +204,7 @@ def test_active_delivery_is_opt_in_and_respects_new_exclusions(aws, monkeypatch)
     items = [dict(it, excerpt=private) for it in GOLD["articles"]]
     ratings = [dict(v, reason="interested") for v in votes()]
     for it in ratings:
-        topics.table().put_item(Item={**it, "pk": "FEEDBACK"})
+        topics.table().put_item(Item={**it, "pk": partition("FEEDBACK")})
 
     def labels(items, feedback, stats):
         return {items[1]["url"]: ["measurements", "advanced"]}, {r["sk"]: ["measurements", "advanced"] for r in feedback}

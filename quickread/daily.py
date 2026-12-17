@@ -1,27 +1,26 @@
 """Daily run (Lambda): collect -> rank -> drop repeat stories -> digest agent -> validate -> store -> email -> remember."""
 
-import json
 import logging
 import os
 import time
 import uuid
 
 from quickread import (
+    accounts,
     agents,
     audio,
-    collect,
-    comparisons,
     digest as dg,
     feedback,
     images,
+    jobs,
     ledger,
     memory,
     obs,
     podcast,
     rank,
+    readers,
     stories,
     topics as store,
-    web,
 )
 from quickread.digest import today
 from quickread.obs import agent_usage
@@ -30,10 +29,10 @@ log = logging.getLogger()
 log.setLevel(logging.INFO)
 
 
-def rating_links(day):
+def rating_links(day, key):
     """link(item, rating) -> signed rating URL, or None when it cannot be built: the email goes out anyway (FR-010)."""
     try:
-        base, key = feedback.web_url(), web.secret()["cookie_key"]
+        base = feedback.web_url()
     except Exception as e:  # noqa: BLE001 - never lose the digest email over its rating links
         log.warning("no rating links today: %s", type(e).__name__)
         return None
@@ -67,8 +66,8 @@ def episode(day, digest, topics, run_started):
             if script is None:
                 raise ValueError("; ".join(problems))
     except Exception as e:  # noqa: BLE001 - the digest read aloud is still worth sending
-        log.exception("podcast failed; reading the digest instead")
-        answer = answer or {"error": f"{type(e).__name__}: {e}"}  # the runtime call itself failed
+        log.warning("podcast failed; reading the digest instead")
+        answer = answer or {"error": type(e).__name__}  # the runtime call itself failed
         return audio.script(digest, day), [], True, answer
     finally:
         tags = {"model_id": agents.MODEL, "prompt_hash": ledger.prompt_hash(agents.PODCAST_SYSTEM)}
@@ -76,20 +75,45 @@ def episode(day, digest, topics, run_started):
     return podcast.text(script, day), [s["title"] for s in script["segments"]], False, answer
 
 
-def handler(event=None, context=None):
+def handler(event, context=None):
     day = today()
-    try:
+    if event.get("day", day) != day:
+        return {"status": "expired"}
+    with readers.scope(event.get("reader")):
         return run(day)
-    except Exception as e:
-        log.exception("daily run failed")
-        ledger.write(
-            "run", day, [{"subject": "daily", "passed": False, "codes": ["error"], "detail": f"{type(e).__name__}: {e}"}]
-        )
-        dg.send(*dg.notice(f"QuickRead {day}: digest failed", f"Today's QuickRead run failed: {type(e).__name__}: {e}"))
-        raise
 
 
 def run(day):
+    uid = readers.current()
+    account = accounts.get("ACCOUNT", uid)
+    if not jobs.eligible(account) or accounts.get("CONTROL", "migration").get("paused"):
+        return {"status": "inactive", "day": day}
+    if dg.get(day):
+        return {"status": "already sent", "day": day}
+    db = store.table()
+    key = {"pk": readers.partition("RUN"), "sk": day}
+    try:
+        db.put_item(
+            Item={**key, "ttl": accounts.now() + 901},
+            ConditionExpression="attribute_not_exists(pk) OR #ttl < :now",
+            ExpressionAttributeNames={"#ttl": "ttl"},
+            ExpressionAttributeValues={":now": accounts.now()},
+        )
+    except db.meta.client.exceptions.ConditionalCheckFailedException:
+        return {"status": "running", "day": day}
+    try:
+        return publish(day, account)
+    except Exception as exc:
+        log.error("Daily run failed (%s)", type(exc).__name__)
+        ledger.write("run", day, [{"subject": "daily", "passed": False, "codes": ["error"]}])
+        accounts.usage(day, failed=1)
+        obs.emf({"DeliveryFailed": 1})
+        raise RuntimeError("Daily run failed") from None
+    finally:
+        db.delete_item(Key=key)
+
+
+def publish(day, account):
     run_started = time.monotonic()
     if dg.get(day):
         return {"status": "already sent", "day": day}
@@ -98,20 +122,14 @@ def run(day):
     try:
         lines = stories.history(day, topics)
     except Exception:  # noqa: BLE001 - a history outage must not prevent ordinary selection
-        log.exception("Story history unavailable")
+        log.warning("Story history unavailable")
         history_errors = 1
         lines = {}
     active = [e for line in lines.values() for e in line if e["until"] > day and not e["paused"]]
     if not any(t["kind"] == "interest" for t in topics) and not any(e["following"] for e in active):
-        dg.send(
-            *dg.notice(
-                f"QuickRead {day}: no topics yet",
-                "You have no interest topics yet. Open the QuickRead web page and tell the assistant what you want to read about.",
-            )
-        )
         return {"status": "no topics", "day": day}
 
-    items, errors = collect.collect(json.loads(os.environ["FEEDS"]), covered={e["url"] for e in active})
+    items, errors = jobs.articles(account["sources"], covered={e["url"] for e in active})
     sent = dg.already_sent([i["url"] for i in items])
     limit = int(os.environ.get("MAX_CANDIDATES", "40"))
     stats = dict.fromkeys(
@@ -122,7 +140,7 @@ def run(day):
     try:
         candidates, vectors = stories.prepare(items, sent, day, topics, limit, stats, lines)
     except Exception:  # noqa: BLE001 - retain ordinary digest eligibility if history fails
-        log.exception("Story history unavailable")
+        log.warning("Story history unavailable")
         stats["StoryErrors"] += 1
         candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=limit)
         vectors = {}
@@ -145,8 +163,8 @@ def run(day):
                 {"agent": "digest", "candidates": candidates, "topics": topics}, f"daily-{day}-{uuid.uuid4()}"
             )
         except Exception as e:  # noqa: BLE001 - the owner still gets the fallback email (FR-008)
-            log.exception("digest agent call failed")
-            answer = {"digest": None, "error": f"{type(e).__name__}: {e}"}
+            log.warning("digest agent call failed")
+            answer = {"digest": None, "error": type(e).__name__}
         agent_seconds = time.monotonic() - started
         tags = {"model_id": agents.MODEL, "prompt_hash": ledger.prompt_hash(agents.DIGEST_SYSTEM)}
         ledger.write("digest_check", day, ledger.attempts("digest", answer, **tags))
@@ -157,7 +175,7 @@ def run(day):
             else (None, [answer.get("error") or "no digest"])
         )
         if digest is None:
-            log.warning("falling back: %s", problems)
+            log.warning("falling back to keyword matches")
             digest = dg.fallback([c for c in candidates if c["url"] not in blocked], "; ".join(problems))
 
     stories.finish(digest, candidates, blocked)
@@ -165,42 +183,42 @@ def run(day):
     if blocked:
         digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
     if errors:
-        digest["intro"] += f" ({len(errors)} feed(s) could not be read today.)"
+        digest["intro"] += f" ({errors} feed(s) could not be read today.)"
     audio_failed, podcast_fallback, podcast_answer = False, False, {}
-    if digest["items"]:
+    current = accounts.get("ACCOUNT", readers.current())
+    if not jobs.eligible(current):
+        return {"status": "inactive", "day": day}
+    if digest["items"] and current["podcast"]:
         try:
             text, titles, podcast_fallback, podcast_answer = episode(day, digest, topics, run_started)
             digest["audio"] = audio.synthesize(text, day)
             if titles:
                 digest["audio_stories"] = titles
         except Exception:  # noqa: BLE001 - audio is extra; the email still goes out (specs/007-polly-audio-digest FR-006)
-            log.exception("audio digest failed")
+            log.warning("audio digest failed")
             audio_failed = True
-    if not dg.store(day, {**digest, "pending": True}):
+    if not jobs.eligible(accounts.get("ACCOUNT", readers.current())):
+        return {"status": "inactive", "day": day}
+    if not dg.store(day, digest):
         return {"status": "already sent", "day": day}
-    try:
-        page = f"{feedback.web_url()}digest/{day}"
-    except KeyError:
-        page = None  # Deliver the briefing even if WEB_URL is missing.
-    listen = page if digest.get("audio") else None
-    dg.send(*dg.render(digest, day, rating_links(day), listen, audio_failed, page=page))
-    # Keep the send lock if SES fails. Only confirmed digests enter story history.
-    if not dg.store(day, digest, confirm=True):
-        raise RuntimeError("Missing pending digest after delivery")
     dg.mark_sent([i["url"] for i in digest["items"]])
     try:
         memory.remember(digest["items"], vectors, day)
     except Exception:  # noqa: BLE001 - the email is out; a missed memory write only weakens tomorrow's dedup
-        log.exception("could not remember today's stories")
+        log.warning("could not remember today's stories")
         memory_errors += 1
-    if "LearningLeaks" in stats:
-        comparisons.publish(day, stats)
     metrics = {"Collected": len(items), "AlreadySent": len(sent), **stats, "Candidates": len(candidates),
-         "DigestItems": len(digest["items"]), "FeedErrors": len(errors), "DigestFallback": int(digest["fallback"]),
+         "DigestItems": len(digest["items"]), "FeedErrors": errors, "DigestFallback": int(digest["fallback"]),
          "MemoryErrors": memory_errors, "AgentSeconds": round(agent_seconds, 3),
          "GuardrailBlocked": len(blocked), "GuardrailUngrounded": int(answer.get("ungrounded") or 0),
          "AudioFailed": int(audio_failed), "PodcastFallback": int(podcast_fallback), "ImagesStored": pictures,
          **agent_usage("Digest", answer), **agent_usage("Podcast", podcast_answer)}  # fmt: skip
+    metrics["LearningMonthUsd"] = accounts.usage(
+        day,
+        published=1,
+        learning=metrics.get("LearningCostUsd", 0),
+        cost=round(sum(v for k, v in metrics.items() if k.endswith("CostUsd")), 6),
+    )
     obs.emf(
         metrics,
         units={
@@ -218,4 +236,21 @@ def run(day):
     ledger.write(
         "run", day, [{"subject": "daily", "passed": not digest["fallback"], "metrics": metrics, "model_id": agents.MODEL}]
     )
-    return {"status": "sent", "day": day, "items": len(digest["items"]), "fallback": digest["fallback"]}
+    current = accounts.get("ACCOUNT", readers.current())
+    send = jobs.eligible(current) and current["mail"]
+    if send:
+        try:
+            base = feedback.web_url()
+        except KeyError:
+            base = None
+        page = f"{base}digest/{day}" if base else None
+        unsubscribe = f"{base}unsubscribe/{feedback.sig(current['links'], '-', 0, 'unsubscribe')}" if base else None
+        listen = page if digest.get("audio") else None
+        dg.send(
+            current["email"],
+            *dg.render(
+                digest, day, rating_links(day, current["links"]), listen, audio_failed, page=page, unsubscribe=unsubscribe
+            ),
+        )
+        accounts.usage(day, sent=1)
+    return {"status": "sent" if send else "published", "day": day, "items": len(digest["items"]), "fallback": digest["fallback"]}

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
 from evals import golden  # noqa: E402
-from quickread import collect, digest as dg, podcast, rank  # noqa: E402
+from quickread import collect, digest as dg, podcast, rank, readers  # noqa: E402
 
 DATA = ROOT / "data"
 
@@ -46,6 +46,7 @@ def selection():
     ]
 
 
+@readers.scope("0" * 32)
 def topic_scenarios():
     """Each scenario applies tool calls through the topics agent's tools and compares the catalogue."""
     import boto3

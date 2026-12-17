@@ -9,7 +9,7 @@ import os
 import random
 import re
 
-from quickread import agents, agreement, collect, daily, digest as dg, ledger, obs
+from quickread import agents, agreement, collect, comparisons, daily, digest as dg, feedback, ledger, obs
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -75,7 +75,7 @@ def source_text(item):
     try:
         article = collect.html_to_text(collect.fetch(item["url"], "text/html").decode("utf-8", "replace"))
     except Exception as e:  # noqa: BLE001 - a dead link leaves the excerpt; the item is still judged
-        log.info("could not fetch %s again: %s", item["url"], e)
+        log.info("could not fetch article again (%s)", type(e).__name__)
         article = ""
     return f"{item.get('excerpt', '')}\n{article[: agents.ARTICLE_CHARS]}".strip()
 
@@ -85,20 +85,18 @@ def handler(event=None, context=None):
     day = (event or {}).get("day") or daily.today()
     if not isinstance(day, str) or not _DAY.fullmatch(day):
         raise ValueError("day must be YYYY-MM-DD")
-    out = score_sample(day)
-    m = agreement.run(day, agents.client(), JUDGE_MODEL)  # specs/015-judge-agreement
+    comparisons.publish(day)
+    ratings = feedback.samples()
+    picks = [r for r in ratings if r["day"] == day and not r["fallback"]]
+    out = score_sample(day, picks)
+    m = agreement.run(day, agents.client(), JUDGE_MODEL, ratings)  # specs/015-judge-agreement
     return {**out, "agreement": {k: m[k] for k in ("n", "agreement", "kappa") if k in m}}
 
 
-def score_sample(day):
-    """Score a sample of the day's digest and print the scores as one EMF line (data-model.md)."""
-    d = dg.get(day)
-    reason = "no digest" if not d else "fallback digest" if d.get("fallback") else "empty digest" if not d.get("items") else None
-    if reason:
-        log.info("not judging %s: %s", day, reason)
-        return {"status": "skipped", "day": day, "reason": reason}
-
-    items = random.sample(d["items"], min(SAMPLE, len(d["items"])))
+def score_sample(day, picks):
+    if not picks:
+        return {"status": "skipped", "day": day, "reason": "no eligible sample"}
+    items = random.sample(picks, min(SAMPLE, len(picks)))
     cases = [{"title": it["title"], "excerpt": source_text(it), "key_facts": []} for it in items]
     found = verdicts(agents.client(), cases, [it["summary"] for it in items])
     unsupported = numbers_ok = 0
@@ -109,12 +107,12 @@ def score_sample(day):
         missing = numbers_missing(it["summary"], f"{c['title']} {c['excerpt']}")
         numbers_ok += not missing
         codes = (["unsupported"] if not v["supported"] else []) + (["numbers_missing"] if missing else [])
-        records.append({"subject": it["url"], "passed": not codes, "codes": codes, "detail": v.get("why"), **tags})
+        records.append({"subject": "sample", "passed": not codes, "codes": codes, **tags})
         if not v["supported"]:
             unsupported += 1
-            log.warning("unsupported summary %s: %s", it["url"], str(v.get("why", ""))[:200])
+            log.warning("unsupported summary")
         if missing:
-            log.warning("numbers not in source %s: %s", it["url"], missing)
+            log.warning("numbers not in source")
 
     judged = len(items)
     faithfulness, numbers = round((judged - unsupported) / judged, 3), round(numbers_ok / judged, 3)

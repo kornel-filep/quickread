@@ -1,0 +1,107 @@
+"""One private rehearsal. No service call leaves moto or the local service doubles."""
+
+import json
+
+import boto3
+import pytest
+from conftest import Pool
+
+from quickread import accounts, audio, collect, digest, learning, lifecycle, migrate, readers, topics
+
+
+@pytest.fixture
+def legacy(media, monkeypatch, fake_memory):
+    monkeypatch.setenv("USER_POOL", "eu-central-1_testing")
+    monkeypatch.setenv("CANARY_SECRET_ID", "synthetics")
+    boto3.client("secretsmanager").create_secret(Name="synthetics")
+    pool = Pool()
+    pool.mfa.clear()
+    pool.passwords.clear()
+    monkeypatch.setattr(accounts, "cognito", lambda: pool)
+    day = "2026-12-01"
+    story = {
+        "title": "Rust",
+        "url": "https://news.example/1",
+        "summary": "Release",
+        "excerpt": "New Rust version",
+        "image": f"images/{day}/0.jpg",
+    }
+    d = {"pk": "DIGEST", "sk": day, "items": [story], "audio": f"audio/{day}/a.mp3"}
+    for key in (story["image"], d["audio"]):
+        media.put_object(Bucket="private-media", Key=key, Body=b"private")
+    db = topics.table()
+    db.put_item(Item=d)
+    db.put_item(
+        Item=dict(
+            pk="TOPIC",
+            sk="rust",
+            name="Rust",
+            category="Tech",
+            keywords=["rust"],
+            kind="interest",
+            weight=2,
+            version=1,
+            updated_at=day,
+        )
+    )
+    db.put_item(Item=dict(pk="FEEDBACK", sk=day + "#00", day=day, item=0, url=story["url"]))
+    db.put_item(Item=dict(pk="LEARNING", sk="settings", data=json.dumps({"mode": "baseline", "paused": True})))
+    for pk in set(lifecycle.LEGACY) - {"TOPIC", "DIGEST", "FEEDBACK", "LEARNING"}:
+        db.put_item(Item={"pk": pk, "sk": day, "data": "{}"})
+    key = collect.url_hash(story["url"])
+    fake_memory[1].items[key] = {"key": key, "data": {"float32": [1, 2]}, "metadata": {"day": day}}
+    return pool
+
+
+def test_resume_verify_and_gate(legacy, fake_memory, monkeypatch, capsys):
+    assert migrate.run("dry-run")["media"] == 2
+    assert not list(accounts.rows("ACCOUNT")) and not list(accounts.rows("CONTROL"))
+    with pytest.raises(RuntimeError):
+        migrate.run("copy")
+    migrate.run("pause")
+    fake_memory[1].fail = True
+    with pytest.raises(TimeoutError):
+        migrate.run("copy")
+    assert not accounts.admission()
+    fake_memory[1].fail = False
+    for _ in range(2):
+        migrate.run("copy")
+    assert not accounts.admission()
+    migrate.run("verify")
+    account = accounts.by_email("owner@example.com")
+    uid = account["sk"]
+    assert account["ready"] and account["admin"] and not account["podcast"] and account["mail"]
+    assert legacy.passwords[uid] == "correct horse battery staple" and len(legacy.passwords) == 2
+    assert legacy.passwords[uid] not in capsys.readouterr().out
+    with readers.scope(uid):
+        assert learning.load("settings") == {"mode": "baseline", "paused": True}
+        d = digest.get("2026-12-01")
+        assert uid in audio.url(d["audio"]) and uid in d["items"][0]["image"]
+        assert all(list(accounts.rows(readers.partition(pk))) for pk in lifecycle.LEGACY)
+    with pytest.raises(RuntimeError):
+        migrate.run("open", isolation_checked=True)
+    accounts.save(account, mfa=True)
+    legacy.mfa.add(uid)
+    with pytest.raises(RuntimeError):
+        migrate.run("open")
+    assert not accounts.admission()
+    migrate.run("open", isolation_checked=True)
+    assert accounts.admission()
+    migrate.run("close")
+    assert not accounts.admission()
+    with pytest.raises(RuntimeError):
+        migrate.run("rollback")
+
+
+def test_corrupt_copy_cannot_open_and_rollback_preserves_original(legacy):
+    migrate.run("pause")
+    migrate.run("copy")
+    uid = accounts.get("CONTROL", "migration")["owner"]
+    topics.table().delete_item(Key={"pk": "TOPIC#" + uid, "sk": "rust"})
+    with pytest.raises(RuntimeError):
+        migrate.run("verify")
+    assert not accounts.admission()
+    migrate.run("rollback")
+    assert accounts.get("TOPIC", "rust")["name"] == "Rust"
+    assert accounts.get("DIGEST", "2026-12-01")["audio"] == "audio/2026-12-01/a.mp3"
+    assert accounts.get("CONTROL", "migration")["paused"] and not accounts.admission()

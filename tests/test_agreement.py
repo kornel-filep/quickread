@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from quickread import agreement, digest as dg, feedback as fb, topics
+from quickread import agreement
 
 DAY = "2026-11-26"
 
@@ -85,25 +85,16 @@ def story(n, title):
             "reason": "You follow Rust.", "topic": "Rust"}  # fmt: skip
 
 
-def test_run_compares_judge_with_owner_and_keeps_records(ledger_bucket):
-    topics.add_topic("Rust", "Tech", "interest", ["rust"])
-    dg.store(
-        DAY,
-        {
-            "intro": "i",
-            "fallback": False,
-            "items": [story(0, "Rust 2"), story(1, "boring Rust"), story(2, "Rust 3"), story(3, "boring")],
-        },
-    )
-    for item, rating in [(0, "up"), (1, "up"), (2, "up"), (3, "down")]:
-        fb.record(DAY, item, rating, "web")
+def test_run_compares_judge_to_consenting_readers_without_private_details(ledger_bucket):
+    rated = [
+        {**story(i, title), "day": DAY, "rating": rating}
+        for i, (title, rating) in enumerate([("Rust 2", "up"), ("boring Rust", "up"), ("Rust 3", "up"), ("boring", "down")])
+    ]
     judge = FakeJudge()
-    m = agreement.run(DAY, judge, "judge-model")
-
+    m = agreement.run(DAY, judge, "judge-model", rated)
     [call] = judge.calls
-    assert call["model"] == "judge-model" and call["topics"] == [{"name": "Rust", "kind": "interest", "keywords": ["rust"]}]
-    assert {s["title"] for s in call["stories"]} == {"Rust 2", "boring Rust", "Rust 3", "boring"}
-    assert all("reason" not in s for s in call["stories"]) and "Summary 0." in {s["summary"] for s in call["stories"]}
+    assert call["model"] == "judge-model" and call["topics"] == []
+    assert all("reason" not in s and not s["topic"] for s in call["stories"])
     assert (m["n"], m["agreement"], m["both_up"], m["owner_up_judge_down"], m["both_down"], m["no_verdict"]) == (
         4,
         0.75,
@@ -112,32 +103,18 @@ def test_run_compares_judge_with_owner_and_keeps_records(ledger_bucket):
         1,
         0,
     )
-
-    rows = ledger_bucket("judge_agreement")
-    summary = rows[-1]
+    [summary] = ledger_bucket("judge_agreement")
     assert summary["subject"] == "agreement" and summary["score"] == m["kappa"] and summary["metrics"]["n"] == 4
-    assert summary["detail"].startswith("too few ratings (n=4") and summary["judge_model"] == "judge-model"
-    stories = {r["subject"]: r for r in rows[:-1]}
-    assert stories["https://news.example/1"]["passed"] is False and stories["https://news.example/1"]["metrics"] == {
-        "owner": 1,
-        "judge": 0,
-    }
-    assert stories["https://news.example/3"]["passed"] is True and stories["https://news.example/3"]["detail"] == "matches Rust"
-    assert all(r["prompt_hash"] == summary["prompt_hash"] for r in rows)
+    assert "news.example" not in str(summary) and "Rust" not in str(summary)
 
 
 def test_run_counts_stories_without_a_verdict(ledger_bucket):
-    dg.store(DAY, {"intro": "i", "fallback": False, "items": [story(0, "a"), story(1, "b")]})
-    fb.record(DAY, 0, "up", "web")
-    fb.record(DAY, 1, "down", "web")
-    m = agreement.run(DAY, FakeJudge([{"i": 0, "useful": True, "why": "ok"}]), "jm")  # i 0 = newest rating (item 1)
+    rated = [{**story(i, "a"), "day": DAY, "rating": "down"} for i in range(2)]
+    m = agreement.run(DAY, FakeJudge([{"i": 0, "useful": True, "why": "ok"}]), "jm", rated)
     assert (m["n"], m["no_verdict"], m["owner_down_judge_up"]) == (1, 1, 1)
-    missing = next(r for r in ledger_bucket("judge_agreement") if r.get("codes"))
-    assert missing["subject"] == "https://news.example/0" and missing["codes"] == ["no_verdict"]
-    assert "passed" not in missing and missing["metrics"] == {"owner": 1}
 
 
 def test_run_without_ratings_writes_nothing(ledger_bucket):
     judge = FakeJudge()
-    assert agreement.run(DAY, judge, "jm") == {"n": 0}
+    assert agreement.run(DAY, judge, "jm", []) == {"n": 0}
     assert judge.calls == [] and ledger_bucket("judge_agreement") == []

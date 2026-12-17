@@ -326,7 +326,7 @@ def api(method, path, data, query):
         return web.respond(204, cookies=[f"session=; Max-Age=0; {web.COOKIE}"])
     if path == "/api/learning" and method == "GET":
         try:
-            obj = boto3.client("s3").get_object(Bucket=os.environ["QUALITY_BUCKET"], Key="ledger/learning/latest.json")
+            obj = boto3.client("s3").get_object(Bucket=os.environ["QUALITY_BUCKET"], Key="ledger/learning/aggregate.json")
             return web.respond(200, json.loads(obj["Body"].read()))
         except ClientError as exc:
             if exc.response["Error"]["Code"] == "NoSuchKey":

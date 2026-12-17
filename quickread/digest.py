@@ -12,6 +12,7 @@ from botocore.exceptions import ClientError
 
 from quickread import rank
 from quickread.collect import url_hash
+from quickread.readers import partition
 from quickread.topics import table
 
 MAX_ITEMS = 25
@@ -119,7 +120,7 @@ def fallback(candidates, why):
     }
 
 
-def render(digest, day, link=None, listen=None, audio_failed=False, *, page=None):
+def render(digest, day, link=None, listen=None, audio_failed=False, *, page=None, unsubscribe=None):
     """-> (subject, html, text). Every article- or model-derived string is escaped.
 
     `link(item, rating)` -> URL adds the owner's rating links under each story (specs/007-digest-feedback).
@@ -201,20 +202,18 @@ def render(digest, day, link=None, listen=None, audio_failed=False, *, page=None
         f"{''.join(rows)}</body></html>"
     )
     text = f"QuickRead, {day}\n\n{digest['intro']}\n\n{open_text}{audio_text}" + "\n\n".join(lines)
+    if unsubscribe:
+        body = body.replace("</body>", f'<p><a href="{e(unsubscribe)}">Unsubscribe from morning briefings</a></p></body>')
+        text += f"\n\nUnsubscribe from morning briefings: {unsubscribe}"
     return subject, body, text
 
 
-def notice(subject, message):
-    """A plain email (failure, empty catalogue, nothing new)."""
-    return subject, f"<html><body><p>{html.escape(message)}</p></body></html>", message
-
-
-def store(day, digest, *, confirm=False):
-    """Reserve the day before sending. Only a pending digest can be confirmed after SES accepts it."""
+def store(day, digest):
+    """Only the first publication for this reader and day may send a briefing."""
     try:
         table().put_item(
-            Item={"pk": "DIGEST", "sk": day, **digest, "created_at": datetime.now(UTC).isoformat(timespec="seconds")},
-            ConditionExpression="attribute_exists(pending)" if confirm else "attribute_not_exists(sk)",
+            Item={**digest, "pk": partition("DIGEST"), "sk": day, "created_at": datetime.now(UTC).isoformat(timespec="seconds")},
+            ConditionExpression="attribute_not_exists(sk)",
         )
         return True
     except ClientError as e:
@@ -224,13 +223,13 @@ def store(day, digest, *, confirm=False):
 
 
 def get(day):
-    return table().get_item(Key={"pk": "DIGEST", "sk": day}).get("Item")
+    return table().get_item(Key={"pk": partition("DIGEST"), "sk": day}, ConsistentRead=True).get("Item")
 
 
 def recent_days(limit=30):
     resp = table().query(
         KeyConditionExpression="pk = :p",
-        ExpressionAttributeValues={":p": "DIGEST"},
+        ExpressionAttributeValues={":p": partition("DIGEST")},
         ScanIndexForward=False,
         Limit=limit,
         ProjectionExpression="sk",
@@ -245,7 +244,7 @@ def already_sent(urls):
     name = table().name
     for i in range(0, len(urls), 100):
         chunk = {url_hash(u): u for u in urls[i : i + 100]}
-        req = {name: {"Keys": [{"pk": "SEEN", "sk": h} for h in chunk]}}
+        req = {name: {"Keys": [{"pk": partition("SEEN"), "sk": h} for h in chunk]}}
         while req:
             resp = db.batch_get_item(RequestItems=req)
             sent.update(chunk[it["sk"]] for it in resp["Responses"].get(name, []))
@@ -257,11 +256,10 @@ def mark_sent(urls):
     expires = int(time.time()) + SEEN_DAYS * 86400
     with table().batch_writer() as w:
         for u in set(urls):
-            w.put_item(Item={"pk": "SEEN", "sk": url_hash(u), "ttl": expires})
+            w.put_item(Item={"pk": partition("SEEN"), "sk": url_hash(u), "ttl": expires})
 
 
-def send(subject, html_body, text):
-    addr = os.environ["EMAIL"]
+def send(addr, subject, html_body, text):
     boto3.client("ses").send_email(
         Source=os.environ["SENDER"],  # quickread@<domain>: DKIM and SPF align, unlike the owner's gmail (specs/009)
         Destination={"ToAddresses": [addr]},

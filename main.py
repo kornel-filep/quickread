@@ -36,13 +36,11 @@ def route(payload, session_id, llm):
                 return {"error": "podcast needs 'items' and 'topics' lists"}
             return agents.run_podcast_agent(payload["items"], payload["topics"], llm, session_id=session_id)
         if payload.get("agent") == "topics":
-            proposal = {}
-            reply = agents.run_topics_agent(payload.get("message"), session_id or "default", llm, proposal=proposal)
-            return {"reply": reply, **({"proposal": proposal} if proposal else {})}
+            return agents.chat(payload, session_id, llm)
         return {"error": "unknown agent"}
     except Exception as e:  # noqa: BLE001 - callers get a short reason, details go to the log
-        log.exception("agent failed")
-        return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+        log.error("agent failed (%s)", type(e).__name__)
+        return {"error": type(e).__name__}
 
 
 @app.entrypoint

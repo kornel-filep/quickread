@@ -1,0 +1,230 @@
+"""Through the app API, with real DynamoDB transactions in moto and a Cognito contract double."""
+
+import json
+
+import pytest
+from conftest import ALICE, OWNER, PASSWORD
+
+from quickread import accounts, web
+
+
+def request(path, data=None, session=None, **headers):
+    event = {
+        "requestContext": {"http": {"method": "POST" if data is not None else "GET", "sourceIp": "192.0.2.1"}},
+        "rawPath": "/api/" + path,
+        "headers": {"content-type": "application/json", **headers},
+        "body": json.dumps(data) if data is not None else "",
+    }
+    if session:
+        event["cookies"] = [session]
+    return web.handler(event)
+
+
+def body(response):
+    return json.loads(response["body"])
+
+
+def cookie(response):
+    assert response["statusCode"] in (200, 204), response
+    return response["cookies"][0].split(";")[0]
+
+
+def login(email="alice@example.com", **fields):
+    return request("login", {"email": email, "password": PASSWORD, **fields})
+
+
+def test_login_is_reader_specific_and_revocable(pool):
+    assert request("login", {"password": "correct horse battery staple"})["statusCode"] == 401
+    assert login("nobody@example.com")["statusCode"] == login(password="wrong")["statusCode"] == 401
+    assert (
+        request("login", {"email": "alice@example.com", "password": PASSWORD}, origin="https://evil.example")["statusCode"] == 403
+    )
+    signed_in = login("ALICE@example.com")
+    assert all(
+        f in signed_in["cookies"][0]
+        for f in ("__Host-reader=", "HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=604800")
+    )
+    a = cookie(signed_in)
+    other = cookie(login())
+    assert body(request("me", session=a))["name"] == "Name"
+    assert request("admin", session=a)["statusCode"] == 403
+    assert request("logout", {}, a)["statusCode"] == 204
+    assert request("me", session=a)["statusCode"] == 401
+    assert request("me", session=other)["statusCode"] == 200
+    assert request("logout-all", {}, other)["statusCode"] == 204
+    assert request("me", session=other)["statusCode"] == 401
+    owner = login("owner@example.com")
+    assert "cookies" not in owner and body(owner)["step"] == "mfa"
+    assert login("owner@example.com", otp="654321")["statusCode"] == 401
+    signed = cookie(login("owner@example.com", otp="123456"))
+    assert body(request("me", session=signed))["admin"]
+
+
+@pytest.fixture
+def admin(pool):
+    return cookie(login("owner@example.com", otp="123456"))
+
+
+def open_registration():
+    accounts.table().put_item(Item={"pk": "CONTROL", "sk": "migration", "owner": OWNER, "verified": True, "admission": True})
+
+
+def invite(admin):
+    return body(request("admin", {"action": "invite"}, admin))["code"]
+
+
+def last_code():
+    from conftest import sent_emails
+
+    return sent_emails()[-1].body.strip().split()[-1]
+
+
+def test_invitation_belongs_to_no_email_and_is_consumed_only_on_verification(admin, pool):
+    from conftest import sent_emails
+
+    assert request("admin", {"action": "invite"}, admin)["statusCode"] == 403
+    open_registration()
+    assert request("admin", {"action": "invite"}, cookie(login()))["statusCode"] == 403
+    code = invite(admin)
+    listing = request("admin", session=admin)["body"]
+    assert code not in listing and "pending" in listing and "links" not in listing
+    data = {"email": "friend@example.com", "code": code, "ui": "hu"}
+    request("register", {**data, "code": "incorrect"})
+    assert not sent_emails()
+    assert request("register", data)["statusCode"] == 200
+    verify = {**data, "proof": last_code(), "name": "Éva", "password": PASSWORD, "admin": True}
+    assert request("register", {**verify, "email": "other@example.com"})["statusCode"] == 400
+    assert "pending" in request("admin", session=admin)["body"]
+    assert request("register", data)["statusCode"] == 200
+    verify["proof"] = last_code()
+    result = request("register", verify)
+    assert result["statusCode"] == 200
+    me = body(request("me", session=cookie(login(data["email"]))))
+    assert me["name"] == "Éva" and me["ui"] == "hu" and me["mail"]
+    assert not any(me[k] for k in ("admin", "ready", "consent", "podcast", "mfa"))
+    assert "redeemed" in request("admin", session=admin)["body"]
+    assert request("register", verify)["statusCode"] == 400
+    assert len(pool.passwords) == 3
+
+
+def test_revoked_and_expired_invites_cannot_be_redeemed_after_email_is_sent(admin, monkeypatch):
+    open_registration()
+    for flag in ("revoked", "expired"):
+        data = {"email": "other@example.com", "code": invite(admin)}
+        request("register", data)
+        proof = last_code()
+        key = accounts.hashed(data["code"])
+        if flag == "revoked":
+            assert request("admin", {"action": "revoke", "id": key}, admin)["statusCode"] == 200
+        else:
+            now = accounts.now()
+            monkeypatch.setattr(accounts, "now", lambda now=now: now + 7 * 86400)
+        assert request("register", {**data, "proof": proof, "name": "Other", "password": PASSWORD})["statusCode"] == 400
+        assert accounts.invite_state(accounts.get("INVITE", key)) == flag
+
+
+def test_registration_race_keeps_one_winner(admin, pool, monkeypatch):
+    # Both users start before either email is verified. Complete the other request at the Cognito boundary.
+    open_registration()
+    code = invite(admin)
+    attempts = []
+    for name in ("One", "Two"):
+        data = {"email": name.lower() + "@example.com", "code": code}
+        request("register", data)
+        attempts.append({**data, "name": name, "proof": last_code(), "password": PASSWORD})
+    outcomes = []
+
+    first = True
+
+    def interleave(**kwargs):
+        nonlocal first
+        if first:
+            first = False
+            outcomes.append(request("register", attempts[1])["statusCode"])
+        return pool.__getattr__("admin_set_user_password")(**kwargs)
+
+    monkeypatch.setattr(pool, "admin_set_user_password", interleave)
+    assert request("register", attempts[0])["statusCode"] == 409
+    assert outcomes == [200]
+    assert login("one@example.com")["statusCode"] == 401
+    assert login("two@example.com")["statusCode"] == 200
+
+
+def test_mfa_enrollment_recovery_and_mandatory_owner_authenticator(pool):
+    pool.mfa.clear()
+    accounts.save(accounts.get("ACCOUNT", OWNER), mfa=False)
+    initial = login("owner@example.com")
+    assert "cookies" not in initial and body(initial)["step"] == "enroll"
+    setup = body(initial)
+    assert setup["secret"] == "BASE32SETUP"
+    assert request("mfa", {"flow": setup["flow"], "otp": "123456"})["statusCode"] == 401
+    setup = body(login("owner@example.com"))
+    done = request("mfa", {"flow": setup["flow"], "otp": "888888"})
+    owner = cookie(done)
+    recovery = body(done)["codes"][0]
+    assert recovery not in str(accounts.get("ACCOUNT", OWNER))
+    assert request("mfa", {"flow": setup["flow"], "otp": "888888"})["statusCode"] == 401
+    assert request("security", {"action": "disable-mfa", "password": PASSWORD, "otp": "123456"}, owner)["statusCode"] == 403
+    assert login("owner@example.com", recovery="invalid")["statusCode"] == 401
+    recovering = login("owner@example.com", recovery=recovery)
+    assert "cookies" not in recovering and body(recovering)["step"] == "enroll"
+    assert request("me", session=owner)["statusCode"] == 401
+    assert login("owner@example.com", recovery=recovery)["statusCode"] == 401
+    assert login("owner@example.com")["statusCode"] == 401
+    done = request("mfa", {"flow": body(recovering)["flow"], "otp": "888888"})
+    assert body(request("me", session=cookie(done)))["mfa"]
+    assert login("owner@example.com", recovery=recovery)["statusCode"] == 401
+
+
+def test_email_change_recovery_and_suspension(pool, admin):
+    reader = cookie(login())
+    selection = {"email": "new@example.com", "action": "email", "password": PASSWORD}
+    assert request("security", selection, reader)["statusCode"] == 200
+    assert login(selection["email"])["statusCode"] == 401
+    updated = request("security", {**selection, "proof": last_code()}, reader)
+    active = cookie(updated)
+    assert request("me", session=reader)["statusCode"] == 401
+    assert login()["statusCode"] == 401
+    assert accounts.by_email(selection["email"])["sk"] == ALICE
+    assert request("forgot", {"email": "nobody@example.com"})["body"] == request("forgot", {"email": selection["email"]})["body"]
+    change = {"email": selection["email"], "proof": last_code(), "newPassword": PASSWORD + " now"}
+    assert request("forgot", change)["statusCode"] == 200
+    assert request("forgot", change)["statusCode"] == 400
+    assert request("me", session=active)["statusCode"] == 401
+    assert login(selection["email"])["statusCode"] == 401
+    signed = cookie(login(selection["email"], password=change["newPassword"]))
+    assert request("admin", {"action": "disable", "id": OWNER}, admin)["statusCode"] == 403
+    assert request("admin", {"action": "disable", "id": ALICE}, admin)["statusCode"] == 200
+    assert request("me", session=signed)["statusCode"] == 401
+    assert login(selection["email"], password=change["newPassword"])["statusCode"] == 401
+    assert request("admin", {"action": "enable", "id": ALICE}, admin)["statusCode"] == 200
+    assert request("me", session=signed)["statusCode"] == 401
+    assert cookie(login(selection["email"], password=change["newPassword"]))
+
+
+def test_settings_are_typed_and_delete_requires_fresh_authentication(admin):
+    reader = cookie(login())
+    updates = {"name": "Ági", "sources": "both", "language": "hu", "ui": "en", "mail": False, "podcast": True}
+    assert request("settings", {"admin": True}, reader)["statusCode"] == 400
+    for bad in [{"mail": 1}, {"sources": ["hu"]}, {"ui": "it"}, {"language": "both"}, {"name": "\t"}]:
+        assert request("settings", bad, reader)["statusCode"] == 400
+    assert request("settings", updates, reader)["statusCode"] == 200
+    me = body(request("me", session=reader))
+    assert all(me[key] == value for key, value in updates.items())
+    assert request("security", {"action": "delete", "password": "wrong"}, reader)["statusCode"] == 401
+    assert request("security", {"action": "delete", "password": PASSWORD, "otp": "123456"}, admin)["statusCode"] == 403
+    assert request("security", {"action": "delete", "password": PASSWORD}, reader)["statusCode"] == 200
+    assert request("me", session=reader)["statusCode"] == 401
+    assert login()["statusCode"] == 401
+    assert accounts.get("ACCOUNT", ALICE)["status"] == "deleting"
+
+
+def test_synthetic_check_is_read_only_and_pause_stops_sign_in(pool):
+    accounts.save(accounts.get("ACCOUNT", ALICE), synthetic=True)
+    s = cookie(login())
+    assert body(request("digests", session=s)) == {"days": [], "latest": None}
+    assert request("topics", session=s)["statusCode"] == 403
+    assert request("security", {"password": PASSWORD, "action": "delete"}, s)["statusCode"] == 403
+    assert request("logout", {}, s)["statusCode"] == 204
+    accounts.table().put_item(Item={"pk": "CONTROL", "sk": "migration", "paused": True})
+    assert login()["statusCode"] == 503

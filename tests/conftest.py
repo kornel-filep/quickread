@@ -9,9 +9,19 @@ from datetime import UTC, datetime
 
 import boto3
 import pytest
+from botocore.exceptions import ClientError
 from botocore.session import get_session
 from botocore.validate import validate_parameters
 from moto import mock_aws
+
+from quickread import accounts, readers
+
+
+@pytest.fixture(autouse=True)
+def reader():
+    with readers.scope("a" * 32):
+        yield
+
 
 EMAIL = "owner@example.com"
 SENDER = "quickread@quickread.example"
@@ -59,10 +69,19 @@ class FakeVectors:
             raise TimeoutError("s3vectors down")
         self.items.update({v["key"]: v for v in vectors})
 
+    def list_vectors(self, **kw):
+        if self.fail:
+            raise TimeoutError("s3vectors down")
+        return {"vectors": list(self.items.values())}
+
+    def delete_vectors(self, keys, **kw):
+        for key in keys:
+            self.items.pop(key, None)
+
     def query_vectors(self, queryVector, topK, filter, **kw):
         if self.fail:
             raise TimeoutError("s3vectors down")
-        q, since = queryVector["float32"], filter["sent_at"]["$gte"]
+        q, since = queryVector["float32"], filter["$and"][1]["sent_at"]["$gte"]
         hits = [
             {
                 "key": k,
@@ -70,7 +89,7 @@ class FakeVectors:
                 "metadata": v["metadata"],
             }
             for k, v in self.items.items()
-            if v["metadata"]["sent_at"] >= since
+            if v["metadata"]["sent_at"] >= since and v["metadata"].get("reader") == filter["$and"][0]["reader"]["$eq"]
         ]
         return {"vectors": sorted(hits, key=lambda h: h["distance"])[:topK]}
 
@@ -277,3 +296,95 @@ class FakeOptimizer(FakeAgentCore):
         answer = self._answer(*poll) if isinstance(poll, tuple) else self._answer(poll)
         validate_parameters(answer, GET_REC.output_shape)
         return answer
+
+
+POOL = "eu-central-1_testing"
+APP = "testingclient"
+PASSWORD = "eight random words in a safe test password"
+OWNER = "a" * 32
+ALICE = "b" * 32
+
+
+class Pool:
+    model = get_session().get_service_model("cognito-idp")
+
+    def __init__(self):
+        self.passwords = {OWNER: PASSWORD, ALICE: PASSWORD}
+        self.mfa = {OWNER}
+
+    def __getattr__(self, attr):
+        operation = self.model.operation_model("".join(w.title() for w in attr.split("_")).replace("Mfa", "MFA"))
+
+        def call(**kw):
+            validate_parameters(kw, operation.input_shape)
+            uid = kw.get("Username") or kw.get("AuthParameters", {}).get("USERNAME")
+            if attr == "describe_user_pool_client":
+                return {"UserPoolClient": {"ClientSecret": "test-client-secret"}}
+            if attr == "admin_initiate_auth":
+                if self.passwords.get(uid) != kw["AuthParameters"]["PASSWORD"]:
+                    raise ClientError({"Error": {"Code": "NotAuthorizedException"}}, attr)
+                if uid in self.mfa:
+                    return {"ChallengeName": "SOFTWARE_TOKEN_MFA", "Session": "challenge-" + uid}
+                return {"AuthenticationResult": {"AccessToken": "access-" + uid}}
+            if attr == "admin_respond_to_auth_challenge":
+                if kw["ChallengeResponses"]["SOFTWARE_TOKEN_MFA_CODE"] != "123456":
+                    raise ClientError({"Error": {"Code": "CodeMismatchException"}}, attr)
+                return {"AuthenticationResult": {"AccessToken": "access-" + kw["ChallengeResponses"]["USERNAME"]}}
+            if attr in ("admin_delete_user", "admin_get_user"):
+                if uid not in self.passwords:
+                    raise ClientError({"Error": {"Code": "UserNotFoundException"}}, attr)
+                if attr == "admin_delete_user":
+                    del self.passwords[uid]
+                    return {}
+                return {
+                    "Enabled": True,
+                    "UserMFASettingList": ["SOFTWARE_TOKEN_MFA"] if uid in self.mfa else [],
+                    "UserStatus": "CONFIRMED" if self.passwords[uid] else "FORCE_CHANGE_PASSWORD",
+                }
+            if attr == "admin_create_user":
+                assert kw["MessageAction"] == "SUPPRESS"
+                if uid in self.passwords:
+                    raise ClientError({"Error": {"Code": "UsernameExistsException"}}, attr)
+                self.passwords[uid] = None
+                return {"User": {"Username": uid}}
+            if attr == "admin_set_user_password":
+                assert kw["Permanent"]
+                self.passwords[uid] = kw["Password"]
+                return {}
+            if attr == "associate_software_token":
+                return {"SecretCode": "BASE32SETUP"}
+            if attr == "verify_software_token":
+                if kw["UserCode"] != "888888":
+                    raise ClientError({"Error": {"Code": "CodeMismatchException"}}, attr)
+                return {"Status": "SUCCESS"}
+            if attr == "admin_set_user_mfa_preference":
+                if kw["SoftwareTokenMfaSettings"]["Enabled"]:
+                    self.mfa.add(uid)
+                else:
+                    self.mfa.discard(uid)
+                return {}
+            raise AssertionError(attr)
+
+        return call
+
+
+@pytest.fixture
+def pool(aws, monkeypatch):
+    monkeypatch.setenv("USER_POOL", POOL)
+    monkeypatch.setenv("CLIENT_ID", APP)
+    fake = Pool()
+    monkeypatch.setattr(accounts, "cognito", lambda: fake)
+    for uid, email in [(OWNER, "owner@example.com"), (ALICE, "alice@example.com")]:
+        account = accounts.new(uid, email, "Name", "en")
+        account.update(ready=True, admin=uid == OWNER, mfa=uid == OWNER)
+        accounts.create(account)
+    return fake
+
+
+@pytest.fixture
+def media(aws, monkeypatch):
+    s3 = boto3.client("s3")
+    monkeypatch.setenv("AUDIO_BUCKET", "private-media")
+    s3.create_bucket(Bucket="private-media", CreateBucketConfiguration={"LocationConstraint": "eu-central-1"})
+    s3.put_bucket_versioning(Bucket="private-media", VersioningConfiguration={"Status": "Enabled"})
+    return s3

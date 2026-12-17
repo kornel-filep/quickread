@@ -177,7 +177,7 @@ def collect(feeds, now=None, *, covered=()):
             continue
         for it in entries:
             published = datetime.fromisoformat(it["published"]) if it["published"] else None
-            if published and now - published > MAX_AGE and it["url"] not in covered:
+            if covered is not None and published and now - published > MAX_AGE and it["url"] not in covered:
                 continue
             if it["url"] in seen or not is_english(f"{it['title']} {it['excerpt']}"):
                 continue

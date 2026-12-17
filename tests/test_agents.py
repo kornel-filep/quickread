@@ -154,7 +154,7 @@ def test_topic_chat_sessions_never_store_marks(aws, monkeypatch):  # spec US1 sc
     agents.run_topics_agent("less AI", "s-cache", llm)
     agents.run_topics_agent("all of it", "s-cache", llm)
 
-    assert "cachePoint" not in json.dumps(agents.SESSIONS["s-cache"])
+    assert "cachePoint" not in json.dumps(agents.SESSIONS[("a" * 32, "s-cache")])
     assert marked(llm.requests[1]) == [0, 2]  # the first request's end and the new message: never more than two
 
 
@@ -347,7 +347,7 @@ def test_topics_agent_rejects_bad_input_and_resets_on_failure(aws):
 
     with pytest.raises(RuntimeError):
         agents.run_topics_agent("hi", "s3", Broken([]))
-    assert "s3" not in agents.SESSIONS
+    assert ("a" * 32, "s3") not in agents.SESSIONS
 
 
 def test_removal_needs_a_reader_turn_after_the_question(aws):

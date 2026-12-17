@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from boto3.dynamodb.conditions import Key
 
 from quickread import agents, collect, digest, guard, memory, obs, rank, topics
+from quickread.readers import partition
 
 log = logging.getLogger(__name__)
 WINDOW = timedelta(days=90)
@@ -21,7 +22,7 @@ CORRECTION = re.compile(r"\b(correction|corrected|corrects|erratum|retract(?:ed|
 
 
 def rows(pk, since=None):
-    key = Key("pk").eq(pk)
+    key = Key("pk").eq(partition(pk))
     if since:
         key &= Key("sk").gte(since)
     db = topics.table()
@@ -68,7 +69,7 @@ def action(data, today):
         elif op == "follow" and until <= today:
             until = expiry(today)
         record.update(following=op != "unfollow", until=until)
-    topics.table().put_item(Item={**record, "pk": "FOLLOW"})
+    topics.table().put_item(Item={**record, "pk": partition("FOLLOW")})
     return record
 
 

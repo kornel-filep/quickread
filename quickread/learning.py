@@ -11,6 +11,7 @@ from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 
 from quickread import agents, comparisons, feedback, guard, obs, rank, stories, topics
+from quickread.readers import partition
 
 log = logging.getLogger(__name__)
 
@@ -118,12 +119,12 @@ def infer(ratings, day, labels, config):
 
 
 def load(key):
-    row = topics.table().get_item(Key={"pk": "LEARNING", "sk": key}, ConsistentRead=True).get("Item", {})
+    row = topics.table().get_item(Key={"pk": partition("LEARNING"), "sk": key}, ConsistentRead=True).get("Item", {})
     return json.loads(row.get("data", "{}"))
 
 
 def save(key, value):
-    topics.table().put_item(Item={"pk": "LEARNING", "sk": key, "data": json.dumps(value, separators=(",", ":"))})
+    topics.table().put_item(Item={"pk": partition("LEARNING"), "sk": key, "data": json.dumps(value, separators=(",", ":"))})
 
 
 def classify(batch, model, llm, session):
@@ -174,7 +175,7 @@ def annotate(items, ratings, stats):
     cache = {}
     db = topics.table()
     for i in range(0, len(ids), 100):
-        keys = [{"pk": "LABEL", "sk": h} for h in ids[i : i + 100]]
+        keys = [{"pk": partition("LABEL"), "sk": h} for h in ids[i : i + 100]]
         response = db.meta.client.batch_get_item(RequestItems={db.name: {"Keys": keys}})
         cache.update({r["sk"]: r["label"] for r in response["Responses"][db.name]})
     missing = [h for h in ids if h not in cache]
@@ -200,7 +201,9 @@ def annotate(items, ratings, stats):
             with db.batch_writer() as writer:
                 for h, label in zip(chunk, labels, strict=True):
                     cache[h] = label
-                    writer.put_item(Item={"pk": "LABEL", "sk": h, "label": label, "ttl": int(time.time()) + 90 * 86400})
+                    writer.put_item(
+                        Item={"pk": partition("LABEL"), "sk": h, "label": label, "ttl": int(time.time()) + 90 * 86400}
+                    )
         except Exception as exc:  # noqa: BLE001 - keep cached labels and deterministic signals
             log.warning("Learning batch unavailable (%s)", type(exc).__name__)
             stats["LearningErrors"] += 1
@@ -302,7 +305,7 @@ def change(data, day):
     db = topics.table()
     try:
         db.put_item(
-            Item={"pk": "LEARNING", "sk": "settings", "revision": revision + 1, "data": json.dumps(config)},
+            Item={"pk": partition("LEARNING"), "sk": "settings", "revision": revision + 1, "data": json.dumps(config)},
             ConditionExpression="attribute_not_exists(pk) OR revision = :old",
             ExpressionAttributeValues={":old": revision},
         )

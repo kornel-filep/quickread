@@ -13,8 +13,21 @@ from decimal import Decimal
 from pathlib import Path
 
 import boto3
+from botocore.exceptions import ClientError
 
-from quickread import agents, audio, comparisons, digest as dg, feedback, learning, obs, stories, topics as store
+from quickread import (
+    accounts,
+    agents,
+    audio,
+    comparisons,
+    digest as dg,
+    feedback,
+    learning,
+    obs,
+    readers,
+    stories,
+    topics as store,
+)
 
 SESSION_SECONDS = 7 * 86400
 STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/build.sh
@@ -100,7 +113,7 @@ def static(path):
 
 
 def signed(d):
-    """The stored digest with 1-hour URLs: audio_url when it has audio (specs/007-polly-audio-digest), and each
+    """The stored digest with short-lived URLs: audio_url when it has audio (specs/007-polly-audio-digest), and each
     item's stored picture key swapped for its URL (specs/012-article-pictures)."""
     if not d:
         return d
@@ -109,9 +122,7 @@ def signed(d):
     return {**d, "audio_url": audio.url(d["audio"])} if d.get("audio") else d
 
 
-def api(method, path, data, sid):
-    if path == "/api/logout" and method == "POST":
-        return respond(204, cookies=[f"session=; Max-Age=0; {COOKIE}"])
+def api(method, path, data, sid, account):
     if path == "/api/digests" and method == "GET":
         days = dg.recent_days()
         latest = {"day": days[0], "digest": signed(dg.get(days[0])), **feedback.for_day(days[0])} if days else None
@@ -161,7 +172,9 @@ def api(method, path, data, sid):
             return respond(400, {"error": "Message must be 1 to 2000 characters."})
         failure = None
         try:
-            answer = agents.invoke_runtime({"agent": "topics", "message": message}, f"web-{sid}")
+            session = f"web-{sid}"
+            answer = agents.invoke_runtime(agents.chat_request(message, session, account["ui"]), session)
+            accounts.usage(dg.today(), chat=1, cost=obs.agent_usage("Chat", answer)["ChatCostUsd"])
             reply = answer.get("reply") or f"Sorry, that failed: {answer.get('error', 'no reply')}"
             failure = None if answer.get("reply") else "agent"
         except Exception as ex:  # noqa: BLE001 - show the owner a short reason instead of a 500
@@ -193,7 +206,7 @@ def json_body(event):
     # JSON only: a cross-site form cannot send application/json without a CORS preflight (CSRF guard,
     # on top of SameSite=Strict).
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
-    if not headers.get("content-type", "").startswith("application/json"):
+    if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         return None, respond(415, {"error": "Send JSON."})
     body = event.get("body") or ""
     if event.get("isBase64Encoded"):
@@ -214,28 +227,93 @@ def login(data):
     return respond(401, {"error": "Wrong password."})
 
 
-def handler(event, context=None):
-    method = event["requestContext"]["http"]["method"]
+def signed_in(result):
+    data, token = result
+    cookies = [f"__Host-reader={token}; Max-Age={SESSION_SECONDS}; {COOKIE}"] if token else None
+    return respond(200, data, cookies)
+
+
+def route(event):
+    http = event["requestContext"]["http"]
+    method = http["method"]
     path = event.get("rawPath", "/")
     if not path.startswith("/api/"):
         return static(path) if method == "GET" else respond(405, {"error": "Method not allowed."})
-
-    data, error = json_body(event) if method == "POST" else ({}, None)
-    if error:
-        return error
-
-    if path == "/api/login" and method == "POST":
-        return login(data)
-
-    if path == "/api/rate" and method == "POST":
-        # From an email link: no session (SameSite=Strict cookies are not sent from a mail app), the signature is the proof.
-        args = (data.get("day"), data.get("item"), data.get("rating"))
-        if not feedback.valid(secret()["cookie_key"], *args, data.get("sig")):
-            return respond(403, {"error": "This rating link is not valid."})
-        return rate(data, "email")
-
+    if accounts.get("CONTROL", "migration").get("paused"):
+        return respond(503, {"error": "Service unavailable."})
+    post = method == "POST"
+    data = {}
+    if post:
+        headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+        if headers.get("sec-fetch-site", "same-origin") != "same-origin" or (
+            "origin" in headers and headers["origin"] != os.getenv("WEB_URL", "").rstrip("/")
+        ):
+            return respond(403, {"error": "Invalid origin."})
+        if len(event.get("body") or "") > 65536:
+            return respond(413, {"error": "Request too large."})
+        data, error = json_body(event)
+        if error:
+            return error
+        if path in ("/api/login", "/api/register", "/api/mfa", "/api/forgot"):
+            accounts.throttle("access:" + http.get("sourceIp", ""), 40)
+            if path == "/api/forgot":
+                return respond(200, accounts.forgot(data))
+            if path == "/api/mfa":
+                return signed_in(accounts.verify_factor(data))
+            if path == "/api/register":
+                return respond(200, accounts.register(data))
+            return signed_in(accounts.login(data))
     cookies = dict(c.split("=", 1) for c in event.get("cookies", []) if "=" in c)
-    sid = session_id(cookies.get("session"))
-    if not sid:
-        return respond(401, {"error": "sign in"})
-    return api(method, path, data, sid)
+    token = cookies.get("__Host-reader", "")
+    account, sid = accounts.authenticate(token)
+    if post and path in ("/api/logout", "/api/logout-all"):
+        if path == "/api/logout-all":
+            accounts.save(account, revoke=True)
+        store.table().delete_item(Key={"pk": "SESSION", "sk": accounts.hashed(token)})
+        return respond(204, cookies=[f"__Host-reader=; Max-Age=0; {COOKIE}"])
+    if account.get("synthetic"):
+        if path == "/api/digests" and method == "GET":
+            with readers.scope(account["sk"]):
+                if not dg.recent_days():
+                    return respond(200, {"days": [], "latest": None})
+        return respond(403, {"error": "Restricted account."})
+    if path == "/api/me" and method == "GET":
+        return respond(200, accounts.public(account))
+    if path == "/api/settings" and post:
+        return respond(200, accounts.public(accounts.save(account, **accounts.preferences(data))))
+    if path == "/api/security" and post:
+        return signed_in(accounts.security(account, data))
+    if path == "/api/admin" and method in ("GET", "POST"):
+        if not account["admin"] or not account["mfa"]:
+            return respond(403, {"error": "Administrator required."})
+        return respond(200, accounts.admin(data))
+    with readers.scope(account["sk"]):
+        if post and path == "/api/unsubscribe":
+            if not feedback.valid(account["links"], "-", 0, "unsubscribe", data.get("sig")):
+                return respond(403, {"error": "Invalid link."})
+            return respond(200, accounts.public(accounts.save(account, mail=False)))
+        if post and path == "/api/rate":
+            args = (data.get("day"), data.get("item"), data.get("rating"))
+            if not feedback.valid(account["links"], *args, data.get("sig")):
+                return respond(403, {"error": "This rating link is not valid."})
+            return rate(data, "email")
+        if post and path == "/api/chat":
+            accounts.throttle("chat:" + account["sk"], 30)
+        return api(method, path, data, sid, account)
+
+
+def handler(event, context=None):
+    try:
+        return route(event)
+    except accounts.Refused as exc:
+        return respond(exc.status, {"error": exc.message})
+    except ClientError as exc:
+        code = exc.response["Error"]["Code"]
+        if code in ("NotAuthorizedException", "CodeMismatchException", "UserNotFoundException", "ExpiredCodeException"):
+            return respond(401, {"error": "Sign-in failed."})
+        if code in ("InvalidPasswordException", "InvalidParameterException", "PasswordHistoryPolicyViolationException"):
+            return respond(400, {"error": "Check the account details or use another password."})
+        if code in ("TooManyRequestsException", "LimitExceededException"):
+            return respond(429, {"error": "Please try again later."})
+        obs.emf({"AccountError": 1}, reason=code)
+        return respond(503, {"error": "Service unavailable."})

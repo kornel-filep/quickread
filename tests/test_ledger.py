@@ -37,13 +37,13 @@ def test_attempts_one_record_per_submit_or_attempt_zero():
     assert ledger.attempts("digest", {"digest": {}}) == []
 
 
-def test_write_keeps_only_contract_fields_and_caps_the_reason(ledger_bucket, monkeypatch):
+def test_live_records_exclude_free_text_and_trace_ids(ledger_bucket, monkeypatch):
     monkeypatch.setenv("_X_AMZN_TRACE_ID", "Root=1-abc;Parent=def;Sampled=1")
     secret = {"subject": "podcast", "passed": False, "detail": "x" * 500, "prompt": "never stored", "password": "pw"}
     assert ledger.write("podcast_check", "2026-11-27", [secret])
     [r] = ledger_bucket("podcast_check")
-    assert "prompt" not in r and "password" not in r and len(r["detail"]) == ledger.DETAIL_CHARS
-    assert (r["schema"], r["day"], r["git_sha"], r["trace_id"], r["source"]) == (1, "2026-11-27", "abc1234", "1-abc", "live")
+    assert "prompt" not in r and "password" not in r and "detail" not in r and "trace_id" not in r
+    assert (r["schema"], r["day"], r["git_sha"], r["source"]) == (1, "2026-11-27", "abc1234", "live")
 
 
 def test_write_never_raises(aws, monkeypatch):

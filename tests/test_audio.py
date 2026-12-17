@@ -25,7 +25,7 @@ class FakePolly:
 
     def _task(self):
         return {"SynthesisTask": {"TaskId": "t1", "TaskStatus": self.statuses.pop(0), "TaskStatusReason": "voice busy",
-                                  "OutputUri": "https://s3.eu-central-1.amazonaws.com/qr-audio/audio/2026-11-26/t1.mp3"}}  # fmt: skip
+                                  "OutputUri": "https://s3.eu-central-1.amazonaws.com/qr-audio/audio/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/t1.mp3"}}  # fmt: skip
 
     def start_speech_synthesis_task(self, **kw):
         self.started = kw
@@ -44,9 +44,13 @@ def env(monkeypatch):
 
 def test_synthesize_waits_for_completion_and_returns_key(env):
     polly = FakePolly(["scheduled", "inProgress", "completed"])
-    assert audio.synthesize("The episode.", "2026-11-26", polly) == "audio/2026-11-26/t1.mp3"
+    assert audio.synthesize("The episode.", "2026-11-26", polly) == "audio/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/t1.mp3"
     kw = polly.started
-    assert kw["TextType"] == "text" and kw["OutputS3BucketName"] == "qr-audio" and kw["OutputS3KeyPrefix"] == "audio/2026-11-26/"
+    assert (
+        kw["TextType"] == "text"
+        and kw["OutputS3BucketName"] == "qr-audio"
+        and kw["OutputS3KeyPrefix"] == "audio/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/"
+    )
     assert kw["Text"] == "The episode." and not polly.statuses
 
 
@@ -63,5 +67,8 @@ def test_synthesize_gives_up_after_the_deadline(env, monkeypatch):
 
 def test_url_is_regional_and_short_lived(aws, monkeypatch):
     monkeypatch.setenv("AUDIO_BUCKET", "qr-audio")
-    u = audio.url("audio/2026-11-26/t1.mp3")
-    assert u.startswith(audio.bucket_origin() + "/audio/2026-11-26/t1.mp3?") and "X-Amz-Expires=3600" in u
+    u = audio.url("audio/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/t1.mp3")
+    assert (
+        u.startswith(audio.bucket_origin() + "/audio/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/t1.mp3?")
+        and "X-Amz-Expires=900" in u
+    )

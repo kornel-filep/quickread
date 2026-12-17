@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from quickread import collect, digest as dg, judge
+from quickread import accounts, collect, digest as dg, feedback, judge, readers
 
 DAY = "2026-11-26"
 
@@ -14,6 +14,18 @@ DAY = "2026-11-26"
 def stored_item(n, summary=None):
     return {"title": f"Story {n}", "url": f"https://news.example/{n}", "source": "Example", "topic": "Rust",
             "summary": summary or f"Story {n} shipped.", "reason": "You follow Rust.", "excerpt": f"Excerpt {n} says 42."}  # fmt: skip
+
+
+def share(day, d):
+    for i, uid in enumerate(["a" * 32, "b" * 32, "c" * 32]):
+        a = accounts.new(uid, f"user{i}@example.com", "Test", "en")
+        accounts.create(a)
+        accounts.save(a, consent=True)
+        with readers.scope(uid):
+            dg.store(day, d)
+            for n in range(len(d["items"])):
+                if n % 3 == i or len(d["items"]) < 3:
+                    feedback.record(day, n, "up", "web")
 
 
 class FakeJudge:
@@ -24,6 +36,8 @@ class FakeJudge:
         self.model = None
 
     def converse(self, **kw):
+        if kw["toolConfig"]["toolChoice"]["tool"]["name"] == "record_usefulness":
+            return {"output": {"message": {"content": []}}}
         self.model = kw["modelId"]
         self.items = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
         out = [{"i": it["i"], "supported": "invented" not in it["summary"], "facts_kept": 0, "why": "claim not in source"}
@@ -51,15 +65,15 @@ def metrics(capsys):
 def test_scores_a_sample_and_prints_metrics(llm, capsys, caplog, monkeypatch):
     items = [stored_item(n) for n in range(8)]
     items[0]["summary"] = "Story 0 invented a moon base."
-    items[1]["summary"] = "Story 1 shipped 7 times."  # 7 is in no source
-    dg.store(DAY, {"intro": "Hi", "items": items, "fallback": False})
+    items[3]["summary"] = "Story 3 shipped 7 times."  # 7 is in no source
+    share(DAY, {"intro": "Hi", "items": items, "fallback": False})
     picks = []
     monkeypatch.setattr(judge.random, "sample", lambda pop, k: picks.append(k) or pop[:k])  # the first 5, deterministic
     with caplog.at_level(logging.WARNING):
         out = judge.handler({})
 
     assert picks == [5] and out["status"] == "scored" and out["judged"] == 5 and llm.model == judge.JUDGE_MODEL
-    assert [it["title"] for it in llm.items] == [f"Story {n}" for n in range(5)]
+    assert len(llm.items) == 5
     first = llm.items[0]
     assert first["source_text"] == "Excerpt 0 says 42.\nFull text of https://news.example/0."  # excerpt + refetched article
     assert first["key_facts"] == []
@@ -75,8 +89,8 @@ def test_scores_a_sample_and_prints_metrics(llm, capsys, caplog, monkeypatch):
         DAY,
     )
     assert out["faithfulness"] == 0.8
-    assert "unsupported summary https://news.example/0: claim not in source" in caplog.text
-    assert "numbers not in source https://news.example/1: ['7']" in caplog.text
+    assert "unsupported summary" in caplog.text and "news.example" not in caplog.text
+    assert "numbers not in source" in caplog.text
 
 
 def test_small_digest_is_judged_whole_and_dead_links_keep_the_excerpt(llm, monkeypatch, capsys):
@@ -86,8 +100,8 @@ def test_small_digest_is_judged_whole_and_dead_links_keep_the_excerpt(llm, monke
     monkeypatch.setattr(collect, "fetch", dead)
     old = stored_item(1)
     del old["excerpt"]  # stored before this feature
-    dg.store(DAY, {"intro": "Hi", "items": [stored_item(0), old], "fallback": False})
-    assert judge.handler({})["judged"] == 2
+    share(DAY, {"intro": "Hi", "items": [stored_item(0), old], "fallback": False})
+    assert judge.handler({})["judged"] == 5
     by_title = {it["title"]: it["source_text"] for it in llm.items}
     assert by_title == {"Story 0": "Excerpt 0 says 42.", "Story 1": ""}
     assert metrics(capsys)[0]["LiveFaithfulness"] == 1.0
@@ -100,24 +114,24 @@ def test_small_digest_is_judged_whole_and_dead_links_keep_the_excerpt(llm, monke
 )  # fmt: skip
 def test_skips_publish_nothing(llm, capsys, digest, reason):
     if digest:
-        dg.store(DAY, digest)
-    assert judge.handler({}) == {"status": "skipped", "day": DAY, "reason": reason, "agreement": {"n": 0}}
+        share(DAY, digest)
+    assert judge.handler({}) == {"status": "skipped", "day": DAY, "reason": "no eligible sample", "agreement": {"n": 0}}
     assert metrics(capsys) == [] and llm.items == []
 
 
 def test_agreement_runs_even_when_faithfulness_skips(llm, monkeypatch):
     seen = []
-    monkeypatch.setattr(judge.agreement, "run", lambda day, client, model: seen.append((day, client, model)) or
+    monkeypatch.setattr(judge.agreement, "run", lambda day, client, model, ratings: seen.append((day, client, model)) or
                         {"n": 3, "agreement": 1.0, "both_up": 3})  # fmt: skip
     out = judge.handler({})
-    assert out["reason"] == "no digest" and out["agreement"] == {"n": 3, "agreement": 1.0}
+    assert out["reason"] == "no eligible sample" and out["agreement"] == {"n": 3, "agreement": 1.0}
     assert seen == [(DAY, llm, judge.JUDGE_MODEL)]
 
 
 def test_rescores_an_explicit_day(llm):
-    dg.store("2026-11-20", {"intro": "Hi", "items": [stored_item(1)], "fallback": False})
+    share("2026-11-20", {"intro": "Hi", "items": [stored_item(1)], "fallback": False})
     assert judge.handler({"day": "2026-11-20"})["day"] == "2026-11-20"
-    assert judge.handler({"day": "2026-11-21"})["reason"] == "no digest"
+    assert judge.handler({"day": "2026-11-21"})["reason"] == "no eligible sample"
 
 
 @pytest.mark.parametrize("day", ["yesterday", "2026-11-26T00:00", 20261126, ["2026-11-26"]])
@@ -130,17 +144,17 @@ def test_rejects_a_bad_day_before_any_call(llm, day):
 def test_ledger_keeps_each_verdict_and_the_day(llm, ledger_bucket, monkeypatch):
     items = [stored_item(n) for n in range(3)]
     items[0]["summary"] = "Story 0 invented a moon base."
-    dg.store(DAY, {"intro": "Hi", "items": items, "fallback": False})
+    share(DAY, {"intro": "Hi", "items": items, "fallback": False})
     monkeypatch.setattr(judge.random, "sample", lambda pop, k: pop[:k])
     judge.handler({})
     recs = ledger_bucket("live_judge")
     assert [(r["subject"], r.get("passed"), r.get("codes")) for r in recs] == [
-        ("https://news.example/0", False, ["unsupported"]),
-        ("https://news.example/1", True, []),
-        ("https://news.example/2", True, []),
+        ("sample", False, ["unsupported"]),
+        ("sample", True, []),
+        ("sample", True, []),
         ("daily", None, None),
     ]
-    assert recs[0]["detail"] == "claim not in source" and recs[0]["judge_model"] == judge.JUDGE_MODEL
+    assert "detail" not in recs[0] and recs[0]["judge_model"] == judge.JUDGE_MODEL
     assert recs[-1]["score"] == round(2 / 3, 3) and recs[-1]["metrics"]["LiveJudged"] == 3
 
 

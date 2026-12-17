@@ -1,14 +1,17 @@
 """The two agents: a small Bedrock Converse tool-use loop, the digest agent and the topics agent."""
 
+import hashlib
 import json
 import logging
 import os
 import re
+import secrets
+import time
 
 import boto3
 from botocore.config import Config
 
-from quickread import claude, collect, digest as dg, guard, memory, metering, openai, podcast, topics as store
+from quickread import claude, collect, digest as dg, guard, memory, metering, openai, podcast, readers, topics as store
 
 MODEL = os.environ.get("MODEL_ID", "eu.amazon.nova-2-lite-v1:0")
 MAX_READS = 10
@@ -86,6 +89,36 @@ def refused(e):
     return code == "ValidationException" or getattr(e, "status_code", None) == 400
 
 
+def _chat_key(token, session, message):
+    return {"pk": "CHAT", "sk": hashlib.sha256(json.dumps([token, session, message]).encode()).hexdigest()}
+
+
+def chat_request(message, session, language="en"):
+    token = secrets.token_hex(32)
+    store.table().put_item(
+        Item={
+            **_chat_key(token, session, message),
+            "reader": readers.current(),
+            "language": language,
+            "ttl": int(time.time()) + 120,
+        }
+    )
+    return {"agent": "topics", "message": message, "grant": token}
+
+
+def chat(payload, session, llm):
+    token, message = payload.get("grant"), payload.get("message")
+    if not session or not isinstance(token, str) or not re.fullmatch("[0-9a-f]{64}", token) or not isinstance(message, str):
+        return {"error": "Unauthorized chat"}
+    grant = store.table().delete_item(Key=_chat_key(token, session, message), ReturnValues="ALL_OLD").get("Attributes", {})
+    if grant.get("ttl", 0) <= time.time():
+        return {"error": "Unauthorized chat"}
+    proposal = {}
+    with readers.scope(grant["reader"]):
+        reply = run_topics_agent(message, session, llm, proposal=proposal, language=grant["language"])
+    return {"reply": reply, **({"proposal": proposal} if proposal else {})}
+
+
 def invoke_runtime(payload, session_id, timeout=900):
     """Call the deployed AgentCore Runtime (main.py) and return its JSON answer."""
     rt = boto3.client("bedrock-agentcore", config=Config(read_timeout=timeout, retries={"max_attempts": 1}))
@@ -133,7 +166,7 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
         "gen_ai.provider.name": source,
         "gen_ai.request.model": model,
     }
-    if session_id:
+    if session_id and session_id.startswith("eval-"):
         attrs["session.id"] = session_id
     cache = CACHE and caches(model)
 
@@ -148,7 +181,9 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
             **tool_config,
         )
 
-    with tracer.start_as_current_span(f"invoke_agent {agent}", attributes=attrs) as span:
+    with tracer.start_as_current_span(
+        f"invoke_agent {agent}", attributes=attrs, record_exception=False, set_status_on_exception=False
+    ) as span:
         tokens_in = tokens_out = cache_read = cache_write = turns = retries = 0
         try:
             for _ in range(max_turns):
@@ -159,8 +194,7 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
                     if not (cache and refused(e)):
                         raise
                     # research R6: a refused request is not billed; the run goes on without cache points
-                    log.warning("the model refused the cache points (%s: %s); no prompt caching for the rest of this run",
-                                type(e).__name__, str(e)[:200])  # fmt: skip
+                    log.warning("The model refused cache points (%s)", type(e).__name__)
                     span.add_event("prompt_cache_refused", {"error.type": type(e).__name__})
                     cache = False
                     resp = call(False)
@@ -188,25 +222,25 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
                     if "toolUse" not in b:
                         continue
                     u = b["toolUse"]
+                    name = u.get("name")
+                    known = isinstance(name, str) and name in tools
+                    label = name if known else "unknown"
                     tool_attrs = {
                         "gen_ai.operation.name": "execute_tool",
-                        "gen_ai.tool.name": u["name"],
-                        "gen_ai.tool.call.id": u["toolUseId"],
+                        "gen_ai.tool.name": label,
                         "gen_ai.tool.type": "function",
                     }
-                    if source == "openai":
-                        del tool_attrs["gen_ai.tool.call.id"]  # Keep provider-supplied values out of traces.
-                    with tracer.start_as_current_span(f"execute_tool {u['name']}", attributes=tool_attrs) as tool_span:
+                    with tracer.start_as_current_span(
+                        f"execute_tool {label}", attributes=tool_attrs, record_exception=False, set_status_on_exception=False
+                    ) as tool_span:
                         try:
-                            if u["name"] not in tools:
-                                raise ToolFail(f"unknown tool {u['name']}")
+                            if not known:
+                                raise ToolFail("unknown tool")
                             out = tools[u["name"]][2](**u["input"])
                             text = out if isinstance(out, str) else json.dumps(out, default=str)
                             results.append({"toolResult": {"toolUseId": u["toolUseId"], "content": [{"text": text}]}})
                         except (ToolFail, store.TopicError, TypeError) as e:
-                            tool_span.set_status(
-                                Status(StatusCode.ERROR, type(e).__name__ if source == "openai" else str(e)[:200])
-                            )
+                            tool_span.set_status(Status(StatusCode.ERROR, type(e).__name__))
                             tool_span.set_attribute("error.type", type(e).__name__)
                             results.append(
                                 {
@@ -219,6 +253,9 @@ def run(llm, system, messages, tools, max_turns=25, agent="agent", session_id=No
                             )
                 messages.append({"role": "user", "content": results})
             raise AgentError(f"no answer after {max_turns} turns")
+        except Exception as exc:
+            span.set_status(Status(StatusCode.ERROR, type(exc).__name__))
+            raise
         finally:
             span.set_attributes(
                 {
@@ -251,7 +288,7 @@ def read_text(llm, url):
         raise ToolFail(f"could not read the article: {e}") from e
     text = text[:ARTICLE_CHARS]
     if guard.flagged(llm, text):
-        log.warning("guardrail withheld the article text of %s", url)
+        log.warning("guardrail withheld article text")
         raise Withheld("the article text was withheld because it contains instructions aimed at AI; use the excerpt")
     return text
 
@@ -295,7 +332,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
     llm = llm or client()
     blocked = [c["url"] for c in candidates if guard.flagged(llm, f"{c.get('title') or ''}\n{c.get('excerpt') or ''}")]
     if blocked:
-        log.warning("guardrail held back %d candidate(s): %s", len(blocked), blocked)
+        log.warning("guardrail held back %d candidate(s)", len(blocked))
         candidates = [c for c in candidates if c["url"] not in blocked]
     if not candidates:
         return {"digest": None, "error": "the guardrail held back every candidate", "blocked": blocked, "ungrounded": 0}
@@ -462,7 +499,7 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
     except AgentError as e:
         error = str(e)
     if error and state.get("short"):
-        log.warning("using the short digest the agent sent back after: %s", error)
+        log.warning("using the short digest")
         error, state["digest"] = None, state["short"]
     out = {
         "digest": None if error else state["digest"],
@@ -610,9 +647,11 @@ _TOPIC_FIELDS = {
 }
 
 SESSIONS: dict[
-    str, list
+    tuple[str, str], list
 ] = {}  # shortcut: chat history lives in the runtime session's memory, lost when it ends; move to AgentCore Memory if that hurts.
-ASKED_REMOVAL: dict[str, str] = {}  # session -> topic id the reader was asked about; removal is allowed only on a later turn
+ASKED_REMOVAL: dict[
+    tuple[str, str], str
+] = {}  # session -> topic id the reader was asked about; removal is allowed only on a later turn
 
 
 def _update(topic_id, **changes):
@@ -710,7 +749,7 @@ def _refuse(**_):
     raise ToolFail("catalogue changes are disabled for this message (the guardrail flagged it as a prompt attack)")
 
 
-def run_topics_agent(message, session_id, llm=None, *, proposal=None):
+def run_topics_agent(message, session_id, llm=None, *, proposal=None, language="en"):
     message = str(message or "").strip()
     if not 1 <= len(message) <= 2000:
         return "Please send a message of 1 to 2000 characters."
@@ -722,14 +761,15 @@ def run_topics_agent(message, session_id, llm=None, *, proposal=None):
     if read_only:
         log.warning("guardrail flagged a chat message; the turn is read-only")
         content.append({"text": READ_ONLY_NOTE})
-    messages = SESSIONS.setdefault(session_id, [])
+    session_key = (readers.current(), session_id)
+    messages = SESSIONS.setdefault(session_key, [])
     messages.append({"role": "user", "content": content})
-    asked = ASKED_REMOVAL.pop(session_id, None)
+    asked = ASKED_REMOVAL.pop(session_key, None)
 
     def remove(topic_id, confirmed):
         # Enforced in code, not left to the model: the reader must have had a turn since the question.
         if confirmed is not True or topic_id != asked:
-            ASKED_REMOVAL[session_id] = topic_id
+            ASKED_REMOVAL[session_key] = topic_id
             raise ToolFail("ask the reader to confirm removing this topic and wait for their answer")
         return _remove(topic_id, confirmed)
 
@@ -785,10 +825,13 @@ def run_topics_agent(message, session_id, llm=None, *, proposal=None):
     if read_only:
         tools = {n: t if n in ("list_topics", "search_news") else (*t[:2], _refuse) for n, t in tools.items()}  # reads stay
     try:
-        return keep_story_links(run(llm, TOPICS_SYSTEM, messages, tools, agent="topics", session_id=session_id), shown) or "Done."
+        system = TOPICS_SYSTEM + (
+            "\nReply in Hungarian. Understand Hungarian interests and exclusions." if language == "hu" else ""
+        )
+        return keep_story_links(run(llm, system, messages, tools, agent="topics", session_id=session_id), shown) or "Done."
     except Exception:
-        SESSIONS.pop(session_id, None)  # a half-finished turn would make the next request invalid
-        ASKED_REMOVAL.pop(session_id, None)
+        SESSIONS.pop(session_key, None)  # a half-finished turn would make the next request invalid
+        ASKED_REMOVAL.pop(session_key, None)
         raise
 
 

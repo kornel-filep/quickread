@@ -244,7 +244,7 @@ def test_guardrail_misses_are_failures(monkeypatch):
 
 def test_feedback_drafts_are_golden_ranking_cases(aws, tmp_path, capsys):
     from evals import feedback as fe
-    from quickread import digest as dg, feedback as fb
+    from quickread import accounts, digest as dg, feedback as fb, readers
 
     out = tmp_path / "drafts.jsonl"
     assert fe.main(["--out", str(out)]) == 0 and not out.exists() and "no ratings" in capsys.readouterr().out
@@ -256,9 +256,21 @@ def test_feedback_drafts_are_golden_ranking_cases(aws, tmp_path, capsys):
         "reason": "r",
         "topic": "t",
     }
-    dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [story, {**story, "title": "Other"}]})
-    fb.record("2026-11-26", 0, "up", "email")
-    fb.record("2026-11-26", 1, "down", "web")
+    story.update(excerpt="What happened.", summary="Private summary")
+    for n in range(3):
+        uid = str(n) * 32
+        a = accounts.new(uid, f"reader{n}@example.com", "Private", "en")
+        accounts.create(a)
+        accounts.save(a, consent=True)
+        with readers.scope(uid):
+            dg.store(
+                "2026-11-26",
+                {"intro": "i", "fallback": False, "items": [story, {**story, "title": "Other", "url": "https://a.example/2"}]},
+            )
+            fb.record("2026-11-26", 0, "up", "email")
+            fb.record("2026-11-26", 1, "down", "web")
+        if n < 2:
+            assert fe.main(["--out", str(out)]) == 0 and not out.exists()
     assert fe.main(["--out", str(out)]) == 0
     cases = [json.loads(line) for line in out.read_text().splitlines()]
     last = max(int(c["id"][5:]) for c in golden.load("ranking"))
@@ -649,7 +661,7 @@ def test_stack_calls_go_to_the_runtime_with_article_urls_swapped_and_usage_added
     assert live.AGENT.units == {"contentPolicyUnits": 4}
 
 
-def test_stack_topic_chat_keeps_its_session_and_a_failed_turn_raises(monkeypatch):
+def test_stack_topic_chat_keeps_its_session_and_a_failed_turn_raises(monkeypatch, aws):
     monkeypatch.setattr(live, "STACK", STACK)
     rt = FakeRuntime({"reply": "Added Rust."})
     live._runtime.append(rt)
@@ -703,7 +715,8 @@ def test_stack_story_memory_empties_the_index_then_stores_just_the_case_stories(
     story = {"title": "Rust 2.0", "summary": "It shipped.", "url": "https://eval.example/a", "source": "eval", "days_ago": 2}
     with live.story_memory([story], now=1_800_000_000):
         pass
-    assert index.keys == {live.url_hash(story["url"])}
+    assert index.keys == {"0" * 32 + "/" + live.url_hash(story["url"])}
+    assert index.put[0]["metadata"]["reader"] == "0" * 32
     meta = index.put[0]["metadata"]
     assert meta["sent_at"] == 1_800_000_000 - 2 * 86400 - 60 and meta["title"] == "Rust 2.0" and meta["day"]
     with live.story_memory([], now=1_800_000_000):

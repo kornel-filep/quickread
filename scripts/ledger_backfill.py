@@ -15,7 +15,6 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import boto3
-from boto3.dynamodb.conditions import Key
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -67,17 +66,7 @@ def log_records(rows):
                 "attempt": attempt,
                 "passed": False,
                 "codes": ledger.codes([text]) if attempt else ["error"],
-                "detail": text,
             }
-        )
-    return out
-
-
-def feedback_records(items):
-    out = defaultdict(list)
-    for it in items:
-        out[("feedback", it["day"])].append(
-            {"subject": it["url"], "passed": it["rating"] == "up", "detail": it.get("topic") or None}
         )
     return out
 
@@ -130,9 +119,6 @@ def main():
     )
     rows = insights(boto3.client("logs"), "fields @timestamp, @message | filter @message like /podcast failed|falling back/")
     for k, v in log_records(rows).items():
-        found[k] += v
-    table = boto3.resource("dynamodb").Table(os.environ.get("TABLE_NAME", "quickread"))
-    for k, v in feedback_records(table.query(KeyConditionExpression=Key("pk").eq("FEEDBACK"))["Items"]).items():
         found[k] += v
     counts, s3, bucket = defaultdict(int), boto3.client("s3"), os.environ["LEDGER_BUCKET"]
     for (suite, day), records in sorted(found.items()):

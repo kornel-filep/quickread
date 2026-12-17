@@ -1,4 +1,4 @@
-"""Owner ratings of digest stories (specs/007-digest-feedback): signed email links, storage, metric deltas."""
+"""Private story ratings, signed email links and consented evaluation input."""
 
 import hashlib
 import hmac
@@ -6,14 +6,14 @@ import os
 import re
 from datetime import UTC, datetime
 
-from quickread import digest as dg, ledger, obs
+from quickread import accounts, digest as dg, readers
+from quickread.readers import partition
 from quickread.topics import table
 
 REASONS = {
     "up": ("interested", "learned_something", "good_depth", "practical", "trustworthy_source"),
     "down": ("not_interested", "already_knew", "too_shallow", "irrelevant", "poor_source", "too_much_coverage", "inaccurate"),
 }
-METRIC = {"up": "FeedbackUseful", "down": "FeedbackNotUseful"}
 
 
 class FeedbackError(ValueError):
@@ -26,11 +26,11 @@ class FeedbackError(ValueError):
 
 def sig(key, day, item, rating):
     """The signature a rating link carries: HMAC over a 'feedback|' message, so it can never pass as a session."""
-    return hmac.new(key.encode(), f"feedback|{day}|{item}|{rating}".encode(), hashlib.sha256).hexdigest()[:32]
+    return hmac.new(key.encode(), f"feedback|{readers.current()}|{day}|{item}|{rating}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def valid(key, day, item, rating, signature):
-    return isinstance(signature, str) and hmac.compare_digest(sig(key, day, item, rating), signature)
+    return isinstance(signature, str) and signature.isascii() and hmac.compare_digest(sig(key, day, item, rating), signature)
 
 
 def _key(day, item):
@@ -38,18 +38,28 @@ def _key(day, item):
         raise FeedbackError(400, "day must be YYYY-MM-DD")
     if isinstance(item, bool) or not isinstance(item, int) or not 0 <= item < dg.MAX_ITEMS:
         raise FeedbackError(400, "item must be a story number")
-    return {"pk": "FEEDBACK", "sk": f"{day}#{item:02d}"}
+    return {"pk": partition("FEEDBACK"), "sk": f"{day}#{item:02d}"}
 
 
 def clear(day, item):
     """Remove a signed-in reader's rating and reason. Retrying has no effect."""
-    old = table().delete_item(Key=_key(day, item), ReturnValues="ALL_OLD").get("Attributes")
-    if old:
-        obs.emf({m: -int(r == old["rating"]) for r, m in METRIC.items()}, day=day, channel="web", topic=old["topic"])
+    table().delete_item(Key=_key(day, item))
+
+
+def sharing():
+    a = accounts.get("ACCOUNT", readers.current())
+    return a.get("sharing") if a.get("consent") and a["status"] == "active" else None
+
+
+def shared():
+    """Only ratings made during the current consent period. Revocation removes the join key."""
+    if not (period := sharing()):
+        return []
+    return [{k: r[k] for k in ("day", "item", "rating", "url", "title", "sk")} for r in ratings() if r.get("sharing") == period]
 
 
 def record(day, item, rating, channel, reason=None):
-    """Save one rating (last one wins) and print the change as metric deltas. Returns the stored story."""
+    """Save one rating (last one wins). Returns the stored story."""
     key = _key(day, item)
     if not isinstance(rating, str) or rating not in REASONS:
         raise FeedbackError(400, "rating must be 'up' or 'down'")
@@ -65,6 +75,7 @@ def record(day, item, rating, channel, reason=None):
         "item": item,
         "rating": rating,
         "channel": channel,
+        "sharing": sharing(),
         "url": story["url"],
         "story": story.get("story") or f"{day}#{item}",
         "title": story["title"],
@@ -84,18 +95,9 @@ def record(day, item, rating, channel, reason=None):
         }
     db = table()
     try:
-        result = db.put_item(Item=entry, ReturnValues="ALL_OLD", **condition)
+        db.put_item(Item=entry, **condition)
     except db.meta.client.exceptions.ConditionalCheckFailedException:
-        return story
-    old = result.get("Attributes", {}).get("rating")
-    if old != rating:  # deltas keep CloudWatch's running totals equal to the stored ratings (research R5)
-        obs.emf(
-            {m: int(r == rating) - int(r == old) for r, m in METRIC.items()},
-            day=day,
-            channel=channel,
-            topic=story.get("topic", ""),
-        )
-        ledger.write("feedback", day, [{"subject": story["url"], "passed": rating == "up", "detail": story.get("topic") or None}])
+        pass
     return story
 
 
@@ -103,7 +105,7 @@ def for_day(day):
     """Ratings and optional reasons keyed by original digest item number."""
     resp = table().query(
         KeyConditionExpression="pk = :p AND begins_with(sk, :d)",
-        ExpressionAttributeValues={":p": "FEEDBACK", ":d": f"{day}#"},
+        ExpressionAttributeValues={":p": partition("FEEDBACK"), ":d": f"{day}#"},
     )
     return {
         "feedback": {str(int(i["item"])): i["rating"] for i in resp["Items"]},
@@ -116,7 +118,7 @@ def ratings():
     items, start = [], None
     while True:
         kw = {"ExclusiveStartKey": start} if start else {}
-        resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "FEEDBACK"}, **kw)
+        resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": partition("FEEDBACK")}, **kw)
         items += resp["Items"]
         start = resp.get("LastEvaluatedKey")
         if not start:
@@ -126,3 +128,34 @@ def ratings():
 def web_url():
     """The web view's address (ends with '/'), https://quickread.<domain>/ (specs/009-custom-domain)."""
     return os.environ["WEB_URL"]
+
+
+def samples():
+    """Limit each reader to one response per article. Keep identities out of evaluation."""
+    groups = []
+    for a in accounts.rows("ACCOUNT"):
+        if not a["consent"] or a["status"] != "active":
+            continue
+        with readers.scope(a["sk"]):
+            articles = {}
+            digests = {}
+            for r in shared()[-200:]:
+                day = r["day"]
+                if day not in digests:
+                    digests[day] = dg.get(day)
+                d = digests[day]
+                if not d or r["item"] >= len(d["items"]):
+                    continue
+                it = d["items"][int(r["item"])]
+                if it["url"] != r["url"]:
+                    continue
+                articles[r["url"]] = {
+                    **{k: it.get(k, "") for k in ("url", "title", "excerpt", "summary")},
+                    "day": day,
+                    "rating": r["rating"],
+                    "fallback": d.get("fallback", False),
+                    "lang": it.get("lang", "en"),
+                }
+            if articles and sharing() == a["sharing"]:
+                groups.append(list(articles.values()))
+    return [s for group in groups for s in group] if len(groups) >= 3 else []

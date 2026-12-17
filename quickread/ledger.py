@@ -105,7 +105,10 @@ def write(suite, day, records, source="live", key=None):
         lines = []
         for r in records:
             rec = {**common, **{k: r[k] for k in FIELDS if r.get(k) is not None}, "source": source}
-            if "detail" in rec:
+            if source == "live":
+                rec.pop("detail", None)
+                rec.pop("trace_id", None)
+            elif "detail" in rec:
                 rec["detail"] = str(rec["detail"])[:DETAIL_CHARS]
             lines.append(json.dumps(rec, ensure_ascii=False))
         key = key or f"{now.replace(':', '')}-{uuid.uuid4().hex[:8]}.jsonl"

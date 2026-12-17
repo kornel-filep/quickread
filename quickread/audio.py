@@ -2,6 +2,7 @@
 
 import functools
 import os
+import re
 import time
 from datetime import date
 from urllib.parse import urlparse
@@ -9,9 +10,11 @@ from urllib.parse import urlparse
 import boto3
 from botocore.config import Config
 
+from quickread import readers
+
 VOICE, ENGINE = "Ruth", "generative"  # US English; generative voices are available in eu-central-1
 WAIT_SECONDS, POLL_SECONDS = 360, 5  # ~9,000 characters of podcast (specs/008); 3,000 took 46 s live
-URL_SECONDS = 3600
+URL_SECONDS = 900
 
 
 def script(digest, day):
@@ -45,7 +48,7 @@ def synthesize(text, day, polly=None):
         Engine=ENGINE,
         LanguageCode="en-US",
         OutputS3BucketName=os.environ["AUDIO_BUCKET"],
-        OutputS3KeyPrefix=f"audio/{day}/",
+        OutputS3KeyPrefix=f"audio/{readers.current()}/{day}/",
     )["SynthesisTask"]
     deadline = time.monotonic() + WAIT_SECONDS
     while task["TaskStatus"] not in ("completed", "failed"):
@@ -72,8 +75,10 @@ def _signer(region):
 
 
 def url(key):
-    """A 1-hour GET URL for an object in the audio bucket (the MP3 or a picture). Regional endpoint: the global
+    """A short-lived GET URL for an object in the audio bucket (the MP3 or a picture). Regional endpoint: the global
     one can redirect and break the signature."""
+    if not re.fullmatch(rf"(audio|images)/{readers.current()}/\d{{4}}-\d\d-\d\d/[A-Za-z0-9._-]+\.(mp3|jpg|gif|webp|png)", key):
+        raise PermissionError("Invalid media key")
     return _signer(os.environ["AWS_REGION"]).generate_presigned_url(
         "get_object", Params={"Bucket": os.environ["AUDIO_BUCKET"], "Key": key}, ExpiresIn=URL_SECONDS
     )

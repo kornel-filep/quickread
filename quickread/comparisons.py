@@ -11,7 +11,8 @@ from statistics import mean
 
 import boto3
 
-from quickread import feedback, rank, stories, topics
+from quickread import accounts, feedback, rank, readers, stories, topics
+from quickread.readers import partition
 
 
 def snapshot(run):
@@ -27,7 +28,7 @@ def snapshot(run):
         personal = [url for url in personal if url not in (a, b)]
     run["pairs"] = pairs
     topics.table().put_item(
-        Item={"pk": "RANKING", "sk": run["day"], "data": json.dumps(run), "ttl": int(time.time()) + 90 * 86400}
+        Item={"pk": partition("RANKING"), "sk": run["day"], "data": json.dumps(run), "ttl": int(time.time()) + 90 * 86400}
     )
 
 
@@ -61,7 +62,13 @@ def judge(data, day):
     db = topics.table()
     try:
         db.put_item(
-            Item={"pk": "BLIND", "sk": pair["id"], "urls": [it["url"] for it in pair["items"]], "answer": answer},
+            Item={
+                "pk": partition("BLIND"),
+                "sk": pair["id"],
+                "urls": [it["url"] for it in pair["items"]],
+                "answer": answer,
+                "sharing": feedback.sharing(),
+            },
             ConditionExpression="attribute_not_exists(pk)",
         )
     except db.meta.client.exceptions.ConditionalCheckFailedException as exc:
@@ -93,9 +100,14 @@ def scores(runs, labels):
     }
 
 
-def report(day):
+def report(day, *, shared=False):
     runs, answers = recent(day)
-    historical = {(v["day"], v["url"]): int(v["rating"] == "up") for v in feedback.ratings()}
+    if shared:
+        period = feedback.sharing()
+        if not period or not runs:
+            return None
+        answers = {k: v for k, v in answers.items() if v.get("sharing") == period}
+    historical = {(v["day"], v["url"]): int(v["rating"] == "up") for v in (feedback.shared() if shared else feedback.ratings())}
     independent = {}
     wins = decisive = 0
     for run in runs:
@@ -112,7 +124,7 @@ def report(day):
                 wins += pair[int(answer)] == winner
     latest = runs[-1]
     moves = []
-    for url, item in latest["items"].items():
+    for url, item in [] if shared else latest["items"].items():
         positions = {name: urls.index(url) + 1 if url in urls else None for name, urls in latest["orders"].items()}
         if len(set(positions.values())) > 1:
             moves.append({k: item[k] for k in ("title", "rules", "percent")} | {"positions": positions})
@@ -149,17 +161,67 @@ def report(day):
     }
 
 
-def publish(day, metrics):
+def aggregate(day):
+    """Report only group statistics. Do not retain individual rankings in the QA bucket."""
+    reports = []
+    for a in accounts.rows("ACCOUNT"):
+        if not a["consent"] or a["status"] != "active":
+            continue
+        with readers.scope(a["sk"]):
+            result = report(day, shared=True)
+            if result and (result["judgments"] or any(h["votes"] for h in result["history"])):
+                reports.append(result)
+    if len(reports) < 3:
+        return {}
+    history = []
+    for date_ in sorted({h["day"] for r in reports for h in r["history"]}):
+        rows = [h for r in reports for h in r["history"] if h["day"] == date_]
+        if len(rows) < 3:
+            continue
+        voted = [h for h in rows if h["votes"]]
+        votes = sum(h["votes"] for h in voted) if len(voted) >= 3 else 0
+        history.append(
+            {
+                "day": date_,
+                "mode": "combined",
+                "votes": votes,
+                "approval": sum(h["approval"] * h["votes"] for h in voted) / votes if votes else None,
+                "diversity": {k: round(mean(h["diversity"][k] for h in rows), 1) for k in rows[0]["diversity"]},
+                **{k: round(sum(h[k] for h in rows), 4) for k in ("cost", "tokens", "seconds", "leaks", "errors")},
+            }
+        )
+    scores = {}
+    for kind, rankings in reports[0]["scores"].items():
+        scores[kind] = {}
+        for name in rankings:
+            entries = [r["scores"][kind][name] for r in reports if r["scores"][kind][name]["days"]]
+            if len(entries) < 3:
+                continue
+            scores[kind][name] = {
+                "days": sum(e["days"] for e in entries),
+                **{k: mean(e[k] for e in entries) for k in ("precision", "ndcg")},
+            }
+    blind = [r for r in reports if r["judgments"]]
+    return {
+        "day": day,
+        "history": history,
+        "scores": scores,
+        "moves": [],
+        "month": sum(r["month"] for r in reports),
+        "shadow": sum(r["shadow"] for r in reports),
+        **{k: sum(r[k] for r in blind) if len(blind) >= 3 else 0 for k in ("wins", "decisive", "judgments")},
+    }
+
+
+def publish(day):
+    if not os.getenv("LEDGER_BUCKET"):
+        return
     try:
-        data = report(day)
-        metrics.update(LearningMonthUsd=data["month"], BlindWins=data["wins"], BlindDecisions=data["decisive"])
-        if os.getenv("LEDGER_BUCKET"):
-            boto3.client("s3").put_object(
-                Bucket=os.environ["LEDGER_BUCKET"],
-                Key="ledger/learning/latest.json",
-                Body=json.dumps(data).encode(),
-                ContentType="application/json",
-            )
-    except Exception as exc:  # noqa: BLE001 - analytics cannot interrupt delivery
+        boto3.client("s3").put_object(
+            Bucket=os.environ["LEDGER_BUCKET"],
+            Key="ledger/learning/aggregate.json",
+            Body=json.dumps(aggregate(day)).encode(),
+            ContentType="application/json",
+        )
+    except Exception as exc:
         logging.warning("Learning report unavailable (%s)", type(exc).__name__)
-        metrics["LearningErrors"] += 1

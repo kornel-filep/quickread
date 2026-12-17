@@ -1,6 +1,7 @@
 import pytest
 
 from quickread import topics as t
+from quickread.readers import partition
 
 
 def catalogue():
@@ -72,7 +73,7 @@ def test_undo_refuses_when_topic_changed_since(aws, monkeypatch):
     t.add_topic("Rust", "Technology", "interest", ["rust"])
     # a change made outside the history (e.g. a concurrent write) blocks undo
     t.table().update_item(
-        Key={"pk": "TOPIC", "sk": "rust"}, UpdateExpression="SET version = :v", ExpressionAttributeValues={":v": 9}
+        Key={"pk": partition("TOPIC"), "sk": "rust"}, UpdateExpression="SET version = :v", ExpressionAttributeValues={":v": 9}
     )
     with pytest.raises(t.TopicError, match="changed after"):
         t.undo_last_change()

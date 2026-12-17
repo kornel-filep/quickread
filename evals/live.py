@@ -58,7 +58,21 @@ import boto3  # noqa: E402
 from botocore.config import Config  # noqa: E402
 
 from evals import agentcore, articles as article_server, golden, optimize  # noqa: E402
-from quickread import agents, claude, collect, guard, judge, memory, metering, openai, podcast, rank, stories, topics as store  # noqa: E402
+from quickread import (  # noqa: E402
+    agents,
+    claude,
+    collect,
+    guard,
+    judge,
+    memory,
+    metering,
+    openai,
+    podcast,
+    rank,
+    readers,
+    stories,
+    topics as store,
+)
 from quickread.collect import url_hash  # noqa: E402
 
 NAMESPACE = "QuickRead/Evals"
@@ -118,7 +132,7 @@ def run_podcast(items, topics, llm):
 def run_topics(message, session, llm):
     if not STACK:
         return agents.run_topics_agent(message, session, llm)
-    answer = invoke({"agent": "topics", "message": message}, session)
+    answer = invoke(agents.chat_request(message.replace(EVAL_URL, STACK["articles_url"]), session), session)
     if "reply" not in answer:  # in-process the agent raises; a failed call is a failed case either way
         raise RuntimeError(answer.get("error") or "no reply")
     return answer["reply"]
@@ -223,7 +237,7 @@ def catalogue(topics):
     """A catalogue holding just `topics`: the stack's own table emptied first, or an in-memory one. One at a time."""
     from moto import mock_aws
 
-    with nullcontext() if STACK else mock_aws():
+    with readers.scope("0" * 32), nullcontext() if STACK else mock_aws():
         _empty_table() if STACK else _create_table()
         for t in topics:
             store.add_topic(**t)
@@ -248,7 +262,11 @@ def story_memory(stories, now):
             vectors.delete_vectors(**index, keys=keys[i : i + 500])
         if entries:
             vectors.put_vectors(
-                **index, vectors=[{"key": url_hash(m["url"]), "data": {"float32": v}, "metadata": m} for v, m in entries]
+                **index,
+                vectors=[
+                    {"key": "0" * 32 + "/" + url_hash(m["url"]), "data": {"float32": v}, "metadata": {**m, "reader": "0" * 32}}
+                    for v, m in entries
+                ],
             )
         yield
         return

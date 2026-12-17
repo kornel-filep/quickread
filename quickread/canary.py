@@ -43,10 +43,10 @@ def handler(event=None, context=None):
     if status != 200 or b'id="root"' not in page:
         raise CanaryFail(f"page: HTTP {status}, app root missing" if status == 200 else f"page: HTTP {status}")
 
-    secret = boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["WEB_SECRET_ID"])["SecretString"]
-    status, headers, _ = _call("sign-in", base + "/api/login", "POST", {"password": json.loads(secret)["password"]})
-    session = next((c.split(";", 1)[0] for c in headers.get_all("Set-Cookie") or [] if c.startswith("session=")), None)
-    if status != 204 or not session:
+    secret = boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["CANARY_SECRET_ID"])["SecretString"]
+    status, headers, _ = _call("sign-in", base + "/api/login", "POST", json.loads(secret))
+    session = next((c.split(";", 1)[0] for c in headers.get_all("Set-Cookie") or [] if c.startswith("__Host-reader=")), None)
+    if status != 200 or not session:
         raise CanaryFail(f"sign-in: HTTP {status}" + ("" if session else ", no session cookie"))
 
     status, _, body = _call("digests", base + "/api/digests", cookie=session)
@@ -57,6 +57,7 @@ def handler(event=None, context=None):
     if not ok:
         raise CanaryFail(f"digests: HTTP {status}, no digest list")
 
+    _call("logout", base + "/api/logout", "POST", {}, session)
     seconds = time.monotonic() - started
     if seconds > MAX_SECONDS:
         raise CanaryFail(f"journey took {seconds:.1f} s (limit {MAX_SECONDS} s)")

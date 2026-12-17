@@ -3,6 +3,7 @@ import json
 import pytest
 
 from quickread import digest as dg, feedback as fb
+from quickread.readers import partition
 from quickread.topics import table
 
 KEY = "k" * 32
@@ -48,17 +49,14 @@ def test_refusals(day, day_, item, rating, status):
     assert fb.for_day(day)["feedback"] == {}
 
 
-def test_last_rating_wins_and_metric_deltas_match_stored(day, capsys):
+def test_last_rating_wins_without_private_metrics(day, capsys):
     fb.record(day, 1, "up", "email")
     fb.record(day, 1, "up", "web")  # same rating: no metric line
     fb.record(day, 1, "down", "web")
     fb.record(day, 0, "down", "email")
-    lines = emf(capsys)
-    assert [(m["FeedbackUseful"], m["FeedbackNotUseful"]) for m in lines] == [(1, 0), (-1, 1), (0, 1)]
-    assert sum(m["FeedbackUseful"] for m in lines) == 0 and sum(m["FeedbackNotUseful"] for m in lines) == 2
-    assert lines[0]["channel"] == "email" and lines[0]["topic"] == "Rust" and lines[0]["day"] == day
+    assert not emf(capsys)
     assert fb.for_day(day)["feedback"] == {"0": "down", "1": "down"}
-    item = table().get_item(Key={"pk": "FEEDBACK", "sk": f"{day}#01"})["Item"]
+    item = table().get_item(Key={"pk": partition("FEEDBACK"), "sk": f"{day}#01"})["Item"]
     assert item["url"] == "https://a.example/2" and item["channel"] == "web" and item["fallback"] is False
 
 
@@ -88,7 +86,7 @@ def test_email_replay_keeps_reason_until_rating_changes(day):
     assert "reason" not in fb.ratings()[0]
 
 
-def test_clear_removes_only_selected_rating_and_reverses_count_once(day, capsys, ledger_bucket):
+def test_clear_removes_only_selected_rating_and_leaves_no_ledger_record(day, capsys, ledger_bucket):
     fb.record(day, 0, "up", "email")
     fb.record(day, 1, "down", "web", reason="poor_source")
     emf(capsys)
@@ -96,16 +94,5 @@ def test_clear_removes_only_selected_rating_and_reverses_count_once(day, capsys,
     fb.clear(day, 1)
     assert fb.for_day(day)["feedback"] == {"0": "up"}
     assert [r["item"] for r in fb.ratings()] == [0]
-    assert [(m["FeedbackUseful"], m["FeedbackNotUseful"]) for m in emf(capsys)] == [(0, -1)]
-    assert len(ledger_bucket("feedback")) == 2
-
-
-def test_ledger_keeps_each_rating_change(day, ledger_bucket):
-    fb.record(day, 1, "up", "email")
-    fb.record(day, 1, "up", "web")  # unchanged: nothing new
-    fb.record(day, 1, "down", "web")
-    # sorted: two writes in the same second have keys that differ only by a random suffix
-    assert sorted((r["subject"], r["passed"], r["detail"]) for r in ledger_bucket("feedback")) == [
-        ("https://a.example/2", False, "Rust"),
-        ("https://a.example/2", True, "Rust"),
-    ]
+    assert not emf(capsys)
+    assert not ledger_bucket("feedback")
