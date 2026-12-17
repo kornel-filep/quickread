@@ -310,13 +310,14 @@ locals {
     }
     dispatch = { GetItem = ["CONTROL"], Query = ["ACCOUNT"] }
     daily = {
-      GetItem        = ["ACCOUNT", "CONTROL", "DIGEST#*", "LEARNING#*"]
-      Query          = ["TOPIC#*", "FEEDBACK#*", "DIGEST#*", "FOLLOW#*"]
-      PutItem        = ["DIGEST#*", "RANKING#*", "LEARNING#*", "RUN#*"]
-      UpdateItem     = ["USAGE"]
-      DeleteItem     = ["RUN#*"]
-      BatchGetItem   = ["SEEN#*", "LABEL#*"]
-      BatchWriteItem = ["SEEN#*", "LABEL#*"]
+      GetItem            = ["ACCOUNT", "CONTROL", "DIGEST#*", "LEARNING#*"]
+      Query              = ["TOPIC#*", "FEEDBACK#*", "DIGEST#*", "FOLLOW#*"]
+      PutItem            = ["DIGEST#*", "RANKING#*", "LEARNING#*", "RUN#*", "SEEN#*"]
+      UpdateItem         = ["USAGE"]
+      DeleteItem         = ["RUN#*"]
+      BatchGetItem       = ["SEEN#*", "LABEL#*"]
+      BatchWriteItem     = ["LABEL#*"]
+      ConditionCheckItem = ["ACCOUNT", "CONTROL"]
     }
     cleanup = {
       GetItem        = ["ACCOUNT", "CONTROL"]

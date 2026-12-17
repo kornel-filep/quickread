@@ -113,3 +113,33 @@ def test_local_day_at_budapest_dst_changes(hour, expected, monkeypatch):
 
     monkeypatch.setattr(digest, "datetime", Fixed)
     assert digest.today() == expected
+
+
+@pytest.mark.parametrize("stop", ["suspend", "pause"])
+def test_account_or_operator_pause_at_the_write_boundary_cancels_publication(news, monkeypatch, stop):
+    uid = "d" * 32
+    a = accounts.new(uid, "paused@example.com", "Example", "en")
+    a.update(ready=True)
+    accounts.create(a)
+    jobs.dispatch({"refresh": True})
+    original = digest.store
+
+    def stop_writes(*args, **kwargs):
+        if stop == "suspend":
+            accounts.save(a, revoke=True, status="disabled")
+        else:
+            accounts.table().update_item(
+                Key={"pk": "CONTROL", "sk": "migration"},
+                UpdateExpression="SET paused=:yes",
+                ExpressionAttributeValues={":yes": True},
+            )
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(digest, "store", stop_writes)
+    monkeypatch.setattr(daily.agents, "invoke_runtime", lambda *args: {"error": "unavailable"})
+    with readers.scope(uid):
+        topics.add_topic("Moon", "Space", "interest", ["moon"])
+        assert daily.run(digest.today())["status"] == "inactive"
+        assert not digest.recent_days()
+        assert not sent_emails()
+        assert not list(accounts.rows(readers.partition("SEEN")))

@@ -221,11 +221,24 @@ def publish(day, account):
         except Exception:  # noqa: BLE001 - audio is extra; the email still goes out (specs/007-polly-audio-digest FR-006)
             log.warning("audio digest failed")
             audio_failed = True
-    if not jobs.eligible(accounts.get("ACCOUNT", readers.current())) or not accounts.online():
-        return {"status": "inactive", "day": day}
-    if not dg.store(day, digest):
-        return {"status": "already sent", "day": day}
-    dg.mark_sent([i["url"] for i in digest["items"]])
+    active = {
+        "Key": {"pk": "ACCOUNT", "sk": readers.current()},
+        "ConditionExpression": "#s = :active AND ready = :yes",
+        "ExpressionAttributeNames": {"#s": "status"},
+        "ExpressionAttributeValues": {":active": "active", ":yes": True},
+    }
+    online = {
+        "Key": {"pk": "CONTROL", "sk": "migration"},
+        "ConditionExpression": "verified = :yes AND table_id = :id AND (attribute_not_exists(paused) OR paused <> :yes)",
+        "ExpressionAttributeValues": {":yes": True, ":id": accounts.table_id()},
+    }
+    try:
+        if not dg.store(day, digest, ("ConditionCheck", active), ("ConditionCheck", online)):
+            return {"status": "already sent", "day": day}
+    except accounts.Refused:
+        if not jobs.eligible(accounts.get("ACCOUNT", readers.current())) or not accounts.online():
+            return {"status": "inactive", "day": day}
+        raise
     try:
         memory.remember(digest["items"], vectors, day)
     except Exception:  # noqa: BLE001 - the email is out; a missed memory write only weakens tomorrow's dedup

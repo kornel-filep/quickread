@@ -194,6 +194,12 @@ run "plan" {
     error_message = "The web service cannot write digests or open registration. The judge cannot change reader data."
   }
   assert {
+    condition = (contains(local.db_grants.daily.PutItem, "SEEN#*")
+      && contains(local.db_grants.daily.ConditionCheckItem, "ACCOUNT")
+    && contains(local.db_grants.daily.ConditionCheckItem, "CONTROL"))
+    error_message = "The daily worker must check account and migration state in the transaction with the digest and repeat markers."
+  }
+  assert {
     condition = (contains(local.db_grants.web.UpdateItem, "SESSION")
       && contains(local.db_grants.web.GetItem, "MFA")
     && contains(local.db_grants.web.DeleteItem, "MFA"))

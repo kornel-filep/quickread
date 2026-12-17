@@ -13,7 +13,6 @@ def test_storage_requires_identity_and_never_uses_another_readers_history(aws):
         Context().run(topics.list_topics)
     topics.add_topic("Space", "Science", "interest", ["moon"])
     digest.store(DAY, {"items": [ITEM]})
-    digest.mark_sent([ITEM["url"]])
     feedback.record(DAY, 0, "up", "web")
     stories.action({"day": DAY, "item": 0, "action": "follow"}, DAY)
     learning.save("settings", {"mode": "personalized"})

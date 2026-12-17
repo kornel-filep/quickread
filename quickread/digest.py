@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.config import Config
 
-from quickread import rank
+from quickread import accounts, rank
 from quickread.collect import url_hash
 from quickread.readers import partition
 from quickread.topics import table
@@ -246,18 +246,21 @@ def render(digest, day, link=None, listen=None, audio_failed=False, *, page=None
     return subject, body.replace("<html>", '<html lang="hu">' if hu else '<html lang="en">'), text
 
 
-def store(day, digest):
-    """Only the first publication for this reader and day may send a briefing."""
+def store(day, digest, *checks):
+    """Store the digest and its repeat markers together. Only the first writer can send mail."""
+    record = {**digest, "pk": partition("DIGEST"), "sk": day, "created_at": datetime.now(UTC).isoformat(timespec="seconds")}
+    expires = int(time.time()) + SEEN_DAYS * 86400
+    seen = [
+        ("Put", {"Item": {"pk": partition("SEEN"), "sk": url_hash(url), "ttl": expires}})
+        for url in {it["url"] for it in digest["items"]}
+    ]
     try:
-        table().put_item(
-            Item={**digest, "pk": partition("DIGEST"), "sk": day, "created_at": datetime.now(UTC).isoformat(timespec="seconds")},
-            ConditionExpression="attribute_not_exists(sk)",
-        )
-        return True
-    except ClientError as e:
-        if e.response["Error"]["Code"] == "ConditionalCheckFailedException":
+        accounts.transact(*checks, accounts.insert(record), *seen)
+    except accounts.Refused:
+        if get(day):
             return False
         raise
+    return True
 
 
 def get(day):
@@ -290,15 +293,9 @@ def already_sent(urls):
     return sent
 
 
-def mark_sent(urls):
-    expires = int(time.time()) + SEEN_DAYS * 86400
-    with table().batch_writer() as w:
-        for u in set(urls):
-            w.put_item(Item={"pk": partition("SEEN"), "sk": url_hash(u), "ttl": expires})
-
-
 def send(addr, subject, html_body, text):
-    boto3.client("ses").send_email(
+    # SES has no idempotency key. A lost response must not trigger a second delivery.
+    boto3.client("ses", config=Config(retries={"total_max_attempts": 1})).send_email(
         Source=os.environ["SENDER"],  # quickread@<domain>: DKIM and SPF align, unlike the owner's gmail (specs/009)
         Destination={"ToAddresses": [addr]},
         Message={

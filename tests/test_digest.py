@@ -77,11 +77,20 @@ def test_store_once_per_day_and_sent_markers(aws):
     assert dg.store("2026-11-26", d) is False
     assert dg.get("2026-11-26")["items"][0]["url"] == "https://a.example/1"
     assert dg.recent_days() == ["2026-11-26"]
-    dg.mark_sent(["https://a.example/1"])
-    assert dg.already_sent(["https://a.example/1", "https://a.example/2"]) == {"https://a.example/1"}
+    urls = {it["url"] for it in d["items"]}
+    assert dg.already_sent([*urls, "https://a.example/unseen"]) == urls
+    assert not dg.store("2026-11-26", {"items": [{"url": "https://a.example/unseen"}]})
+    assert not dg.already_sent(["https://a.example/unseen"])
 
 
-def test_send(aws):
+def test_send(aws, monkeypatch):
+    client = dg.boto3.client
+
+    def ses(service, **kw):
+        assert service == "ses" and kw["config"].retries["total_max_attempts"] == 1
+        return client(service, **kw)
+
+    monkeypatch.setattr(dg.boto3, "client", ses)
     dg.send(EMAIL, "subj", "<p>x</p>", "x")
     [msg] = sent_emails()
     assert msg.destinations["ToAddresses"] == [EMAIL] and msg.source == SENDER and msg.subject == "subj"
