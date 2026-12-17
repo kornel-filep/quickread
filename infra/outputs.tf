@@ -17,6 +17,7 @@ output "migration" {
     AUDIO_BUCKET     = aws_s3_bucket.audio.id
     MEMORY_BUCKET    = aws_s3vectors_vector_bucket.memory.vector_bucket_name
     AWS_REGION       = var.region
+    BEDROCK_REGION   = var.bedrock_region
   }
 }
 

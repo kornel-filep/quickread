@@ -1,12 +1,31 @@
 """One private rehearsal. No service call leaves moto or the local service doubles."""
 
 import json
+from types import SimpleNamespace
 
 import boto3
 import pytest
 from conftest import Pool
 
 from quickread import accounts, audio, collect, digest, learning, lifecycle, migrate, readers, topics
+
+
+@pytest.fixture
+def readiness(monkeypatch):
+    mail = {"ProductionAccessEnabled": True, "SendingEnabled": True}
+    logs = {}
+    monkeypatch.setenv("BEDROCK_REGION", "eu-central-1")
+
+    def client(name, **kwargs):
+        if name == "sesv2":
+            return SimpleNamespace(get_account=lambda: mail)
+        if name == "bedrock":
+            assert kwargs["region_name"] == "eu-central-1"
+            return SimpleNamespace(get_model_invocation_logging_configuration=lambda: logs)
+        return boto3.client(name, **kwargs)
+
+    monkeypatch.setattr(migrate, "boto3", SimpleNamespace(client=client))
+    return mail, logs
 
 
 @pytest.fixture
@@ -55,7 +74,7 @@ def legacy(media, monkeypatch, fake_memory):
     return pool
 
 
-def test_resume_verify_and_gate(legacy, fake_memory, monkeypatch, capsys):
+def test_resume_verify_and_gate(legacy, fake_memory, readiness, capsys):
     assert migrate.run("dry-run")["media"] == 2
     assert not list(accounts.rows("ACCOUNT")) and not list(accounts.rows("CONTROL"))
     with pytest.raises(RuntimeError):
@@ -92,6 +111,19 @@ def test_resume_verify_and_gate(legacy, fake_memory, monkeypatch, capsys):
     assert not accounts.admission()
     migrate.run("open", isolation_checked=True)
     assert accounts.admission()
+    mail, logs = readiness
+    for key in ("ProductionAccessEnabled", "SendingEnabled"):
+        mail[key] = False
+        with pytest.raises(RuntimeError):
+            migrate.run("open", isolation_checked=True)
+        assert not accounts.admission()
+        mail[key] = True
+    logs["loggingConfig"] = {"textDataDeliveryEnabled": True}
+    with pytest.raises(RuntimeError):
+        migrate.run("open", isolation_checked=True)
+    assert not accounts.admission()
+    logs.clear()
+    migrate.run("open", isolation_checked=True)
     migrate.run("close")
     assert not accounts.admission()
     with pytest.raises(RuntimeError):
@@ -112,7 +144,7 @@ def test_corrupt_copy_cannot_open_and_rollback_preserves_original(legacy):
     assert accounts.get("CONTROL", "migration")["paused"] and not accounts.admission()
 
 
-def test_restored_table_stays_closed_until_reconciliation(legacy, monkeypatch):
+def test_restored_table_stays_closed_until_reconciliation(legacy, monkeypatch, readiness):
     from test_accounts import request
 
     from quickread import daily, jobs, judge, web

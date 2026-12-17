@@ -75,6 +75,8 @@ Restrict state and backup access, audit readers and set an approved expiry for o
 3. Use a separate, temporary migration role. It needs access to the named table and its backups, the media bucket
    and versions, the story index, the two migration secrets and the new pool. Permit read of the legacy value
    and write of the synthetic secret only. The dry run needs no secret, mail or Cognito access.
+   For `open`, permit `ses:GetAccount` and `bedrock:GetModelInvocationLoggingConfiguration`.
+   These checks read service settings. They do not send mail or run a model.
    Install locked dependencies with `uv sync --locked`. The AWS SDK needs an input session it can use.
    Use an AWS profile with short-lived credentials. Keep login support packages out of deployment bundles.
 4. Load the reviewed identifiers. Use Bash with `jq` and an initialized main OpenTofu backend.
@@ -147,13 +149,15 @@ aws lambda invoke --function-name quickread-dispatch --cli-binary-format raw-in-
    with synthetic markers. Require no secrets, signed links, reader labels or private content.
    Confirm that the raw model logging configuration is absent and review service-created log retention.
    See [observability setup](../infra/README.md#observability-specs006-observability-evals).
-6. Revoke the temporary role after the operation. Restrict or retire the legacy value after the rollback window.
+6. Plan to revoke the temporary role after the operation. Restrict or retire the legacy value after the rollback window.
    Rotate the migrated password through Settings because historical state contains it. Keep the new one out of state.
    Record the expiry of the manual backup. An on-demand backup needs explicit retirement.
 
 If any check fails, keep registration closed. After all checks pass, the owner can attest to the isolation tests.
-This command also checks the sole administrator and the registered factor in Cognito.
-It does not send an invitation.
+This command also checks the sole administrator, the registered factor in Cognito and the empty monitor.
+It requires [SES production access and sending](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_GetAccount.html).
+It requires no [model invocation logging configuration](https://docs.aws.amazon.com/bedrock/latest/APIReference/API_GetModelInvocationLoggingConfiguration.html) in the Bedrock region.
+It closes registration before it checks these conditions. It does not send an invitation.
 
 ```bash
 uv run python -m quickread.migrate open --isolation-checked
