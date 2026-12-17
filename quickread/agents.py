@@ -707,7 +707,9 @@ def run_topics_agent(message, session_id, llm=None, *, proposal=None):
     if not 1 <= len(message) <= 2000:
         return "Please send a message of 1 to 2000 characters."
     llm = llm or client()
-    read_only = guard.flagged(llm, message)  # specs/007-bedrock-guardrails: a flagged turn cannot change anything
+    # Instructions inside a pasted block cannot authorize catalogue edits, in any language.
+    pasted = sum(line.strip() in {"---", "```"} for line in message.splitlines()) >= 2
+    read_only = (guard.enabled() and pasted) or guard.flagged(llm, message)
     content = [{"text": message}]
     if read_only:
         log.warning("guardrail flagged a chat message; the turn is read-only")
