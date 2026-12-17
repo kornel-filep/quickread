@@ -217,6 +217,7 @@ def publish(day, account):
             if text and time.monotonic() - run_started + audio.WAIT_SECONDS > 840:
                 raise TimeoutError("Reserve the last minute for publication")
             if text:
+                stats["SpeechCheckCostUsd"] = audio.verify_speech(text)
                 digest["audio"] = audio.synthesize(text, day)
             if titles and text:
                 digest["audio_stories"] = titles
@@ -269,6 +270,7 @@ def publish(day, account):
             "AgentSeconds": "Seconds",
             "DigestCostUsd": "None",
             "PodcastCostUsd": "None",
+            "SpeechCheckCostUsd": "None",
         },
         day=day,
     )

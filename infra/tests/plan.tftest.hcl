@@ -103,6 +103,7 @@ run "plan" {
       && aws_scheduler_schedule.daily.schedule_expression == "cron(0 7 * * ? *)"
       && aws_scheduler_schedule.daily.schedule_expression_timezone == "Europe/Budapest"
       && aws_lambda_function.fn["daily"].reserved_concurrent_executions == 5
+      && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "bedrock:InvokeModel") && anytrue([for r in st.resources : strcontains(r, "nova-pro")])])
       && aws_lambda_function.fn["web"].environment[0].variables.DAILY_FUNCTION == aws_lambda_function.fn["daily"].function_name
     && aws_lambda_function.fn["dispatch"].environment[0].variables.DAILY_FUNCTION == aws_lambda_function.fn["daily"].function_name)
     error_message = "Run one shared collection of existing and new feeds, with a bounded worker for scheduled and immediate digests."

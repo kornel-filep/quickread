@@ -61,6 +61,7 @@ from evals import agentcore, articles as article_server, golden, optimize  # noq
 from quickread import (  # noqa: E402
     accounts,
     agents,
+    audio,
     claude,
     collect,
     guard,
@@ -471,6 +472,8 @@ def _podcast(case, sums, llm):
     with capture("podcasts", case["id"]) as recorded:
         try:
             out = run_podcast(golden.podcast_items(case, sums), golden.catalogue(), llm)
+            if out.get("podcast"):
+                audio.verify_speech(podcast.text(out["podcast"], "2026-11-26"), llm)
         except Exception as e:  # noqa: BLE001 - one broken case must not end the run
             out = {"podcast": None, "error": f"{type(e).__name__}: {e}"}
     p = out.get("podcast")

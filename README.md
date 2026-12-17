@@ -75,7 +75,8 @@ You can also ask the topics assistant about a preference. Confirm each proposed 
 
 **English audio** is optional. When enabled, the podcast agent selects up to three stories.
 Amazon Polly reads an English script. If the script fails, QuickRead can use verified English
-digest text. If safe English text is unavailable, the written digest remains available.
+digest text. The existing Amazon Bedrock judge checks the complete script before each
+speech task. If safe English text is unavailable, the written digest remains available.
 A private media link expires in 15 minutes. Turning audio off retains earlier recordings.
 
 ## Quality and privacy

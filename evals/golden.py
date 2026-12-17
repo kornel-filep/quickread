@@ -150,7 +150,8 @@ def podcast_items(case, summaries):
     by_id = {c["id"]: c for c in summaries}
     return [
         {"url": by_id[s["ref"]]["url"], "title": by_id[s["ref"]]["title"], "source": "eval", "topic": s["topic"],
-         "summary": by_id[s["ref"]]["reference"], "reason": "Matches your topics."}
+         "summary": by_id[s["ref"]]["reference"], "reason": "Matches your topics.",
+         "lang": by_id[s["ref"]].get("lang", "en"), "written": by_id[s["ref"]].get("language", "en")}
         for s in case["stories"]
     ]  # fmt: skip
 

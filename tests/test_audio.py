@@ -72,3 +72,28 @@ def test_url_is_regional_and_short_lived(aws, monkeypatch):
         u.startswith(audio.bucket_origin() + "/audio/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/t1.mp3?")
         and "X-Amz-Expires=900" in u
     )
+
+
+@pytest.mark.parametrize("verdict", ["NO", "YES and no", None, "YES"])
+def test_verify_whole_script_before_polly(env, monkeypatch, verdict):
+    from types import SimpleNamespace
+
+    speech = "Story one. Update · News: Sok szeretettel koszontunk."
+
+    def converse(**request):
+        assert request["inferenceConfig"]["maxTokens"] == 1
+        assert request["modelId"] == "eu.amazon.nova-pro-v1:0"
+        assert speech in request["messages"][0]["content"][0]["text"]
+        content = [{"text": verdict}] if verdict else []
+        return {"output": {"message": {"content": content}}, "usage": {"inputTokens": 1000, "outputTokens": 1}}
+
+    def client(service, **opts):
+        assert service == "bedrock-runtime" and opts["config"].retries["total_max_attempts"] == 1
+        return SimpleNamespace(converse=converse)
+
+    monkeypatch.setattr(audio.boto3, "client", client)
+    if verdict == "YES":
+        assert audio.verify_speech(speech) > 0
+    else:
+        with pytest.raises(ValueError):
+            audio.verify_speech(speech)

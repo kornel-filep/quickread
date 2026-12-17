@@ -363,6 +363,7 @@ locals {
         local.mail,
         { actions = ["s3vectors:QueryVectors", "s3vectors:GetVectors", "s3vectors:PutVectors"], resources = [aws_s3vectors_index.stories.index_arn] },
         { actions = ["bedrock:InvokeModel"], resources = [local.embed_model] },
+        local.invoke_judge,
         local.invoke_runtime,
         # Polly writes each MP3 with the worker's s3:PutObject grant.
         { actions = ["polly:StartSpeechSynthesisTask", "polly:GetSpeechSynthesisTask"], resources = ["*"] },
@@ -414,19 +415,18 @@ locals {
       ]
     }
     judge = {
-      handler = "quickread.judge.handler"
-      timeout = 300
-      memory  = 256
-      env     = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
-      statements = [
-        {
-          actions   = ["bedrock:InvokeModel"]
-          resources = ["arn:aws:bedrock:*::foundation-model/${trimprefix(local.judge_model, "eu.")}", "${format(local.arn_pfx, "bedrock")}:inference-profile/${local.judge_model}"]
-        },
-      ]
+      handler    = "quickread.judge.handler"
+      timeout    = 300
+      memory     = 256
+      env        = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
+      statements = [local.invoke_judge]
     }
   }
   judge_model = "eu.amazon.nova-pro-v1:0"
+  invoke_judge = {
+    actions   = ["bedrock:InvokeModel"]
+    resources = ["arn:aws:bedrock:*::foundation-model/${trimprefix(local.judge_model, "eu.")}", "arn:aws:bedrock:${var.bedrock_region}:${local.account}:inference-profile/${local.judge_model}"]
+  }
 }
 
 resource "aws_iam_role" "fn" {

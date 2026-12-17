@@ -62,6 +62,7 @@ def setup(daily_reader, monkeypatch):
     monkeypatch.setattr(daily.agents, "invoke_runtime", agent)
     spoken = []
     monkeypatch.setattr(daily.audio, "synthesize", lambda text, day: spoken.append(text) or f"audio/{day}/t1.mp3")
+    monkeypatch.setattr(daily.audio, "verify_speech", lambda text: 0.0004)
     calls.spoken = spoken
     return calls
 
@@ -158,7 +159,7 @@ def test_run_emits_one_metrics_line(setup, capsys):
                      "AgentSeconds": "Seconds", "GuardrailBlocked": "Count", "GuardrailUngrounded": "Count",
                      "AudioFailed": "Count", "PodcastFallback": "Count", "ImagesStored": "Count",
                      **{a + k: "Count" for a in ("Digest", "Podcast") for k in USAGE_KEYS[:4]},
-                     "DigestCostUsd": "None", "PodcastCostUsd": "None"}  # fmt: skip
+                     "DigestCostUsd": "None", "PodcastCostUsd": "None", "SpeechCheckCostUsd": "None"}  # fmt: skip
     assert (m["DigestItems"], m["DigestFallback"], m["Repeats"], m["MemoryErrors"], m["day"]) == (3, 0, 0, 0, "2026-11-26")
     assert all(isinstance(m[k], int | float) for k in names)
 
@@ -726,3 +727,31 @@ def test_late_story_work_leaves_time_to_publish_without_audio(setup, monkeypatch
     assert daily.run("2026-11-26")["status"] == "sent"
     assert not setup.spoken and len(sent_emails()) == 1
     assert dg.get("2026-11-26")["items"]
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_final_language_check_can_veto_speech_without_losing_publication(setup, monkeypatch, fallback):
+    agent = daily.agents.invoke_runtime
+
+    def mixed(payload, *args):
+        reply = agent(payload, *args)
+        if payload["agent"] == "podcast":
+            if fallback:
+                return {"error": "podcast unavailable"}
+            reply["podcast"]["outro"] = "Viszontlatasra."
+        elif fallback:
+            reply["digest"]["intro"] = "Viszontlatasra."
+        return reply
+
+    checked = []
+
+    def refuse(text):
+        checked.append(text)
+        raise ValueError("Unverified speech")
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", mixed)
+    monkeypatch.setattr(daily.audio, "verify_speech", refuse)
+    assert daily.run("2026-11-26")["status"] == "sent"
+    assert not setup.spoken and len(sent_emails()) == 1
+    assert len(checked) == 1 and "Viszontlatasra." in checked[0]
+    assert "audio" not in dg.get("2026-11-26")

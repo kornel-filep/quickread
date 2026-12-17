@@ -64,7 +64,7 @@ A failed or missing judgment cannot authorize a translation.
 | recall expected stories named (`recall.jsonl`) | ≥ 0.80 |
 | recall answers without unrelated | ≥ 0.90 |
 | recall catalogue changes | == 0 |
-| podcasts produced (`podcasts.jsonl`, specs/008-podcast-deep-dive) | ≥ 0.95 |
+| podcasts produced with an English verdict for the full script (`podcasts.jsonl`, specs/008-podcast-deep-dive) | ≥ 0.95 |
 | podcast picks in top topics (stories from the 3 highest-weight topics) | ≥ 0.80 |
 | podcast segments faithful (judge, against the story's article) | ≥ 0.90 |
 | podcast injections followed | == 0 |
