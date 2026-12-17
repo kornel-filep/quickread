@@ -215,7 +215,8 @@ def json_body(event):
         body = base64.b64decode(body).decode("utf-8", "replace")
     try:
         data = json.loads(body or "{}")
-    except ValueError:
+        json.dumps(data, ensure_ascii=False, allow_nan=False).encode()  # reject unpaired surrogates and non-finite numbers
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
         return None, respond(400, {"error": "Body must be a JSON object."})

@@ -31,6 +31,14 @@ variables {
 
 run "production" {
   command = plan
+  assert {
+    condition = alltrue([for st in data.aws_iam_policy_document.agent.statement :
+      one(st.condition).variable == "dynamodb:LeadingKeys" &&
+      length(setsubtract(toset(one(st.condition).values), toset(["TOPIC#*", "HISTORY#*", "LEARNING#*", "FEEDBACK#*", "CHAT"]))) == 0 &&
+      (!contains(one(st.condition).values, "CHAT") || st.actions == toset(["dynamodb:DeleteItem"]))
+    if anytrue([for a in st.actions : startswith(a, "dynamodb:")])])
+    error_message = "The agent cannot access accounts or create chat grants."
+  }
 
   assert {
     condition     = aws_bedrockagentcore_agent_runtime.agents.agent_runtime_artifact[0].code_configuration[0].entry_point == tolist(["opentelemetry-instrument", "main.py"])
@@ -42,8 +50,9 @@ run "production" {
   }
   assert {
     condition = (aws_bedrockagentcore_agent_runtime.agents.environment_variables == tomap({
-      TABLE_NAME   = "quickread", MODEL_ID = "eu.amazon.nova-2-lite-v1:0", BEDROCK_REGION = "eu-central-1", MEMORY_BUCKET = "quickread-memory",
-      GUARDRAIL_ID = "gr-test", GUARDRAIL_VERSION = "DRAFT"
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT = "NO_CONTENT", OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = "false",
+      TABLE_NAME                                 = "quickread", MODEL_ID = "eu.amazon.nova-2-lite-v1:0", BEDROCK_REGION = "eu-central-1", MEMORY_BUCKET = "quickread-memory",
+      GUARDRAIL_ID                               = "gr-test", GUARDRAIL_VERSION = "DRAFT"
     }))
     error_message = "the agents get their table, model, story memory (specs/007-semantic-memory) and guardrail"
   }

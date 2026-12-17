@@ -18,6 +18,31 @@ run "plan" {
   command = plan
 
   assert {
+    condition     = length(aws_iam_role_policy.deploy.policy) <= 10240
+    error_message = "The inline deployment policy exceeds the IAM role quota."
+  }
+  assert {
+    condition = (aws_iam_role_policy_attachment.identity.role == aws_iam_role.deploy.name &&
+      length(aws_iam_policy.identity.policy) <= 6144 &&
+      alltrue([for s in jsondecode(aws_iam_policy.identity.policy).Statement :
+        alltrue([for a in flatten([s.Action]) : startswith(a, "cognito-idp:") ||
+    (startswith(a, "secretsmanager:") && endswith(s.Resource, "secret:quickread/qa-??????"))])]))
+    error_message = "Only QA owns a managed password version. The reader migration uses an operator."
+  }
+  assert {
+    condition = (one([for s in jsondecode(aws_iam_policy.identity.policy).Statement : s if s.Sid == "CreatePool"]).Condition.StringEquals["aws:RequestTag/Project"] == "quickread" &&
+      one([for s in jsondecode(aws_iam_policy.identity.policy).Statement : s if s.Sid == "ReaderPool"]).Condition.StringEquals["aws:ResourceTag/Project"] == "quickread" &&
+      !anytrue([for a in flatten([for s in concat(jsondecode(aws_iam_policy.identity.policy).Statement, jsondecode(aws_iam_role_policy.deploy.policy).Statement) : flatten([s.Action])]) : startswith(a, "cognito-idp:Admin") || contains(["cognito-idp:*", "bedrock:PutModelInvocationLoggingConfiguration", "secretsmanager:*"], a)])
+    )
+    error_message = "Deployment may configure only tagged pools, cannot manage readers and cannot enable content logging."
+  }
+  assert {
+    condition = (alltrue([for a in flatten([for s in jsondecode(aws_iam_policy.pr_boundary.policy).Statement : flatten([s.Action])]) : !startswith(a, "cognito-idp:") && !startswith(a, "secretsmanager:")])
+    && toset(one([for s in jsondecode(aws_iam_policy.pr_boundary.policy).Statement : s if s.Sid == "Catalogue"]).Condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"]) == toset(["TOPIC#*", "HISTORY#*", "FEEDBACK#*", "LEARNING#*", "CHAT"]))
+    error_message = "PR runtimes may only use scoped test data and cannot access identities or secrets."
+  }
+
+  assert {
     condition = jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals == {
       "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
       "token.actions.githubusercontent.com:sub" = "repo:kornel-filep@28757957/quickread@1472833255:ref:refs/heads/main"

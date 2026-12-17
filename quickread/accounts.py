@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import time
+import unicodedata
 from decimal import Decimal
 from functools import lru_cache
 
@@ -174,18 +175,26 @@ def client_secret(pool, client):
     return cognito().describe_user_pool_client(UserPoolId=pool, ClientId=client)["UserPoolClient"]["ClientSecret"]
 
 
+def provider_password(value):
+    # Cognito forbids whitespace. Escape the marker first so " " and "~s" remain distinct.
+    text = unicodedata.normalize("NFC", value)
+    if not text.isprintable() or not 1 <= len(text) <= 128:
+        raise Refused()
+    return text.replace("~", "~~").replace(" ", "~s")
+
+
 def password_auth(account, data):
     uid = account["sk"]
     password = data.get("password")
     if not isinstance(password, str) or not 1 <= len(password) <= 256:
         raise Refused()
-    throttle("password:" + uid, 12)
+    throttle("password:" + account["email"], 12)
     pool, client = os.environ["USER_POOL"], os.environ["CLIENT_ID"]
     signature = hmac.digest(client_secret(pool, client).encode(), (uid + client).encode(), "sha256")
     params = {"USERNAME": uid, "SECRET_HASH": base64.b64encode(signature).decode()}
     args = {"UserPoolId": pool, "ClientId": client}
     response = cognito().admin_initiate_auth(
-        **args, AuthFlow="ADMIN_USER_PASSWORD_AUTH", AuthParameters={**params, "PASSWORD": password}
+        **args, AuthFlow="ADMIN_USER_PASSWORD_AUTH", AuthParameters={**params, "PASSWORD": provider_password(password)}
     )
     if response.get("ChallengeName") == "SOFTWARE_TOKEN_MFA":
         code = data.get("otp")
@@ -209,14 +218,20 @@ def password_auth(account, data):
 
 def login(data):
     email = data.get("email")
-    if not isinstance(email, str) or not (account := by_email(email.strip().lower())):
+    if not isinstance(email, str):
+        raise Refused()
+    email = email.strip().lower()
+    if not (account := by_email(email)):
+        throttle("password:" + email, 12)
         raise Refused()
     recovery = data.get("recovery")
     if recovery or account.get("recovering"):
+        password_auth(account, {"password": data.get("password")})
+        if not recovery:
+            return {"step": "recovery"}, None
         if not isinstance(recovery, str) or hashed(recovery) not in account.get("codes", []):
             raise Refused()
         # A recovery code permits replacement only. Consume it before changing Cognito.
-        password_auth(account, {"password": data.get("password")})
         codes = [c for c in account["codes"] if c != hashed(recovery)]
         account = save(account, revoke=True, recovering=True, mfa=False, codes=codes)
         set_factor(account, False)
@@ -234,6 +249,8 @@ def address(value):
     if (
         len(email) > 254
         or ".." in email
+        or email.startswith(".")
+        or ".@" in email
         or not re.fullmatch(r"[a-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}@[a-z0-9.-]+\.[a-z]{2,63}", email)
         or any(
             not part or len(part) > 63 or part.startswith("-") or part.endswith("-") for part in email.split("@")[1].split(".")
@@ -250,19 +267,46 @@ def first_name(value):
 
 
 def strong_password(value, email):
+    value = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    if not value.isprintable() or not 15 <= len(value) <= 128:
+        raise Refused(400, "Use 15 to 128 printable characters.")
+    # Compare complete values locally. Never send a password or hash to a checking service.
+    word = value.strip().casefold()
+    common = (
+        "password",
+        "qwerty",
+        "1234567890",
+        "123456789",
+        "12345678",
+        "12345",
+        "1234",
+        "123",
+        "abc",
+        "abcdefghij",
+        "letmein",
+        "jelszó",
+        "quickread",
+    )
     if (
-        not isinstance(value, str)
-        or not 15 <= len(value) <= 128
-        or not value.strip()
-        or len(set(value)) < 4
-        or value.lower() in {email, email.split("@")[0], "123456789012345", "password123456789", "quickread123456789"}
+        word
+        in {
+            email,
+            email.split("@")[0],
+            "correct horse battery staple",
+            "qwertyuiopasdfghjkl",
+            "abcdefghijklmnopqrstuvwxyz",
+            "iloveyouiloveyou",
+        }
+        or not word
+        or word == word[:1] * len(word)
+        or any(word == (base * 43)[: len(word)] for base in common)
+        or re.fullmatch(r"(password|quickread|qwertyuiop|jelsz[oó]|administrator|letmein|welcome)[0-9!@#$%&.*_-]*", word)
     ):
-        raise Refused(400, "Use a less predictable password with 15 to 128 characters.")
+        raise Refused(400, "This password is too common. Choose an unrelated passphrase or use a password manager.")
     return value
 
 
 def send_code(email, ui, purpose, binding):
-    throttle("send:" + email, 4)
     code = secrets.token_urlsafe(18)
     table().put_item(
         Item={
@@ -373,7 +417,7 @@ def provision(uid, password):
         **user(uid),
         MessageAction="SUPPRESS",
     )
-    cognito().admin_set_user_password(**user(uid), Password=password, Permanent=True)
+    cognito().admin_set_user_password(**user(uid), Password=provider_password(password), Permanent=True)
 
 
 def register(data):
@@ -386,6 +430,7 @@ def register(data):
     ui = "hu" if data.get("ui") == "hu" else "en"
     if not data.get("proof"):
         throttle("invite:" + key, 8, 3600)
+        throttle("send:" + email, 4)
         if not get("EMAIL", hashed(email)):
             send_code(email, ui, "register", key)
         return {"step": "verify"}
@@ -405,7 +450,7 @@ def register(data):
             "ConditionCheck",
             {
                 "Key": {"pk": "CONTROL", "sk": "migration"},
-                "ConditionExpression": "verified = :yes AND admission = :yes",
+                "ConditionExpression": "verified = :yes AND admission = :yes AND (attribute_not_exists(paused) OR paused <> :yes)",
                 "ExpressionAttributeValues": {":yes": True},
             },
         ),
@@ -479,6 +524,7 @@ def security(account, data):
         email = address(data.get("email"))
         binding = f"{uid}:{account['epoch']}"
         if not data.get("proof"):
+            throttle("send:" + email, 4)
             if not get("EMAIL", hashed(email)):
                 send_code(email, account["ui"], "email", binding)
             return {"step": "verify"}, None
@@ -515,7 +561,7 @@ def security(account, data):
 def change_password(account, data, *ops):
     value = strong_password(data.get("newPassword"), account["email"])
     account = save(account, *ops, revoke=True)
-    cognito().admin_set_user_password(**user(account["sk"]), Password=value, Permanent=True)
+    cognito().admin_set_user_password(**user(account["sk"]), Password=provider_password(value), Permanent=True)
     # Invalidate sessions started between code consumption and the Cognito write.
     table().update_item(
         Key={"pk": "ACCOUNT", "sk": account["sk"]},
@@ -533,6 +579,7 @@ def forgot(data):
         verified = proof(data, email, "reset", binding)
         change_password(account, data, verified)
         return {"step": "login"}
+    throttle("send:" + email, 4)
     if account and not account.get("synthetic"):
         send_code(email, account["ui"], "reset", binding)
     return {"step": "verify"}

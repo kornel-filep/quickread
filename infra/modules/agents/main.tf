@@ -128,9 +128,32 @@ data "aws_iam_policy_document" "agent" {
     resources = ["${var.code.bucket_arn}/*"]
   }
   statement {
-    # topics agent: read and change the catalogue (topics + history)
-    actions   = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
+    actions   = ["dynamodb:Query", "dynamodb:GetItem"]
     resources = [var.table.arn]
+    condition {
+      test     = "ForAllValues:StringLike"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["TOPIC#*", "HISTORY#*", "LEARNING#*", "FEEDBACK#*"]
+    }
+  }
+  statement {
+    actions   = ["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
+    resources = [var.table.arn]
+    condition {
+      test     = "ForAllValues:StringLike"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["TOPIC#*", "HISTORY#*"]
+    }
+  }
+  statement {
+    # The runtime can consume a signed-in chat grant. It cannot issue one.
+    actions   = ["dynamodb:DeleteItem"]
+    resources = [var.table.arn]
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["CHAT"]
+    }
   }
 }
 
@@ -168,11 +191,13 @@ resource "aws_bedrockagentcore_agent_runtime" "agents" {
   }
 
   environment_variables = {
-    TABLE_NAME     = var.table.name
-    MODEL_ID       = var.model_id
-    BEDROCK_REGION = var.bedrock_region
-    MEMORY_BUCKET  = var.memory.bucket
-    GUARDRAIL_ID   = aws_bedrock_guardrail.agents.guardrail_id
+    OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = "false"
+    OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT         = "NO_CONTENT"
+    TABLE_NAME                                         = var.table.name
+    MODEL_ID                                           = var.model_id
+    BEDROCK_REGION                                     = var.bedrock_region
+    MEMORY_BUCKET                                      = var.memory.bucket
+    GUARDRAIL_ID                                       = aws_bedrock_guardrail.agents.guardrail_id
     # shortcut: the working draft, i.e. what tofu last applied; publish numbered versions if rollbacks are ever needed
     GUARDRAIL_VERSION = aws_bedrock_guardrail.agents.version
   }

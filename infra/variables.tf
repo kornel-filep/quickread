@@ -4,7 +4,7 @@ variable "region" {
 }
 
 variable "email" {
-  description = "Owner's address: SES sender and recipient, budget alerts."
+  description = "Owner address for migration, operational alerts and budgets."
   type        = string
 }
 
@@ -15,7 +15,7 @@ variable "domain" {
 }
 
 variable "feeds" {
-  description = "English RSS/Atom feed URLs."
+  description = "Existing RSS or Atom URLs to keep alongside the shared English and Hungarian sources."
   type        = list(string)
   validation {
     condition     = length(var.feeds) > 0 && alltrue([for f in var.feeds : startswith(f, "https://") || startswith(f, "http://")])

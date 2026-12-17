@@ -154,7 +154,7 @@ def identity(uid, synthetic=False):
             password = json.loads(sm.get_secret_value(SecretId=os.environ["WEB_SECRET_ID"])["SecretString"])["password"]
         if user:
             require(user["UserStatus"] == "FORCE_CHANGE_PASSWORD")
-            client.admin_set_user_password(**accounts.user(uid), Password=password, Permanent=True)
+            client.admin_set_user_password(**accounts.user(uid), Password=accounts.provider_password(password), Permanent=True)
         else:
             accounts.provision(uid, password)
     accounts.create(a)

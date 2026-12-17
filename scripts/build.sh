@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds two zips from the same app code and arm64 Linux wheels for Python 3.13:
-#   build/quickread.zip  both Lambdas (+ the built web UI). No OpenTelemetry: the ADOT Lambda layer brings it, and a
+# Builds deployment packages from the same app code and arm64 Linux wheels for Python 3.13:
+#   build/quickread.zip  Reader jobs and API (+ the built web UI). No OpenTelemetry: the ADOT Lambda layer brings it, and a
 #                        second copy in the function would shadow the layer's (specs/006-observability-evals).
 #   build/agent.zip      the AgentCore Runtime (arm64 only): the same plus aws-opentelemetry-distro, which its entry
 #                        point `opentelemetry-instrument main.py` needs.
@@ -19,6 +19,7 @@ pack() { # pack <dir> <zip> <uv export args...>: install the locked wheels, add 
   uv pip install --quiet --target "$dir" --python-platform aarch64-manylinux2014 --python-version 3.13 \
     --only-binary=:all: -r "build/$zip.txt"
   cp -R quickread main.py "$dir/"
+  rm "$dir/quickread/migrate.py" # operator-only command, never run in a deployed function
   cp -R web/dist "$dir/quickread/static" # served by quickread/web.py
   find "$dir" -name '__pycache__' -prune -exec rm -rf {} +
   # AgentCore needs 644 files and 755 directories; console scripts (opentelemetry-instrument) stay executable

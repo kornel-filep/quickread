@@ -309,7 +309,7 @@ class Pool:
     model = get_session().get_service_model("cognito-idp")
 
     def __init__(self):
-        self.passwords = {OWNER: PASSWORD, ALICE: PASSWORD}
+        self.passwords = {uid: accounts.provider_password(PASSWORD) for uid in (OWNER, ALICE)}
         self.mfa = {OWNER}
 
     def __getattr__(self, attr):
@@ -348,7 +348,7 @@ class Pool:
                 self.passwords[uid] = None
                 return {"User": {"Username": uid}}
             if attr == "admin_set_user_password":
-                assert kw["Permanent"]
+                assert kw["Permanent"] and re.fullmatch(r"\S{1,256}", kw["Password"])
                 self.passwords[uid] = kw["Password"]
                 return {}
             if attr == "associate_software_token":

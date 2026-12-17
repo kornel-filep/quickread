@@ -177,3 +177,18 @@ test("a stale request cannot restore the previous session or its data", async ()
   await api("settings", {})
   expect(fetch.mock.calls.at(-1)![1]).toMatchObject({ cache: "no-store", headers: { "X-QuickRead-Session": "new" } })
 })
+
+test("interrupted recovery restarts with a remaining code and requires a new authenticator",async()=>{
+  const calls=mockApi({"GET me":{status:401},"POST login":(init)=>{
+    const data=JSON.parse(String(init?.body))
+    return {body:data.recovery ? {step:"enroll",flow:"new",secret:"NEWTOTP",email:reader.email} : {step:"recovery"}}
+  }})
+  render(<App/>)
+  await fill("Email",reader.email)
+  await fill("Password","sample")
+  await click("Sign in")
+  await fill("Recovery code","remaining")
+  await click("Verify")
+  expect(await screen.findByText("NEWTOTP")).toBeInTheDocument()
+  expect(calls.map(c=>c.route)).toEqual(["GET me","POST login","POST login"])
+})

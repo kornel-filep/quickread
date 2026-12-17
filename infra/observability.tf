@@ -1,4 +1,4 @@
-# Observability (specs/006-observability-evals): Transaction Search, Bedrock model invocation logging, alarms to email,
+# Observability (specs/006-observability-evals): Transaction Search, alarms to email,
 # one dashboard. Lambda and runtime tracing are configured on those resources in main.tf.
 
 # ---------------------------------------------------------------- CloudWatch Transaction Search (account + region)
@@ -35,58 +35,10 @@ resource "aws_xray_trace_segment_destination" "logs" {
 
 # ---------------------------------------------------------------- Bedrock model invocation logging (account + region)
 
-# Every model call's prompt and response, text only. The spans carry model, tokens and stop reason; this has the words.
+# Retain the former group until its last entries expire. Do not configure regional model content logging.
 resource "aws_cloudwatch_log_group" "model_invocations" {
   name              = "/aws/bedrock/quickread/model-invocations"
   retention_in_days = 30
-}
-
-data "aws_iam_policy_document" "bedrock_logging_trust" {
-  statement {
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["bedrock.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [local.account]
-    }
-    condition {
-      test     = "ArnLike"
-      variable = "aws:SourceArn"
-      values   = ["${format(local.arn_pfx, "bedrock")}:*"]
-    }
-  }
-}
-
-resource "aws_iam_role" "bedrock_logging" {
-  name               = "quickread-bedrock-logging"
-  assume_role_policy = data.aws_iam_policy_document.bedrock_logging_trust.json
-}
-
-resource "aws_iam_role_policy" "bedrock_logging" {
-  role = aws_iam_role.bedrock_logging.id
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.model_invocations.arn}:*" }]
-  })
-}
-
-# Bedrock checks the role when this is saved; on a brand-new role IAM can lag, and a re-run of the deploy fixes it.
-resource "aws_bedrock_model_invocation_logging_configuration" "main" {
-  logging_config {
-    text_data_delivery_enabled      = true
-    image_data_delivery_enabled     = false
-    embedding_data_delivery_enabled = false
-    video_data_delivery_enabled     = false
-    cloudwatch_config {
-      log_group_name = aws_cloudwatch_log_group.model_invocations.name
-      role_arn       = aws_iam_role.bedrock_logging.arn
-    }
-  }
-  depends_on = [aws_iam_role_policy.bedrock_logging]
 }
 
 # ---------------------------------------------------------------- alarms -> email
@@ -104,6 +56,54 @@ resource "aws_sns_topic_subscription" "owner" {
 
 locals {
   alarms = {
+    account-errors = {
+      description = "Account storage, verification email or Cognito failed."
+      namespace   = "QuickRead", metric = "AccountError", stat = "Sum", period = 3600, periods = 1
+      dimensions  = {}
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
+    queue-failed = {
+      description = "A digest job could not start."
+      namespace   = "QuickRead", metric = "QueueFailures", stat = "Sum", period = 3600, periods = 1
+      dimensions  = {}
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
+    delivery-failed = {
+      description = "A digest job failed. Check publication and email counts."
+      namespace   = "QuickRead", metric = "DeliveryFailed", stat = "Sum", period = 3600, periods = 1
+      dimensions  = {}
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
+    cleanup-failed = {
+      description = "Erasure or abandoned account cleanup needs a retry. Check before 24 hours."
+      namespace   = "QuickRead", metric = "CleanupFailed", stat = "Sum", period = 3600, periods = 1
+      dimensions  = {}
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
+    dispatch-failed = {
+      description = "Shared collection or job submission failed."
+      namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600, periods = 1
+      dimensions  = { FunctionName = aws_lambda_function.fn["dispatch"].function_name }
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
+    cleanup-job = {
+      description = "The hourly cleanup job failed."
+      namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600, periods = 1
+      dimensions  = { FunctionName = aws_lambda_function.fn["cleanup"].function_name }
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
+    cleanup-missing = {
+      description = "Cleanup has not run for three hours."
+      namespace   = "AWS/Lambda", metric = "Invocations", stat = "Sum", period = 3600, periods = 3
+      dimensions  = { FunctionName = aws_lambda_function.fn["cleanup"].function_name }
+      comparison  = "LessThanThreshold", threshold = 1, missing = "breaching"
+    }
+    worker-dropped = {
+      description = "A queued digest expired or exhausted retries."
+      namespace   = "AWS/Lambda", metric = "AsyncEventsDropped", stat = "Sum", period = 3600, periods = 1
+      dimensions  = { FunctionName = aws_lambda_function.fn["daily"].function_name }
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
     learning-cost = {
       description = "Estimated learning model cost reached USD 100 this month. Learning stays on."
       namespace   = "QuickRead", metric = "LearningMonthUsd", stat = "Maximum", period = 86400, periods = 1, dimensions = {}
@@ -115,7 +115,7 @@ locals {
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
     daily-failed = {
-      description = "The daily digest run raised an error (a failure email was attempted too)."
+      description = "A digest worker raised an error."
       namespace   = "AWS/Lambda", metric = "Errors", stat = "Sum", period = 3600, periods = 1
       dimensions  = { FunctionName = aws_lambda_function.fn["daily"].function_name }
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
@@ -124,9 +124,9 @@ locals {
       # 26 one-hour periods, all empty: a rolling window longer than a day, so a run a few minutes late or a slow
       # metric never alarms (one 24 h bucket would be empty every day until the run lands). CloudWatch evaluates
       # windows over a day hourly ("multi-day alarm").
-      description = "The daily digest did not run in the last 26 hours."
+      description = "Shared collection did not run in the last 26 hours."
       namespace   = "AWS/Lambda", metric = "Invocations", stat = "Sum", period = 3600, periods = 26
-      dimensions  = { FunctionName = aws_lambda_function.fn["daily"].function_name }
+      dimensions  = { FunctionName = aws_lambda_function.fn["dispatch"].function_name }
       comparison  = "LessThanThreshold", threshold = 1, missing = "breaching"
     }
     digest-fallback = {
@@ -157,7 +157,7 @@ locals {
     }
     # Live quality (specs/007-live-quality-evals). The judge publishes once a day; no data (skipped day) never alarms.
     live-quality = {
-      description = "Live digest quality dropped: under 80% of today's sampled summaries are supported by their articles (judge log has the items)."
+      description = "Live digest quality dropped: under 80% of today's sampled summaries are supported by their articles."
       namespace   = "QuickRead", metric = "LiveFaithfulness", stat = "Minimum", period = 3600, periods = 1, dimensions = {}
       comparison  = "LessThanThreshold", threshold = 0.8, missing = "notBreaching"
     }
@@ -220,7 +220,7 @@ locals {
     }
     lambda = {
       title   = "Lambdas", stat = "Sum", period = 3600
-      metrics = [for p in setproduct(["daily", "web", "judge"], ["Invocations", "Errors"]) : ["AWS/Lambda", p[1], "FunctionName", "quickread-${p[0]}"]]
+      metrics = [for p in setproduct(keys(local.functions), ["Invocations", "Errors"]) : ["AWS/Lambda", p[1], "FunctionName", "quickread-${p[0]}"]]
     }
     agent = {
       title   = "Agent call (s) and chat failures", stat = "Maximum", period = 3600
@@ -258,7 +258,7 @@ resource "aws_cloudwatch_dashboard" "main" {
       [{
         type = "text", x = 0, y = 0, width = 24, height = 2
         properties = {
-          markdown = "## QuickRead\nTraces: **Application Signals → Transaction Search** (try span name `invoke_agent digest`) · Agents: **GenAI Observability → Bedrock AgentCore** · Prompts: log group `${aws_cloudwatch_log_group.model_invocations.name}` · SLOs: **Application Signals → Service level objectives** · Canary: **Synthetics → quickread-web** · Alarms email the owner."
+          markdown = "## QuickRead\nTraces: **Application Signals → Transaction Search** (try span name `invoke_agent digest`) · Agents: **GenAI Observability → Bedrock AgentCore** · SLOs: **Application Signals → Service level objectives** · Canary: **Synthetics → quickread-web** · Alarms email the owner."
         }
       }],
       [for i, k in local.dashboard_order : {
@@ -271,7 +271,7 @@ resource "aws_cloudwatch_dashboard" "main" {
           title  = "Recent errors"
           region = var.region
           view   = "table"
-          query  = "SOURCE '${aws_cloudwatch_log_group.fn["daily"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["web"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["judge"].name}' | fields @timestamp, @log, message | filter level = 'ERROR' or @message like /Traceback/ | sort @timestamp desc | limit 20"
+          query  = "SOURCE '${aws_cloudwatch_log_group.fn["daily"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["web"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["judge"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["dispatch"].name}' | SOURCE '${aws_cloudwatch_log_group.fn["cleanup"].name}' | fields @timestamp, @log, level | filter level = 'ERROR' or @message like /Traceback/ | sort @timestamp desc | limit 20"
         }
       }],
     )

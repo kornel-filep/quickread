@@ -12,6 +12,7 @@ from quickread import accounts, audio, collect, digest, learning, lifecycle, mig
 @pytest.fixture
 def legacy(media, monkeypatch, fake_memory):
     monkeypatch.setenv("USER_POOL", "eu-central-1_testing")
+    monkeypatch.setenv("CLIENT_ID", "synthetic")
     monkeypatch.setenv("CANARY_SECRET_ID", "synthetics")
     boto3.client("secretsmanager").create_secret(Name="synthetics")
     pool = Pool()
@@ -71,7 +72,10 @@ def test_resume_verify_and_gate(legacy, fake_memory, monkeypatch, capsys):
     account = accounts.by_email("owner@example.com")
     uid = account["sk"]
     assert account["ready"] and account["admin"] and not account["podcast"] and account["mail"]
-    assert legacy.passwords[uid] == "correct horse battery staple" and len(legacy.passwords) == 2
+    assert len(legacy.passwords) == 2
+    setup, session = accounts.login({"email": account["email"], "password": "correct horse battery staple"})
+    assert setup["step"] == "enroll" and not session
+    account = accounts.get("ACCOUNT", uid)
     assert legacy.passwords[uid] not in capsys.readouterr().out
     with readers.scope(uid):
         assert learning.load("settings") == {"mode": "baseline", "paused": True}

@@ -202,14 +202,14 @@ export default function Access({ done, language }: { done: (account: Reader) => 
           ? { email: identity.email, password: fields.newPassword }
           : { email: fields.email, password: fields.password }
       if (register) change("login")
-      const result = await api<Reader | Enrollment | { step: "mfa" }>("login", { ...auth, ...(challenge ? fields : {}) })
+      const result = await api<Reader | Enrollment | { step: "mfa" | "recovery" }>("login", { ...auth, ...(challenge ? fields : {}) })
       if (!("step" in result)) return done(result)
       if (result.step === "enroll") {
         setSetup(result)
         setCredentials(undefined)
       } else {
         setCredentials(auth)
-        change("mfa")
+        change(result.step)
       }
     } catch (err) {
       setError((err as Error).message)

@@ -170,7 +170,7 @@ def test_mfa_enrollment_recovery_and_mandatory_owner_authenticator(pool):
     assert "cookies" not in recovering and body(recovering)["step"] == "enroll"
     assert request("me", session=owner)["statusCode"] == 401
     assert login("owner@example.com", recovery=recovery)["statusCode"] == 401
-    assert login("owner@example.com")["statusCode"] == 401
+    assert body(login("owner@example.com")) == {"step": "recovery"}
     done = request("mfa", {"flow": body(recovering)["flow"], "otp": "888888"})
     assert body(request("me", session=cookie(done)))["mfa"]
     assert login("owner@example.com", recovery=recovery)["statusCode"] == 401
@@ -237,3 +237,77 @@ def test_stale_tab_cannot_act_under_a_different_cookie(pool, admin):
     assert request("topics", session=admin, **{"x-quickread-session": view})["statusCode"] == 401
     assert request("settings", {"name": "Other"}, admin, **{"x-quickread-session": view})["statusCode"] == 401
     assert accounts.get("ACCOUNT", OWNER)["name"] == "Name"
+
+
+def test_passphrases_survive_cognito_constraints_without_collisions(pool):
+    import unicodedata
+
+    active = cookie(login())
+    weak = ["passwordpassword", "quickread123456789", "12345678901234567890", "x" * 100, "alice@example.com"]
+    for password in weak:
+        response = request("security", {"action": "password", "password": PASSWORD, "newPassword": password}, active)
+        assert response["statusCode"] == 400
+    phrase = "szél ~s űr és újság " + "x" * 99
+    response = request("security", {"action": "password", "password": PASSWORD, "newPassword": phrase}, active)
+    assert response["statusCode"] == 200 and body(response) == {"step": "login"}
+    assert not any(c.isspace() for c in pool.passwords[ALICE])
+    assert request("me", session=active)["statusCode"] == 401
+    assert login(password=phrase.replace(" ", "~s"))["statusCode"] == 401
+    assert cookie(login(password=unicodedata.normalize("NFD", phrase)))
+
+
+def test_anonymous_limits_do_not_identify_which_addresses_exist(pool):
+    known, missing = "alice@example.com", "absent@example.com"
+    for _ in range(5):
+        a, b = [request("forgot", {"email": email}) for email in (known, missing)]
+        assert (a["statusCode"], a["body"]) == (b["statusCode"], b["body"])
+    assert a["statusCode"] == 429
+    for _ in range(13):
+        a, b = [login(email, password="no") for email in (known, missing)]
+        assert (a["statusCode"], a["body"]) == (b["statusCode"], b["body"])
+    assert a["statusCode"] == 429
+
+
+def test_registration_cannot_complete_after_an_operator_pauses(admin, monkeypatch):
+    open_registration()
+    data = {"email": "other@example.com", "code": invite(admin)}
+    request("register", data)
+    provision = accounts.provision
+
+    def pause(*args):
+        provision(*args)
+        accounts.table().update_item(
+            Key={"pk": "CONTROL", "sk": "migration"}, UpdateExpression="SET paused=:yes", ExpressionAttributeValues={":yes": True}
+        )
+
+    monkeypatch.setattr(accounts, "provision", pause)
+    assert request("register", {**data, "proof": last_code(), "name": "Other", "password": PASSWORD})["statusCode"] == 409
+    assert not accounts.by_email(data["email"])
+    assert accounts.get("INVITE", accounts.hashed(data["code"]))["state"] == "pending"
+
+
+def test_recovery_interruption_requires_an_unused_code_and_new_authenticator(pool):
+    active = cookie(login())
+    enrollment = body(request("security", {"action": "enroll", "password": PASSWORD}, active))
+    done = request("mfa", {"flow": enrollment["flow"], "otp": "888888"})
+    first, second, *_ = body(done)["codes"]
+    assert request("me", session=active)["statusCode"] == 401
+    assert request("security", {"action": "codes", "password": PASSWORD}, cookie(done))["statusCode"] == 401
+    assert "cookies" not in login(recovery=first)
+    assert login(password="bad")["statusCode"] == 401
+    challenge = login()
+    assert "cookies" not in challenge and body(challenge) == {"step": "recovery"}
+    assert login(recovery=first)["statusCode"] == 401
+    fresh = login(recovery=second)
+    assert "cookies" not in fresh
+    replacement = request("mfa", {"flow": body(fresh)["flow"], "otp": "888888"})
+    assert body(replacement)["mfa"] and cookie(replacement)
+    assert login(recovery=second)["statusCode"] == 401
+
+
+def test_bad_password_inputs_are_rejected_without_internal_errors(pool):
+    for value in (None, {}, [], "x" * 512, "\ud800"):
+        assert login(password=value)["statusCode"] in (400, 401)
+    for invalid in ("a@..example.com", "a.@example.com", ".a@example.com", "a@-abc.example"):
+        assert request("forgot", {"email": invalid})["statusCode"] == 400
+    assert request("me", session="session=legacy")["statusCode"] == 401
