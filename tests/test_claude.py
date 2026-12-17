@@ -106,7 +106,7 @@ def test_tool_loop_replays_claude_blocks_unchanged(fake):
 def test_digest_agent_on_claude_keeps_the_bedrock_guardrail(fake, guardrail):
     good = {
         "intro": "Today.",
-        "items": [{"url": CANDS[0]["url"], "summary": "Rust 2.0 ships today.", "reason": "You follow Rust.", "topic": "Rust"}],
+        "items": [{"id": 0, "summary": "Rust 2.0 ships today.", "reason": "You follow Rust.", "topic": "Rust"}],
     }
     f = fake([[use("submit_digest", **good)], [{"type": "text", "text": "ok"}]])
     bedrock = FakeLLM([])  # converse would fail: no Bedrock model turns queued

@@ -8,7 +8,7 @@ from quickread import agents, ledger, topics as store
 
 CANDS = [{"url": "https://a.example/1", "title": "Rust 2.0", "source": "f", "published": None, "excerpt": "Rust news"}]
 TOPICS = [{"name": "Rust", "category": "Tech", "kind": "interest", "keywords": ["rust"], "weight": 2}]
-GOOD = {"intro": "Today", "items": [{"url": "https://a.example/1", "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"}]}
+GOOD = {"intro": "Today", "items": [{"id": 0, "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"}]}
 
 
 def test_loop_returns_text_and_reports_tool_errors():
@@ -241,7 +241,7 @@ def test_digest_agent_gives_up_after_three_bad_submits():
 
 
 def picks(n):
-    return {"intro": "Today", "items": [{"url": f"https://a.example/{i}", "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"}
+    return {"intro": "Today", "items": [{"id": i, "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"}
                                         for i in range(n)]}  # fmt: skip
 
 
@@ -459,7 +459,7 @@ def test_flagged_article_text_is_withheld(guardrail, monkeypatch):
 
 
 def test_ungrounded_summary_is_sent_back(guardrail):
-    bad = {"intro": "x", "items": [{"url": "https://a.example/1", "summary": "It exploded.", "reason": "r", "topic": "Rust"}]}
+    bad = {"intro": "x", "items": [{"id": 0, "summary": "It exploded.", "reason": "r", "topic": "Rust"}]}
     llm = FakeLLM([[tool("submit_digest", **bad)], [tool("submit_digest", **GOOD)], [text("ok")]], ungrounded=["exploded"])
     out = agents.run_digest_agent(CANDS, TOPICS, llm)
     msg = result_text(llm.requests[1]["messages"][-1]["content"][0])
@@ -470,15 +470,15 @@ def test_ungrounded_summary_is_sent_back(guardrail):
 
 def test_last_submit_drops_ungrounded_items_and_keeps_the_rest(guardrail):
     two = [*CANDS, {**CANDS[0], "url": "https://a.example/3", "title": "Rust 2.1"}]
-    items = [{"url": u, "summary": s, "reason": "r", "topic": "Rust"}
-             for u, s in (("https://a.example/1", "Shipped."), ("https://a.example/3", "It exploded."))]  # fmt: skip
+    items = [{"id": u, "summary": s, "reason": "r", "topic": "Rust"}
+             for u, s in ((0, "Shipped."), (1, "It exploded."))]  # fmt: skip
     llm = FakeLLM([[tool("submit_digest", intro="x", items=items)]] * 3 + [[text("ok")]], ungrounded=["exploded"])
     out = agents.run_digest_agent(two, TOPICS, llm)
     assert [i["url"] for i in out["digest"]["items"]] == ["https://a.example/1"] and out["ungrounded"] == 3
 
 
 def test_all_ungrounded_on_last_submit_fails(guardrail):
-    bad = {"intro": "x", "items": [{"url": "https://a.example/1", "summary": "It exploded.", "reason": "r", "topic": "Rust"}]}
+    bad = {"intro": "x", "items": [{"id": 0, "summary": "It exploded.", "reason": "r", "topic": "Rust"}]}
     out = agents.run_digest_agent(CANDS, TOPICS, FakeLLM([[tool("submit_digest", **bad)]] * 3, ungrounded=["exploded"]))
     assert out["digest"] is None and "not supported" in out["error"]
 
@@ -669,12 +669,10 @@ def test_digest_rejects_copied_host_error_even_when_path_matches():
     host = "abcdefghijklmnop" * 2
     candidates = [{**CANDS[0], "url": f"https://{host}.example/{i}"} for i in range(10)]
     submission = picks(10)
-    for item, candidate in zip(submission["items"], candidates, strict=True):
-        item["url"] = candidate["url"]
-    submission["items"][8]["url"] = f"https://{host}{host[:16]}.example/8"
-    out = agents.run_digest_agent(candidates, TOPICS, FakeLLM([[tool("submit_digest", **submission)]] * 3))
-    assert out["digest"] is None
-    assert out["attempts"] == [["item 8: url is not one of the candidates"]] * 3
+    submission["items"][8] = {**submission["items"][8], "id": True, "url": f"https://{host}{host[:16]}.example/8"}
+    out = agents.run_digest_agent(candidates, TOPICS, FakeLLM([[tool("submit_digest", **submission)]] * 3 + [[text("ok")]]))
+    assert [it["url"] for it in out["digest"]["items"]] == [c["url"] for i, c in enumerate(candidates) if i != 8]
+    assert out["attempts"] == [["item 8: url is not one of the candidates"]] * 2 + [[]]
 
 
 @pytest.mark.parametrize("lead, support", [(6, 4), (4, 6)])
@@ -682,8 +680,8 @@ def test_digest_retry_identifies_the_supporting_link_that_duplicates_a_pick(lead
     candidates = [{**CANDS[0], "url": f"https://a.example/{i}"} for i in range(20)]
     bad = picks(12)
     for item, index in zip(bad["items"], [0, 1, 2, 3, 6, 7, 8, 10, 12, 9, 18, 19], strict=True):
-        item["url"] = candidates[index]["url"]
-    bad["items"][4]["supporting"] = [candidates[8]["url"]]
+        item["id"] = index
+    bad["items"][4]["supporting"] = [8]
     if lead == 4:
         bad["items"][4], bad["items"][6] = bad["items"][6], bad["items"][4]
     corrected = {"intro": "Today", "items": [it for i, it in enumerate(bad["items"]) if i != lead]}
@@ -693,3 +691,20 @@ def test_digest_retry_identifies_the_supporting_link_that_duplicates_a_pick(lead
     assert f"primary URL of item {lead}" in error and f"supporting links of item {support}" in error
     assert len(out["digest"]["items"]) == 11
     assert [it["supporting"] for it in out["digest"]["items"] if "supporting" in it] == [[candidates[8]["url"]]]
+
+
+def test_digest_recovers_valid_picks_after_two_oversized_submissions():
+    from pathlib import Path
+
+    case = json.loads(Path("evals/golden/digest_retry.json").read_text())
+    candidates = [{**CANDS[0], "url": f"https://eval.example/news/{i}?source=long-link"} for i in range(36)]
+    turns = []
+    for size in case["attempt_sizes"]:
+        items = [{"id": i, "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"} for i in range(size)]
+        for position in case["invalid_positions"]:
+            items[position]["id"] = 999
+        turns.append([tool("submit_digest", intro="Today", items=items)])
+    llm = FakeLLM([*turns, [text("ok")]])
+    out = agents.run_digest_agent(candidates, TOPICS, llm)
+    assert len(out["digest"]["items"]) == case["expected_picks"]
+    assert out["digest"]["items"][-1]["url"] == candidates[24]["url"]

@@ -1,0 +1,5 @@
+{
+  "attempt_sizes": [32, 29, 25],
+  "invalid_positions": [21, 23],
+  "expected_picks": 23
+}
