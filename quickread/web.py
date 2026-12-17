@@ -245,7 +245,7 @@ def route(event):
     path = event.get("rawPath", "/")
     if not path.startswith("/api/"):
         return static(path) if method == "GET" else respond(405, {"error": "Method not allowed."})
-    if accounts.get("CONTROL", "migration").get("paused"):
+    if not accounts.online():
         return respond(503, {"error": "Service unavailable."})
     post = method == "POST"
     data = {}

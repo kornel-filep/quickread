@@ -6,10 +6,9 @@ are comparable on one chart.
 import json
 import logging
 import os
-import random
 import re
 
-from quickread import agents, agreement, collect, comparisons, daily, digest as dg, feedback, ledger, obs
+from quickread import accounts, agents, agreement, collect, comparisons, daily, digest as dg, feedback, ledger, obs
 
 log = logging.getLogger()
 log.setLevel(logging.INFO)
@@ -98,13 +97,15 @@ def source_text(item):
 
 
 def handler(event=None, context=None):
-    """Score a sample of one day's digest (default today), then check the judge against the owner's ratings."""
+    """Score eligible summaries and compare the results with consented ratings."""
     day = (event or {}).get("day") or daily.today()
     if not isinstance(day, str) or not _DAY.fullmatch(day):
         raise ValueError("day must be YYYY-MM-DD")
+    if not accounts.online():
+        return {"status": "closed"}
     comparisons.publish(day)
-    ratings = feedback.samples()
-    picks = [r for r in ratings if r["day"] == day and not r["fallback"]]
+    ratings = feedback.samples(judge_limit=agreement.CAP)
+    picks = [r for r in ratings if r["day"] == day]
     out = score_sample(day, picks)
     m = agreement.run(day, agents.client(), JUDGE_MODEL, ratings)  # specs/015-judge-agreement
     return {**out, "agreement": {k: m[k] for k in ("n", "agreement", "kappa") if k in m}}
@@ -113,7 +114,7 @@ def handler(event=None, context=None):
 def score_sample(day, picks):
     if not picks:
         return {"status": "skipped", "day": day, "reason": "no eligible sample"}
-    items = random.sample(picks, min(SAMPLE, len(picks)))
+    items = picks[:SAMPLE]  # sampled in random reader order in feedback.samples
     cases = [{"title": it["title"], "excerpt": source_text(it), "key_facts": []} for it in items]
     found = verdicts(agents.client(), cases, [it["summary"] for it in items])
     unsupported = numbers_ok = 0

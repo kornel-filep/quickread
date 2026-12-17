@@ -26,8 +26,7 @@ def enqueue(uid, day):
 
 
 def dispatch(event, context=None):
-    control = accounts.get("CONTROL", "migration")
-    if not control.get("verified") or control.get("paused"):
+    if not accounts.online():
         return {"status": "closed"}
     day = digest.today()
     items, errors = collect.collect(json.loads(os.environ["FEEDS"]), covered=None)

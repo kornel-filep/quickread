@@ -3,8 +3,11 @@
 import hashlib
 import hmac
 import os
+import random
 import re
+from collections import defaultdict
 from datetime import UTC, datetime
+from itertools import zip_longest
 
 from quickread import accounts, digest as dg, readers
 from quickread.readers import partition
@@ -55,7 +58,11 @@ def shared():
     """Only ratings made during the current consent period. Revocation removes the join key."""
     if not (period := sharing()):
         return []
-    return [{k: r[k] for k in ("day", "item", "rating", "url", "title", "sk")} for r in ratings() if r.get("sharing") == period]
+    return [
+        {k: r[k] for k in ("day", "item", "rating", "url", "title", "sk", "fallback")}
+        for r in ratings()
+        if r.get("sharing") == period
+    ]
 
 
 def record(day, item, rating, channel, reason=None):
@@ -130,32 +137,55 @@ def web_url():
     return os.environ["WEB_URL"]
 
 
-def samples():
-    """Limit each reader to one response per article. Keep identities out of evaluation."""
-    groups = []
+def samples(*, judge_limit=None):
+    """Keep one vote per reader and article. Check consent again after reading each group."""
+    groups = defaultdict(lambda: defaultdict(list))
     for a in accounts.rows("ACCOUNT"):
         if not a["consent"] or a["status"] != "active":
             continue
         with readers.scope(a["sk"]):
-            articles = {}
-            digests = {}
-            for r in shared()[-200:]:
-                day = r["day"]
-                if day not in digests:
-                    digests[day] = dg.get(day)
-                d = digests[day]
-                if not d or r["item"] >= len(d["items"]):
+            articles = {r["url"]: r for r in shared()[-200:]}
+        for r in articles.values():
+            if judge_limit and r["fallback"]:
+                continue
+            groups[r["day"]][a["sk"], a["sharing"]].append(r)
+    result = []
+    contributors = set()
+    for day, voters in sorted(groups.items(), reverse=True):
+        if judge_limit and len(voters) < 3:
+            continue
+        batch = []
+        for (uid, period), ratings_ in voters.items():
+            with readers.scope(uid):
+                d = dg.get(day)
+                if not d or sharing() != period:
                     continue
-                it = d["items"][int(r["item"])]
-                if it["url"] != r["url"]:
-                    continue
-                articles[r["url"]] = {
-                    **{k: it.get(k, "") for k in ("url", "title", "excerpt", "summary")},
-                    "day": day,
-                    "rating": r["rating"],
-                    "fallback": d.get("fallback", False),
-                    "lang": it.get("lang", "en"),
-                }
-            if articles and sharing() == a["sharing"]:
-                groups.append(list(articles.values()))
-    return [s for group in groups for s in group] if len(groups) >= 3 else []
+                votes = []
+                for r in ratings_:
+                    if r["item"] >= len(d["items"]):
+                        continue
+                    it = d["items"][int(r["item"])]
+                    if it["url"] != r["url"]:
+                        continue
+                    votes.append(
+                        {
+                            **{k: it.get(k, "") for k in ("url", "title", "excerpt", "summary")},
+                            "day": day,
+                            "rating": r["rating"],
+                            "lang": it.get("lang", "en"),
+                        }
+                    )
+                if votes:
+                    contributors.add(uid)
+                    if judge_limit:
+                        random.shuffle(votes)
+                    batch.append(votes)
+        if judge_limit:
+            if len(batch) < 3:
+                continue
+            random.shuffle(batch)
+        # Round robin keeps three independent votes even when a judge batch is cut short.
+        result.extend(v for row in zip_longest(*batch) for v in row if v)
+        if judge_limit and len(result) >= judge_limit:
+            break
+    return result[:judge_limit] if len(contributors) >= 3 else []

@@ -180,7 +180,7 @@ run "plan" {
     condition = alltrue([for f in data.aws_iam_policy_document.fn : alltrue([for st in f.statement :
       one(st.condition).variable == "dynamodb:LeadingKeys" && one(st.condition).test == "ForAllValues:StringLike"
       && length(setintersection(toset(one(st.condition).values), toset(["*", "DIGEST", "TOPIC", "HISTORY", "FEEDBACK", "SEEN"]))) == 0
-      if anytrue([for action in st.actions : startswith(action, "dynamodb:")])
+      if anytrue([for action in st.actions : startswith(action, "dynamodb:") && action != "dynamodb:DescribeTable"])
     ])])
     error_message = "Limit each function to specific partition keys. Keep the legacy catalogue inaccessible."
   }

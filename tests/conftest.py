@@ -135,6 +135,9 @@ def aws(monkeypatch, fake_memory):
             KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
             AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}, {"AttributeName": "sk", "AttributeType": "S"}],
         )
+        # moto does not implement DescribeTable.TableId.
+        monkeypatch.setattr(accounts, "table_id", lambda: "fixture-table")
+        accounts.table().put_item(Item={"pk": "CONTROL", "sk": "migration", "table_id": "fixture-table", "verified": True})
         boto3.client("ses").verify_email_identity(EmailAddress=EMAIL)
         boto3.client("ses").verify_domain_identity(Domain=SENDER.split("@")[1])
         boto3.client("secretsmanager").create_secret(

@@ -2,8 +2,7 @@
 
 Usage: python evals/feedback.py [--out build/feedback-drafts.jsonl]   (needs AWS read access to the quickread table)
 
-Drafts are written outside evals/golden/: review them, rewrite as synthetic where needed, and append the ones you
-want to evals/golden/ranking.jsonl (the golden set stays synthetic and reviewed).
+Review drafts outside evals/golden/. Rewrite approved cases as synthetic data before adding them to the golden set.
 """
 
 import argparse
@@ -17,7 +16,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
 from evals import golden  # noqa: E402
-from quickread.feedback import samples  # noqa: E402
+from quickread import accounts, feedback  # noqa: E402
 
 LABEL = {"up": "interested", "down": "neutral"}  # 👎 = not useful today, not "matches a non-interest"
 
@@ -56,14 +55,16 @@ def main(argv=None):
     args = ap.parse_args(argv)
     os.environ.setdefault("TABLE_NAME", "quickread")
     os.environ.setdefault("AWS_DEFAULT_REGION", "eu-central-1")
-    cases = drafts(samples())
+    if not accounts.online():
+        raise SystemExit("The reader store is closed.")
+    cases = drafts(feedback.samples())
     if not cases:
         print("no ratings with sufficient agreement")
         return 0
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cases))
-    print(f"{len(cases)} draft case(s) in {out}: review, then append the ones you want to evals/golden/ranking.jsonl")
+    print(f"{len(cases)} draft case(s) in {out}: review and rewrite as synthetic cases")
     return 0
 
 

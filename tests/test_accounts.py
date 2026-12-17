@@ -66,7 +66,16 @@ def admin(pool):
 
 
 def open_registration():
-    accounts.table().put_item(Item={"pk": "CONTROL", "sk": "migration", "owner": OWNER, "verified": True, "admission": True})
+    accounts.table().put_item(
+        Item={
+            "pk": "CONTROL",
+            "sk": "migration",
+            "owner": OWNER,
+            "verified": True,
+            "admission": True,
+            "table_id": accounts.table_id(),
+        }
+    )
 
 
 def invite(admin):

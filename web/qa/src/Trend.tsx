@@ -7,7 +7,7 @@ export type Bar = { op: string; bar: number }
 
 /** Where a ledger record came from, drawn as the marker's shape (specs/021-history-chart-clarity, data-model.md Source). */
 export const SOURCES = [
-  { id: "live", label: "Production", detail: "live judge, owner feedback, agent checks", shape: "diamond" },
+  { id: "live", label: "Production", detail: "live judge, group agreement, agent checks", shape: "diamond" },
   { id: "ci", label: "Main", detail: "evals after each deploy", shape: "square" },
   { id: "qa", label: "Manual", detail: "QA run tool", shape: "circle" },
   { id: "other", label: "Other source", detail: "", shape: "triangle" },

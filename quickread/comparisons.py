@@ -100,6 +100,15 @@ def scores(runs, labels):
     }
 
 
+def win_interval(wins, decisive):
+    """Wilson interval for the proportion of decisive pairs won."""
+    if not decisive:
+        return None
+    p, z = wins / decisive, 1.96
+    width = z * (p * (1 - p) / decisive + z * z / (4 * decisive**2)) ** 0.5
+    return [max(0, min(1, (p + z * z / (2 * decisive) + sign * width) / (1 + z * z / decisive))) for sign in (-1, 1)]
+
+
 def report(day, *, shared=False):
     runs, answers = recent(day)
     if shared:
@@ -122,6 +131,11 @@ def report(day, *, shared=False):
                 decisive += 1
                 winner = next(u for u in run["orders"]["personalized"] if u in pair)
                 wins += pair[int(answer)] == winner
+    if shared:
+        included = {d for d, _ in historical} | {d for d, _ in independent}
+        runs = [r for r in runs if r["day"] in included]
+        if not runs:
+            return None
     latest = runs[-1]
     moves = []
     for url, item in [] if shared else latest["items"].items():
@@ -140,15 +154,8 @@ def report(day, *, shared=False):
                 "errors": run.get("errors", 0),
             }
         )
-    interval = None
-    if decisive:
-        # Wilson interval for the proportion of decisive pairs won.
-        p = wins / decisive
-        z = 1.96
-        width = z * (p * (1 - p) / decisive + z * z / (4 * decisive**2)) ** 0.5
-        interval = [max(0, min(1, (p + z * z / (2 * decisive) + sign * width) / (1 + z * z / decisive))) for sign in (-1, 1)]
     return {
-        "interval": interval,
+        "interval": win_interval(wins, decisive),
         "day": day,
         "history": history,
         "moves": moves,
@@ -168,11 +175,13 @@ def aggregate(day):
     for a in accounts.rows("ACCOUNT"):
         if not a["consent"] or a["status"] != "active":
             continue
-        if a.get("survey"):
-            surveys.append(a["survey"])
         with readers.scope(a["sk"]):
             result = report(day, shared=True)
-            if result and (result["judgments"] or any(h["votes"] for h in result["history"])):
+            if feedback.sharing() != a["sharing"]:
+                continue
+            if a.get("survey"):
+                surveys.append(a["survey"])
+            if result:
                 reports.append(result)
     calibration = (
         {"calibration": {k: sum(int(r.get(k, 0)) for r in surveys) for k in ("more", "less", "skip")}}
@@ -222,9 +231,13 @@ def aggregate(day):
                 continue
             scores[kind][name] = {
                 "days": sum(e["days"] for e in entries),
-                **{k: mean(e[k] for e in entries) for k in ("precision", "ndcg")},
+                "precision": mean(e["precision"] for e in entries),
+                "ndcg": mean(values) if len(values := [e["ndcg"] for e in entries if e["ndcg"] is not None]) >= 3 else None,
             }
     blind = [r for r in reports if r["judgments"]]
+    decisive = [r for r in blind if r["decisive"]]
+    wins = sum(r["wins"] for r in decisive) if len(decisive) >= 3 else 0
+    pairs = sum(r["decisive"] for r in decisive) if len(decisive) >= 3 else 0
     return {
         "day": day,
         "history": history,
@@ -233,7 +246,10 @@ def aggregate(day):
         "moves": [],
         "month": sum(r["month"] for r in reports),
         "shadow": sum(r["shadow"] for r in reports),
-        **{k: sum(r[k] for r in blind) if len(blind) >= 3 else 0 for k in ("wins", "decisive", "judgments")},
+        "judgments": sum(r["judgments"] for r in blind) if len(blind) >= 3 else 0,
+        "decisive": pairs,
+        "wins": wins,
+        "interval": win_interval(wins, pairs),
     }
 
 

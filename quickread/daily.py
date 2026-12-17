@@ -94,7 +94,7 @@ def handler(event, context=None):
 def run(day):
     uid = readers.current()
     account = accounts.get("ACCOUNT", uid)
-    if not jobs.eligible(account) or accounts.get("CONTROL", "migration").get("paused"):
+    if not jobs.eligible(account) or not accounts.online():
         return {"status": "inactive", "day": day}
     if dg.get(day):
         return {"status": "already sent", "day": day}
@@ -221,7 +221,7 @@ def publish(day, account):
         except Exception:  # noqa: BLE001 - audio is extra; the email still goes out (specs/007-polly-audio-digest FR-006)
             log.warning("audio digest failed")
             audio_failed = True
-    if not jobs.eligible(accounts.get("ACCOUNT", readers.current())) or accounts.get("CONTROL", "migration").get("paused"):
+    if not jobs.eligible(accounts.get("ACCOUNT", readers.current())) or not accounts.online():
         return {"status": "inactive", "day": day}
     if not dg.store(day, digest):
         return {"status": "already sent", "day": day}
@@ -261,7 +261,7 @@ def publish(day, account):
         "run", day, [{"subject": "daily", "passed": not digest["fallback"], "metrics": metrics, "model_id": agents.MODEL}]
     )
     current = accounts.get("ACCOUNT", readers.current())
-    send = jobs.eligible(current) and current["mail"]
+    send = jobs.eligible(current) and current["mail"] and accounts.online()
     if send:
         try:
             base = feedback.web_url()

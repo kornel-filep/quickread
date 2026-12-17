@@ -68,14 +68,14 @@ class FakeJudge:
 def test_malformed_verdicts_are_dropped():
     stories = [{"title": "a", "summary": "", "topic": ""}, {"title": "b", "summary": "", "topic": ""}]
     junk = [{"i": 0, "useful": "yes"}, {"i": 7, "useful": True}, {"i": True, "useful": True}, "x", {"i": 1, "useful": False}]
-    assert agreement.usefulness(FakeJudge(junk), "m", stories, []) == {1: {"useful": False, "why": ""}}
+    assert agreement.usefulness(FakeJudge(junk), "m", stories) == {1: {"useful": False, "why": ""}}
 
 
 def test_batches_keep_global_indexes(monkeypatch):
     monkeypatch.setattr(agreement, "BATCH", 2)
     stories = [{"title": f"s{n}", "summary": "", "topic": ""} for n in range(5)]
     judge = FakeJudge()
-    found = agreement.usefulness(judge, "m", stories, [])
+    found = agreement.usefulness(judge, "m", stories)
     assert sorted(found) == [0, 1, 2, 3, 4] and [len(c["stories"]) for c in judge.calls] == [2, 2, 1]
     assert [s["i"] for s in judge.calls[2]["stories"]] == [4]
 
@@ -93,8 +93,8 @@ def test_run_compares_judge_to_consenting_readers_without_private_details(ledger
     judge = FakeJudge()
     m = agreement.run(DAY, judge, "judge-model", rated)
     [call] = judge.calls
-    assert call["model"] == "judge-model" and call["topics"] == []
-    assert all("reason" not in s and not s["topic"] for s in call["stories"])
+    assert call["model"] == "judge-model" and "topics" not in call
+    assert all(set(s) == {"i", "title", "excerpt"} for s in call["stories"])
     assert (m["n"], m["agreement"], m["both_up"], m["owner_up_judge_down"], m["both_down"], m["no_verdict"]) == (
         4,
         0.75,
@@ -112,6 +112,7 @@ def test_run_counts_stories_without_a_verdict(ledger_bucket):
     rated = [{**story(i, "a"), "day": DAY, "rating": "down"} for i in range(2)]
     m = agreement.run(DAY, FakeJudge([{"i": 0, "useful": True, "why": "ok"}]), "jm", rated)
     assert (m["n"], m["no_verdict"], m["owner_down_judge_up"]) == (1, 1, 1)
+    assert ledger_bucket("judge_agreement") == []
 
 
 def test_run_without_ratings_writes_nothing(ledger_bucket):

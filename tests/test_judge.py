@@ -67,12 +67,11 @@ def test_scores_a_sample_and_prints_metrics(llm, capsys, caplog, monkeypatch):
     items[0]["summary"] = "Story 0 invented a moon base."
     items[3]["summary"] = "Story 3 shipped 7 times."  # 7 is in no source
     share(DAY, {"intro": "Hi", "items": items, "fallback": False})
-    picks = []
-    monkeypatch.setattr(judge.random, "sample", lambda pop, k: picks.append(k) or pop[:k])  # the first 5, deterministic
+    monkeypatch.setattr(feedback.random, "shuffle", lambda rows: None)
     with caplog.at_level(logging.WARNING):
         out = judge.handler({})
 
-    assert picks == [5] and out["status"] == "scored" and out["judged"] == 5 and llm.model == judge.JUDGE_MODEL
+    assert out["status"] == "scored" and out["judged"] == 5 and llm.model == judge.JUDGE_MODEL
     assert len(llm.items) == 5
     first = llm.items[0]
     assert first["source_text"] == "Excerpt 0 says 42.\nFull text of https://news.example/0."  # excerpt + refetched article
@@ -145,7 +144,7 @@ def test_ledger_keeps_each_verdict_and_the_day(llm, ledger_bucket, monkeypatch):
     items = [stored_item(n) for n in range(3)]
     items[0]["summary"] = "Story 0 invented a moon base."
     share(DAY, {"intro": "Hi", "items": items, "fallback": False})
-    monkeypatch.setattr(judge.random, "sample", lambda pop, k: pop[:k])
+    monkeypatch.setattr(feedback.random, "shuffle", lambda rows: None)
     judge.handler({})
     recs = ledger_bucket("live_judge")
     assert [(r["subject"], r.get("passed"), r.get("codes")) for r in recs] == [
@@ -174,3 +173,13 @@ def test_judge_prompt_is_unchanged_and_the_agentcore_rubric_holds_its_rule():  #
     rubric = (Path(__file__).parents[1] / "infra/qa/judge_rubric.txt").read_text()
     assert judge.RULE in rubric and "{context}" in rubric and "{assistant_turn}" in rubric
     assert judge.DEFAULT_JUDGE == "eu.amazon.nova-pro-v1:0"  # the evaluator's model, var.qa_judges[0] (infra/qa tests)
+
+
+def test_judge_requires_three_independent_contributors_for_the_day(llm):
+    share("2026-11-25", {"items": [stored_item(1)]})
+    dg.store(DAY, {"items": [stored_item(9), stored_item(10)]})
+    for i in (0, 1):
+        feedback.record(DAY, i, "up", "web")
+    assert judge.handler({})["status"] == "skipped"
+    assert not llm.items
+    assert judge.handler({"day": "2026-11-25"})["judged"] == 3

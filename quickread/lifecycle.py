@@ -89,6 +89,10 @@ def erase(s3, bucket, account, marked):
 
 
 def handler(event, context=None):
+    return cleanup() if accounts.online() else {"status": "closed"}
+
+
+def cleanup():
     s3, bucket = boto3.client("s3"), os.environ["AUDIO_BUCKET"]
     markers = {
         it["Key"].split("/")[1]: it["LastModified"].timestamp()

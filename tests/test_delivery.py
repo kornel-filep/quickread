@@ -17,7 +17,6 @@ def news(aws, monkeypatch):
     monkeypatch.setenv("AUDIO_BUCKET", "qr-feeds")
     monkeypatch.setenv("WEB_URL", "https://web.example/")
     monkeypatch.setenv("DAILY_FUNCTION", "daily")
-    accounts.table().put_item(Item={"pk": "CONTROL", "sk": "migration", "verified": True})
     feeds = []
 
     def fetch(url, accept):

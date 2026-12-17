@@ -11,6 +11,7 @@ from quickread import accounts, audio, collect, digest, learning, lifecycle, mig
 
 @pytest.fixture
 def legacy(media, monkeypatch, fake_memory):
+    accounts.table().delete_item(Key={"pk": "CONTROL", "sk": "migration"})
     monkeypatch.setenv("USER_POOL", "eu-central-1_testing")
     monkeypatch.setenv("CLIENT_ID", "synthetic")
     monkeypatch.setenv("CANARY_SECRET_ID", "synthetics")
@@ -109,3 +110,75 @@ def test_corrupt_copy_cannot_open_and_rollback_preserves_original(legacy):
     assert accounts.get("TOPIC", "rust")["name"] == "Rust"
     assert accounts.get("DIGEST", "2026-12-01")["audio"] == "audio/2026-12-01/a.mp3"
     assert accounts.get("CONTROL", "migration")["paused"] and not accounts.admission()
+
+
+def test_restored_table_stays_closed_until_reconciliation(legacy, monkeypatch):
+    from test_accounts import request
+
+    from quickread import daily, jobs, judge, web
+
+    migrate.run("pause")
+    migrate.run("copy")
+    migrate.run("verify")
+    account = accounts.by_email("owner@example.com")
+    owner = accounts.save(account, mfa=True)
+    legacy.mfa.add(owner["sk"])
+    migrate.run("open", isolation_checked=True)
+    before = accounts.session(owner)
+    alice = accounts.new("b" * 32, "alice@example.com", "Alice", "en")
+    accounts.create(alice)
+    legacy.passwords[alice["sk"]] = "temporary"
+    alice = accounts.save(alice, ready=True, consent=True)
+    session = accounts.session(alice)
+    accounts.admin({"action": "invite"})
+    with readers.scope(alice["sk"]):
+        topics.add_topic("Lost", "Science", "interest", ["test"])
+    bob = accounts.new("c" * 32, "bob@example.com", "Bob", "en")
+    accounts.create(bob)
+    accounts.save(bob, ready=True, consent=True)
+    legacy.passwords[bob["sk"]] = "temporary"
+    boto3.client("s3").put_object(Bucket="private-media", Key="erased/" + alice["sk"], Body=b"")
+    monkeypatch.setattr(accounts, "table_id", lambda: "restored-table")
+    assert request("me", session="__Host-reader=" + session)["statusCode"] == 503
+    assert not accounts.admission()
+    assert jobs.dispatch({})["status"] == "closed"
+    assert daily.handler({"reader": alice["sk"]})["status"] == "inactive"
+    assert judge.handler({})["status"] == "closed"
+    assert lifecycle.handler({})["status"] == "closed"
+    migrate.run("pause")
+    with pytest.raises(RuntimeError):
+        migrate.run("resume")
+    migrate.run("reconcile")
+    assert not accounts.by_email(alice["email"]) and not accounts.get("TOPIC#" + alice["sk"], "lost")
+    assert not accounts.by_email(bob["email"]) and not accounts.get("ACCOUNT", bob["sk"])["consent"]
+    assert all(i["state"] != "pending" for i in accounts.rows("INVITE"))
+    assert not list(accounts.rows("SESSION"))
+    assert not accounts.admission() and not accounts.online()
+    migrate.run("resume")
+    assert not accounts.admission() and accounts.online()
+    assert request("me", session="__Host-reader=" + before)["statusCode"] == 401
+    assert web.handler({"rawPath": "/api/me", "requestContext": {"http": {"method": "GET"}}})["statusCode"] == 401
+
+
+def test_repeated_pause_and_resume_never_reopen_registration(legacy):
+    migrate.run("pause")
+    with pytest.raises(RuntimeError):
+        migrate.run("resume")
+    migrate.run("copy")
+    migrate.run("verify")
+    migrate.run("pause")
+    migrate.run("pause")
+    assert not accounts.online()
+    migrate.run("resume")
+    assert accounts.online() and not accounts.admission()
+
+
+def test_unknown_legacy_partition_blocks_copy(legacy):
+    topics.table().put_item(Item={"pk": "PRIVATE", "sk": "data"})
+    for action in ("dry-run", "pause", "copy"):
+        if action == "pause":
+            migrate.run("pause")
+        else:
+            with pytest.raises(RuntimeError, match="safety"):
+                migrate.run(action)
+    assert not accounts.admission() and not list(accounts.rows("ACCOUNT"))

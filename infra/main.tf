@@ -452,6 +452,10 @@ data "aws_iam_policy_document" "fn" {
       resources = concat(["${aws_s3_bucket.ledger.arn}/ledger/suite=*"], each.key == "judge" ? ["${aws_s3_bucket.ledger.arn}/ledger/learning/aggregate.json"] : [])
     }
   }
+  statement {
+    actions   = ["dynamodb:DescribeTable"]
+    resources = [aws_dynamodb_table.main.arn] # verify TableId before using a restored table
+  }
   dynamic "statement" {
     for_each = local.db_grants[each.key]
     content {

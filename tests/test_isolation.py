@@ -81,3 +81,37 @@ def test_product_feedback_requires_current_consent_and_excludes_private_text(led
     accounts.save(a, consent=True)
     assert not feedback.shared()
     assert len(feedback.ratings()) == 2
+
+
+def test_qa_reports_require_three_contributors_per_measure_and_no_prior_history(aws):
+    from quickread import accounts
+
+    for n in range(3):
+        uid = str(n) * 32
+        a = accounts.new(uid, f"{n}@example.com", "Private name", "en")
+        accounts.create(a)
+        a = accounts.save(a, consent=True)
+        with readers.scope(uid):
+            for day in ("2026-12-16", DAY):
+                comparisons.snapshot(
+                    {
+                        "day": day,
+                        "mode": "shadow",
+                        "diversity": {"baseline": 1},
+                        "orders": {k: [ITEM["url"]] for k in ("original", "baseline", "personalized")},
+                        "items": {ITEM["url"]: ITEM},
+                        "leaks": 0,
+                        "cost": 1,
+                        "seconds": 2,
+                    }
+                )
+            digest.store(DAY, {"items": [ITEM]})
+            feedback.record(DAY, 0, "down", "web")
+        if n < 2:
+            assert not comparisons.aggregate(DAY)
+    report = comparisons.aggregate(DAY)
+    assert [r["day"] for r in report["history"]] == [DAY]
+    assert report["month"] == 3 and "Private" not in str(report) and ITEM["url"] not in str(report)
+    assert report["scores"]["historical"]["baseline"] == {"days": 3, "precision": 0, "ndcg": None}
+    accounts.save(a, consent=False)
+    assert not comparisons.aggregate(DAY)

@@ -75,8 +75,38 @@ def media(s3, bucket, copy, verify):
     return keys
 
 
+def inventory():
+    """Reject an unhandled legacy partition or index before moving the original data."""
+    db = topics.table()
+    require(not db.global_secondary_indexes and not db.local_secondary_indexes)
+    owner = accounts.get("CONTROL", "migration").get("owner", "")
+    known = {
+        *lifecycle.LEGACY,
+        "CONTROL",
+        "ACCOUNT",
+        "EMAIL",
+        "SESSION",
+        "MFA",
+        "VERIFY",
+        "LIMIT",
+        "USAGE",
+        "PROVISION",
+        "CHAT",
+        "INVITE",
+    }
+    known.update(f"{p}#{owner}" for p in lifecycle.PRIVATE)
+    options = {}
+    while True:
+        page = db.scan(ProjectionExpression="pk", ConsistentRead=True, **options)
+        require(all(row["pk"] in known for row in page["Items"]))
+        if not page.get("LastEvaluatedKey"):
+            return
+        options["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
 def store(copy, verify):
     """Keep the original data intact. Never overwrite a partially copied or changed record."""
+    inventory()
     uid = readers.current()
     bucket = os.environ["AUDIO_BUCKET"]
     keys = media(boto3.client("s3"), bucket, copy, verify)
@@ -160,6 +190,34 @@ def identity(uid, synthetic=False):
     accounts.create(a)
 
 
+def reconcile(state):
+    """Run offline on a restored table, before the operator reviews access and resumes."""
+    require(state["paused"] and state["verified"] and state.get("table_id") != accounts.table_id())
+    lifecycle.cleanup()
+    db = topics.table()
+    with db.batch_writer() as writer:
+        for pk in ("SESSION", "CHAT", "VERIFY", "MFA", "INVITE"):
+            for row in accounts.rows(pk):
+                if pk != "INVITE" or row["state"] == "pending":
+                    writer.delete_item(Key={"pk": pk, "sk": row["sk"]})
+    for a in accounts.rows("ACCOUNT"):
+        uid = a["sk"]
+        require(a.get("admin") == (uid == state["owner"]) and bool(a.get("synthetic")) == (uid == state["canary"]))
+        if a["status"] == "deleting":
+            continue
+        if a["admin"] or a.get("synthetic"):
+            user = accounts.cognito().admin_get_user(**accounts.user(uid))
+            require(user["Enabled"] and user["UserStatus"] == "CONFIRMED")
+            if a["admin"]:
+                require(a["mfa"] and "SOFTWARE_TOKEN_MFA" in user.get("UserMFASettingList", []))
+        # A restore can predate a suspension, changed email, consent withdrawal or a used recovery code.
+        status = "active" if a["admin"] or a.get("synthetic") else "disabled"
+        accounts.save(a, revoke=True, status=status, consent=False, codes=[], sharing="", links=secrets.token_hex(32))
+    require(accounts.get("ACCOUNT", state["owner"]).get("admin") and accounts.get("ACCOUNT", state["canary"]).get("synthetic"))
+    control(state, table_id=accounts.table_id(), admission=False)
+    return {"paused": True, "admission": False}
+
+
 def run(action, *, isolation_checked=False):
     state = accounts.get("CONTROL", "migration")
     if action == "dry-run":
@@ -174,6 +232,7 @@ def run(action, *, isolation_checked=False):
                     owner=secrets.token_hex(16),
                     canary=secrets.token_hex(16),
                     paused=True,
+                    table_id=accounts.table_id(),
                     verified=False,
                     admission=False,
                     version=0,
@@ -188,6 +247,13 @@ def run(action, *, isolation_checked=False):
             require(not state.get("opened") and all(a["sk"] in (owner, state["canary"]) for a in accounts.rows("ACCOUNT")))
         control(state, admission=False, paused=state["paused"] or action != "close")
         return {"admission": False}
+    if action == "reconcile":
+        return reconcile(state)
+    require(state.get("table_id") and state["table_id"] == accounts.table_id())
+    if action == "resume":
+        require(state["verified"] and state["paused"])
+        control(state, paused=False, admission=False)
+        return {"paused": False, "admission": False}
     if action == "open":
         state = control(state, admission=False)
         require(isolation_checked and state["verified"] and not state["paused"])
@@ -196,6 +262,8 @@ def run(action, *, isolation_checked=False):
         require(a["mfa"] and a["status"] == "active" and not a.get("recovering"))
         user = accounts.cognito().admin_get_user(**accounts.user(owner))
         require(user["Enabled"] and "SOFTWARE_TOKEN_MFA" in user.get("UserMFASettingList", []))
+        monitor = accounts.get("ACCOUNT", state["canary"])
+        require(monitor.get("synthetic") and monitor["status"] == "active" and not monitor["admin"])
         require(not list(accounts.rows("DIGEST#" + state["canary"])))
         control(state, admission=True, opened=True)
         return {"admission": True}
@@ -213,7 +281,9 @@ def run(action, *, isolation_checked=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("dry-run", "pause", "copy", "verify", "open", "close", "rollback"))
+    parser.add_argument(
+        "action", choices=("dry-run", "pause", "copy", "verify", "open", "close", "rollback", "reconcile", "resume")
+    )
     parser.add_argument("--isolation-checked", action="store_true")
     args = parser.parse_args()
     try:

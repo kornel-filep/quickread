@@ -349,9 +349,24 @@ def proof(data, email, purpose, binding):
     )
 
 
+def table_id():
+    return table().table_id
+
+
+def online(*, registration=False):
+    """DynamoDB restores create a different table, even if the backup contains valid sessions."""
+    state = get("CONTROL", "migration")
+    return (
+        state.get("verified") is True
+        and not state.get("paused")
+        and (not registration or state.get("admission") is True)
+        and bool(state.get("table_id"))
+        and state["table_id"] == table_id()
+    )
+
+
 def admission():
-    control = get("CONTROL", "migration")
-    return control.get("verified") is True and control.get("admission") is True and not control.get("paused")
+    return online(registration=True)
 
 
 def invite_state(item):

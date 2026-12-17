@@ -22,7 +22,6 @@ SUITES = (
     "digest_check",
     "run",
     "live_judge",
-    "feedback",
     "golden_offline",
     "golden_live",
     "judge_agreement",

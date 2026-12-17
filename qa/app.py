@@ -45,7 +45,6 @@ MAX_DAYS, DEFAULT_DAYS = 730, 30  # specs/020-history-time-ranges/contracts/qa-a
 MEASURES = {
     "live_judge": "Live judge faithfulness",
     "judge_agreement": "Judge agreement (kappa)",
-    "feedback": "Owner approval",
     "digest_check": "Digest first-try pass",
     "podcast_check": "Podcast first-try pass",
     "Update": "Story developments",
@@ -80,7 +79,7 @@ CROSS JOIN UNNEST(IF(suite = 'run',
     ARRAY['run','Update','Correction','Conflicting reports','Repeats','StoryErrors','StoryCostUsd','StoryTokens','StorySeconds'],
     ARRAY[suite])) AS m(measure)
 WHERE dt BETWEEN ? AND ? AND ((suite = 'live_judge' AND subject = 'daily') OR (suite = 'judge_agreement' AND subject = 'agreement')
-      OR suite = 'feedback' OR (suite IN ('digest_check', 'podcast_check') AND attempt <= 1)
+      OR (suite IN ('digest_check', 'podcast_check') AND attempt <= 1)
       OR (suite = 'run' AND element_at(metrics, 'DigestCostUsd') IS NOT NULL))
 GROUP BY 1, 2
 ORDER BY 1

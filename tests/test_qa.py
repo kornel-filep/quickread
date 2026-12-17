@@ -115,7 +115,6 @@ class FakeAthena:
                 cols,
                 [
                     ["2026-11-27", "live_judge", "0.8", "6"],
-                    ["2026-11-27", "feedback", "0.75", "4"],
                     ["2026-11-27", "judge_agreement", None, "1"],
                     ["2026-11-27", "run", "0.0123", "1"],
                     ["2026-11-27", "StoryErrors", "2", "1"],
@@ -387,6 +386,7 @@ def test_history_shapes_ledger_rows(cookie, qa_env):
     # days for partitions, exact UTC times for eval points; all re-formatted by the app (research.md R2)
     assert evals_params == ["'2026-11-27'", "'2026-11-28'", "'2026-11-27T08:00:00+00:00'", "'2026-11-28T00:30:00+00:00'"]
     assert prod_params == ["'2026-11-27'", "'2026-11-28'"] and "from_iso8601_timestamp" not in prod_sql
+    assert "feedback" not in prod_sql
     assert evals_sql.count("?") == 4 and prod_sql.count("?") == 2
     assert (data["from"], data["to"]) == ("2026-11-27T08:00:00+00:00", "2026-11-28T00:30:00+00:00")
     assert data["evals"][0] == {"suite": "golden_live", "metric": "digest pick precision", "at": "2026-11-27T10:00:00+00:00",
@@ -395,7 +395,6 @@ def test_history_shapes_ledger_rows(cookie, qa_env):
     assert data["evals"][1]["bar"] is None  # written before specs/021-history-chart-clarity
     assert data["production"] == [
         {"day": "2026-11-27", "measure": "Live judge faithfulness", "value": 0.8, "n": 6, "op": ">=", "bar": 0.8},
-        {"day": "2026-11-27", "measure": "Owner approval", "value": 0.75, "n": 4, "op": None, "bar": None},
         {"day": "2026-11-27", "measure": "Digest agent cost (USD)", "value": 0.0123, "n": 1, "op": None, "bar": None},
         {"day": "2026-11-27", "measure": "Story comparison failures", "value": 2, "n": 1, "op": None, "bar": None},
     ]  # kappa undefined (null) leaves no point
