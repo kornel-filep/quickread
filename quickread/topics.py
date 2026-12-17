@@ -71,6 +71,10 @@ def list_topics():
     resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": partition("TOPIC")})
     items = resp["Items"]
     # shortcut: no pagination, a 1 MB page holds thousands of topics; paginate if a catalogue ever gets that big.
+    return ordered(items)
+
+
+def ordered(items):
     return sorted((_clean(i) for i in items), key=lambda t: (t["category"].lower(), t["name"].lower()))
 
 

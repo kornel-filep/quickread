@@ -43,12 +43,6 @@ def backup(state):
     raise RuntimeError("Wait for the backup, then resume the copy")
 
 
-def files(s3, bucket, folder):
-    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=folder + "/"):
-        for obj in page.get("Contents", []):
-            yield obj["Key"]
-
-
 def checksum(s3, bucket, key):
     result = hashlib.sha256()
     for chunk in s3.get_object(Bucket=bucket, Key=key)["Body"].iter_chunks(chunk_size=65536):
@@ -58,10 +52,20 @@ def checksum(s3, bucket, key):
 
 def media(s3, bucket, copy, verify):
     keys = {}
+    counts = {"media_versions": 0, "media_delete_markers": 0}
     for folder in ("audio", "images"):
-        old = {k for k in files(s3, bucket, folder) if re.fullmatch(r"[a-z]+/\d{4}-\d\d-\d\d/[^/]+", k)}
+        old, existing = set(), set()
         prefix = f"{folder}/{readers.current()}"
-        existing = set(files(s3, bucket, prefix))
+        for page in s3.get_paginator("list_object_versions").paginate(Bucket=bucket, Prefix=folder + "/"):
+            for kind, field in (("Versions", "media_versions"), ("DeleteMarkers", "media_delete_markers")):
+                for obj in page.get(kind, []):
+                    key = obj["Key"]
+                    scoped = key.startswith(prefix + "/")
+                    if not scoped:
+                        require(re.fullmatch(r"[a-z]+/\d{4}-\d\d-\d\d/[^/]+", key))
+                        counts[field] += 1
+                    if kind == "Versions" and obj["IsLatest"]:
+                        (existing if scoped else old).add(key)
         for key in old:
             dest = prefix + key[len(folder) :]
             keys[key] = dest
@@ -72,7 +76,7 @@ def media(s3, bucket, copy, verify):
                 require(audio.url(dest).startswith("https://"))
         if verify:
             require(len(existing) == len(old))
-    return keys
+    return keys, {**counts, "media": len(keys)}
 
 
 def inventory():
@@ -109,19 +113,19 @@ def store(copy, verify):
     inventory()
     uid = readers.current()
     bucket = os.environ["AUDIO_BUCKET"]
-    keys = media(boto3.client("s3"), bucket, copy, verify)
-    counts = {"media": len(keys)}
+    keys, counts = media(boto3.client("s3"), bucket, copy, verify)
     db = topics.table()
-    catalogue = []
+    catalogue, migrated = [], []
     for pk in lifecycle.LEGACY:
         items = {i["sk"]: i for i in accounts.rows(pk)}
         counts[pk] = len(items)
+        if verify and pk == "TOPIC":
+            catalogue = topics.ordered(items.values())
+            migrated = topics.list_topics()
         target = readers.partition(pk)
         existing = {i["sk"]: i for i in accounts.rows(target)}
         for sk, item in items.items():
             dest = {**item, "pk": target}
-            if pk == "TOPIC":
-                catalogue.append(topics._clean(item))
             if pk == "DIGEST":
                 require(not item.get("pending"))
                 if item.get("audio"):
@@ -129,7 +133,7 @@ def store(copy, verify):
                 dest["items"] = [{**it, "image": keys[it["image"]]} if it.get("image") else it for it in item["items"]]
                 if verify:
                     candidates = [{**it, "excerpt": it.get("excerpt", ""), "published": None} for it in item["items"]]
-                    require(rank.rank(candidates, catalogue) == rank.rank(candidates, topics.list_topics()))
+                    require(rank.rank(candidates, catalogue) == rank.rank(candidates, migrated))
             if pk == "FEEDBACK":
                 d = accounts.get("DIGEST", item["day"])
                 require(d["items"][int(item["item"])]["url"] == item["url"])

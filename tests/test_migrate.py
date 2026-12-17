@@ -182,3 +182,31 @@ def test_unknown_legacy_partition_blocks_copy(legacy):
             with pytest.raises(RuntimeError, match="safety"):
                 migrate.run(action)
     assert not accounts.admission() and not list(accounts.rows("ACCOUNT"))
+
+
+def test_verification_uses_the_same_topic_order_as_the_reader(legacy):
+    db = topics.table()
+    db.put_item(Item={**accounts.get("TOPIC", "rust"), "sk": "compiler", "name": "Compiler", "category": "Tools"})
+    migrate.run("pause")
+    migrate.run("copy")
+    assert migrate.run("verify")["TOPIC"] == 2
+
+
+def test_inventory_counts_archived_versions_without_copying_over_them(legacy):
+    s3 = boto3.client("s3")
+    key = "images/2026-12-01/0.jpg"
+    s3.put_object(Bucket="private-media", Key=key, Body=b"second")
+    s3.delete_object(Bucket="private-media", Key=key)
+    s3.put_object(Bucket="private-media", Key=key, Body=b"current")
+    counts = migrate.run("dry-run")
+    assert counts["media"] == 2 and counts["media_versions"] == 4 and counts["media_delete_markers"] == 1
+    migrate.run("pause")
+    migrate.run("copy")
+    assert migrate.run("verify") == counts
+    assert len(s3.list_object_versions(Bucket="private-media", Prefix=key)["Versions"]) == 3
+
+
+def test_inventory_rejects_an_unrecognized_original_media_key(legacy):
+    boto3.client("s3").put_object(Bucket="private-media", Key="audio/unknown.mp3", Body=b"old")
+    with pytest.raises(RuntimeError):
+        migrate.run("dry-run")
