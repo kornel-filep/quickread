@@ -3,6 +3,7 @@
 import os
 import re
 import secrets
+import unicodedata
 from datetime import UTC, datetime
 
 import boto3
@@ -26,7 +27,7 @@ def _now():
 
 
 def topic_id(name):
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return re.sub(r"[\W_]+", "-", unicodedata.normalize("NFC", name.lower())).strip("-")
 
 
 def _clean(item):

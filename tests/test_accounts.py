@@ -228,3 +228,12 @@ def test_synthetic_check_is_read_only_and_pause_stops_sign_in(pool):
     assert request("logout", {}, s)["statusCode"] == 204
     accounts.table().put_item(Item={"pk": "CONTROL", "sk": "migration", "paused": True})
     assert login()["statusCode"] == 503
+
+
+def test_stale_tab_cannot_act_under_a_different_cookie(pool, admin):
+    reader = login()
+    view = reader["headers"]["X-QuickRead-Session"]
+    assert request("me", session=cookie(reader))["headers"]["X-QuickRead-Session"] == view
+    assert request("topics", session=admin, **{"x-quickread-session": view})["statusCode"] == 401
+    assert request("settings", {"name": "Other"}, admin, **{"x-quickread-session": view})["statusCode"] == 401
+    assert accounts.get("ACCOUNT", OWNER)["name"] == "Name"

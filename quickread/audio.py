@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 import boto3
 from botocore.config import Config
 
-from quickread import readers
+from quickread import collect, readers
 
 VOICE, ENGINE = "Ruth", "generative"  # US English; generative voices are available in eu-central-1
 WAIT_SECONDS, POLL_SECONDS = 360, 5  # ~9,000 characters of podcast (specs/008); 3,000 took 46 s live
@@ -23,10 +23,16 @@ def script(digest, day):
     Polly gets every script as plain text, never as SSML.
     """
     items = digest["items"]
+    if digest.get("language") == "hu" or any(it.get("lang") == "hu" for it in items):
+        raise ValueError("Narration requires verified English copy")
     d = date.fromisoformat(day)
+    if not collect.english_audio(digest["intro"]):
+        raise ValueError("Unverified English introduction")
     parts = [f"This is QuickRead for {d:%A, %B} {d.day}. {digest['intro']}"]
     for i, it in enumerate(items, 1):
-        source = f", from {it['source']}" if it.get("source") else ""
+        if not all(collect.english_audio(it.get(k, "")) for k in ("title", "summary", "change")):
+            raise ValueError("Unverified English narration")
+        source = f", from {it['source']}" if it.get("source") and collect.english_audio(it["source"]) else ""
         parts.append(f"Story {i} of {len(items)}: {it['title']}{source}. {it['summary']}")
         if it.get("change"):
             parts.append(it["change"])

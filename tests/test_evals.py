@@ -127,7 +127,7 @@ class FakeBedrock:
             return _tool("submit_digest", kw["messages"][-2]["content"][0]["toolUse"]["input"])
         if kw["system"][0]["text"].startswith("You write QuickRead") and "text" in last:
             brief = json.loads(last["text"].split("\n", 1)[1])
-            items = [{"id": c["id"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}
+            items = [{"id": c["id"], "summary": c["title"] + ".", "headline": c["title"], "reason": "Matches your topics.", "topic": "eval"}
                      for c in brief["candidates"][: agents.MIN_PICKS]]  # fmt: skip
             return _tool("submit_digest", {"intro": "Today.", "items": items})
         if kw["system"][0]["text"].startswith("You write the script") and "text" in last:

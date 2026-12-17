@@ -68,7 +68,7 @@ def test_render_audio_link_or_notice():
 
 def test_fallback_lists_top_candidates():
     d = dg.fallback(CANDS * 10, "timeout")
-    assert d["fallback"] and len(d["items"]) == 10 and "timeout" in d["intro"]
+    assert d["fallback"] and len(d["items"]) == 10 and "timeout" not in d["intro"] and "top matches" in d["intro"]
 
 
 def test_store_once_per_day_and_sent_markers(aws):

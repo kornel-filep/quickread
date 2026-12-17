@@ -30,7 +30,12 @@ def route(payload, session_id, llm):
                 return stories.compare(payload["comparisons"], llm, session_id)
             if not isinstance(payload.get("candidates"), list) or not isinstance(payload.get("topics"), list):
                 return {"error": "digest needs 'candidates' and 'topics' lists"}
-            return agents.run_digest_agent(payload["candidates"], payload["topics"], llm, session_id=session_id)
+            language = payload.get("language", "en")
+            if language not in ("hu", "en"):
+                return {"error": "Unsupported language"}
+            return agents.run_digest_agent(
+                payload["candidates"], payload["topics"], llm, session_id=session_id, language=language
+            )
         if payload.get("agent") == "podcast":
             if not isinstance(payload.get("items"), list) or not isinstance(payload.get("topics"), list):
                 return {"error": "podcast needs 'items' and 'topics' lists"}

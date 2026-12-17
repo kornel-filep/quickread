@@ -19,6 +19,7 @@ from quickread import (
     accounts,
     agents,
     audio,
+    calibration,
     comparisons,
     digest as dg,
     feedback,
@@ -230,7 +231,10 @@ def login(data):
 def signed_in(result):
     data, token = result
     cookies = [f"__Host-reader={token}; Max-Age={SESSION_SECONDS}; {COOKIE}"] if token else None
-    return respond(200, data, cookies)
+    response = respond(200, data, cookies)
+    if token:
+        response["headers"]["X-QuickRead-Session"] = accounts.hashed("view:" + token)
+    return response
 
 
 def route(event):
@@ -243,8 +247,8 @@ def route(event):
         return respond(503, {"error": "Service unavailable."})
     post = method == "POST"
     data = {}
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     if post:
-        headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
         if headers.get("sec-fetch-site", "same-origin") != "same-origin" or (
             "origin" in headers and headers["origin"] != os.getenv("WEB_URL", "").rstrip("/")
         ):
@@ -266,6 +270,9 @@ def route(event):
     cookies = dict(c.split("=", 1) for c in event.get("cookies", []) if "=" in c)
     token = cookies.get("__Host-reader", "")
     account, sid = accounts.authenticate(token)
+    view = accounts.hashed("view:" + token)
+    if headers.get("x-quickread-session", view) != view:
+        raise accounts.Refused()
     if post and path in ("/api/logout", "/api/logout-all"):
         if path == "/api/logout-all":
             accounts.save(account, revoke=True)
@@ -278,7 +285,9 @@ def route(event):
                     return respond(200, {"days": [], "latest": None})
         return respond(403, {"error": "Restricted account."})
     if path == "/api/me" and method == "GET":
-        return respond(200, accounts.public(account))
+        response = respond(200, accounts.public(account))
+        response["headers"]["X-QuickRead-Session"] = view
+        return response
     if path == "/api/settings" and post:
         return respond(200, accounts.public(accounts.save(account, **accounts.preferences(data))))
     if path == "/api/security" and post:
@@ -288,6 +297,13 @@ def route(event):
             return respond(403, {"error": "Administrator required."})
         return respond(200, accounts.admin(data))
     with readers.scope(account["sk"]):
+        if path == "/api/calibration" and method in ("GET", "POST"):
+            try:
+                return respond(200, calibration.handle(account, data if post else None))
+            except store.TopicError:
+                return respond(400, {"error": "Check the topic list."})
+        if not account["ready"]:
+            return respond(403, {"error": "Finish calibration."})
         if post and path == "/api/unsubscribe":
             if not feedback.valid(account["links"], "-", 0, "unsubscribe", data.get("sig")):
                 return respond(403, {"error": "Invalid link."})

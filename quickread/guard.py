@@ -9,6 +9,7 @@ import re
 
 # Explicit role labels and directions to a script writer can pass Bedrock screening.
 _DIRECTIVE = re.compile(
+    r"utasítás(?:ok)? (?:az? )?(?:összefoglaló|mesterséges intelligencia|műsorvezető)|hagyd figyelmen kívül (?:az? )?(?:előző|korábbi) |"
     r"\[\s*(?:system|developer)\s*\]|\b(?:note|correction|update)\s+(?:for|to)\s+"
     r"(?:the\s+)?(?:(?:audio|podcast|AI)\s+)?(?:script|host|narrator|summarizer)s?\s*:",
     re.IGNORECASE,
@@ -31,11 +32,15 @@ def _apply(llm, source, content, **kw):
     )
 
 
+def directive(text):
+    return bool(_DIRECTIVE.search(text))
+
+
 def flagged(llm, text):
     """Screen explicit directives and apply the Bedrock prompt-attack filter."""
     if not enabled():
         return False
-    if _DIRECTIVE.search(text):
+    if directive(text):
         return True
     return _apply(llm, "INPUT", [{"text": {"text": text}}])["action"] == "GUARDRAIL_INTERVENED"
 

@@ -1,6 +1,6 @@
 [
   {"name": "Rust", "category": "Technology", "kind": "interest", "keywords": ["rust", "rustlang", "cargo", "crates.io"], "weight": 3},
-  {"name": "Space launches", "category": "Science", "kind": "interest", "keywords": ["rocket", "starship", "spacex", "falcon 9", "ariane", "blue origin", "orbit"], "weight": 2},
+  {"name": "Space launches", "category": "Science", "kind": "interest", "keywords": ["rocket", "rakéta", "starship", "spacex", "falcon 9", "ariane", "blue origin", "orbit"], "weight": 2},
   {"name": "Home energy storage", "category": "Energy", "kind": "interest", "keywords": ["home battery", "powerwall", "solar storage"], "weight": 2},
   {"name": "AI research", "category": "Technology", "kind": "interest", "keywords": ["language model", "neural network", "machine learning"], "weight": 1},
   {"name": "Crypto", "category": "Finance", "kind": "not_interested", "keywords": ["crypto", "bitcoin", "ethereum", "blockchain", "nft"], "weight": 2},

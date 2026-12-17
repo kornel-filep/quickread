@@ -96,6 +96,8 @@ def save(account, *ops, revoke=False, **changes):
     if changes.get("consent", account["consent"]) != account["consent"]:
         changes["sharing"] = secrets.token_hex(16) if changes["consent"] else ""
     updated = {**account, **changes, "revision": account["revision"] + 1, "epoch": account["epoch"] + int(revoke)}
+    if not updated["consent"]:
+        updated.pop("survey", None)
     transact(
         (
             "Put",
@@ -113,7 +115,7 @@ def by_email(email):
 
 
 def public(account):
-    return {key: account[key] for key in PUBLIC}
+    return {key: account[key] for key in PUBLIC} | ({"firstDay": account["first_day"]} if account.get("first_day") else {})
 
 
 def throttle(key, maximum, seconds=600):

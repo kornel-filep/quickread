@@ -164,15 +164,38 @@ def report(day, *, shared=False):
 def aggregate(day):
     """Report only group statistics. Do not retain individual rankings in the QA bucket."""
     reports = []
+    surveys = []
     for a in accounts.rows("ACCOUNT"):
         if not a["consent"] or a["status"] != "active":
             continue
+        if a.get("survey"):
+            surveys.append(a["survey"])
         with readers.scope(a["sk"]):
             result = report(day, shared=True)
             if result and (result["judgments"] or any(h["votes"] for h in result["history"])):
                 reports.append(result)
+    calibration = (
+        {"calibration": {k: sum(int(r.get(k, 0)) for r in surveys) for k in ("more", "less", "skip")}}
+        if len(surveys) >= 3
+        else {}
+    )
     if len(reports) < 3:
-        return {}
+        return (
+            {
+                "day": day,
+                "history": [],
+                "moves": [],
+                "scores": {},
+                "month": 0,
+                "shadow": 0,
+                "wins": 0,
+                "decisive": 0,
+                "judgments": 0,
+                **calibration,
+            }
+            if calibration
+            else {}
+        )
     history = []
     for date_ in sorted({h["day"] for r in reports for h in r["history"]}):
         rows = [h for r in reports for h in r["history"] if h["day"] == date_]
@@ -205,6 +228,7 @@ def aggregate(day):
     return {
         "day": day,
         "history": history,
+        **calibration,
         "scores": scores,
         "moves": [],
         "month": sum(r["month"] for r in reports),

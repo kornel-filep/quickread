@@ -108,7 +108,7 @@ def test_agent_error_falls_back(setup, monkeypatch):
     monkeypatch.setattr(daily.agents, "invoke_runtime", lambda p, s: {"digest": None, "error": "throttled"})
     out = daily.handler({"reader": "a" * 32})
     assert out["fallback"] is True
-    assert "throttled" in sent_emails()[0].body
+    assert "throttled" not in sent_emails()[0].body and "top matches" in sent_emails()[0].body
 
 
 def test_agent_exception_and_invalid_digest_fall_back(setup, fake_memory, monkeypatch):
@@ -633,3 +633,50 @@ def test_web_only_delivery_never_calls_podcast_or_sends_mail(setup):
         assert dg.get("2026-11-26")["items"]
         assert dg.already_sent([it["url"] for it in dg.get("2026-11-26")["items"]])
     assert daily.handler({"reader": a["sk"]})["status"] == "already sent"
+
+
+@pytest.mark.parametrize(("mail", "podcast"), [(True, False), (False, False), (False, True), (True, True)])
+def test_email_and_podcast_switches_are_independent(setup, mail, podcast):
+    a = accounts.get("ACCOUNT", "a" * 32)
+    accounts.save(a, mail=mail, podcast=podcast)
+    daily.run("2026-11-26")
+    d = dg.get("2026-11-26")
+    assert len(d["items"]) == 3 and ("audio" in d) == podcast
+    assert len(setup.spoken) == int(podcast)
+    assert sum(p["agent"] == "podcast" for p, _ in setup) == int(podcast)
+    assert len(sent_emails()) == int(mail)
+    if mail and not podcast:
+        assert "Listen" not in sent_emails()[0].body and "unavailable" not in sent_emails()[0].body
+
+
+def test_hungarian_digest_keeps_english_audio_optional_and_independent(setup, monkeypatch):
+    monkeypatch.setenv("WEB_URL", "https://web.example/")
+    a = accounts.get("ACCOUNT", "a" * 32)
+    accounts.save(a, language="hu", podcast=True, sources="both")
+    agent = daily.agents.invoke_runtime
+
+    def invoke(payload, *args):
+        if payload["agent"] == "digest":
+            assert payload["language"] == "hu"
+            return {
+                "digest": {
+                    "intro": "Ma",
+                    "items": [
+                        {
+                            "url": payload["candidates"][0]["url"],
+                            "headline": "Új kiadás",
+                            "summary": "Megjelent az új verzió.",
+                            "reason": "Követed.",
+                            "topic": "Rust",
+                        }
+                    ],
+                }
+            }
+        return agent(payload, *args)
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", invoke)
+    daily.run("2026-11-26")
+    d = dg.get("2026-11-26")
+    assert d["language"] == "hu" and d["items"][0]["headline"] == "Új kiadás"
+    assert "Új kiadás" in sent_emails()[0].body and "angol hanganyag" in sent_emails()[0].body
+    assert "Deep dive" in setup.spoken[0] and "Megjelent" not in setup.spoken[0]

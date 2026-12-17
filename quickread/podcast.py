@@ -3,7 +3,7 @@
 import re
 from datetime import date
 
-from quickread import digest as dg, rank
+from quickread import collect, digest as dg, rank
 
 MAX_SEGMENTS = 3
 SEGMENT_CHARS = (150, 3000)
@@ -71,6 +71,8 @@ def validate(script, items, topics, sources=None):
         if sources is not None and (missing := dg.numbers_missing(part, "\n".join(sources.values()))):
             errors.append(f"{name}: numbers {list(dict.fromkeys(missing))} are not in any article; remove them")
     spoken = " ".join([intro, outro, *(s["script"] for s in segments)])
+    if not all(collect.english_audio(part) for part in [intro, outro, *(s["script"] for s in segments)]):
+        errors.append("Use English throughout the script")
     if _LINK.search(spoken):
         errors.append("do not read links aloud: remove every URL")
     if bad := rank.blocked(spoken, topics):

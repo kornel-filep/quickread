@@ -3,6 +3,7 @@
 import calendar
 import hashlib
 import html
+import http.client
 import ipaddress
 import re
 import socket
@@ -18,7 +19,11 @@ MAX_BYTES = 2_000_000
 TIMEOUT = 10
 MAX_AGE = timedelta(days=3)
 EXCERPT_CHARS = 1000
-USER_AGENT = "QuickRead/0.1 (personal news digest)"
+USER_AGENT = "QuickRead/0.1 (private news digest)"
+HUNGARIAN = {"https://telex.hu/rss", "https://hvg.hu/rss", "https://24.hu/feed/"}
+HU_WORDS = set(
+    "a az és vagy de hogy egy mint ez azt is volt nem már még csak lesz van új szerint után két pedig több között".split()
+)
 TRACKING = re.compile(r"^(utm_.*|fbclid|gclid|mc_cid|mc_eid|ref|ref_src|cmpid|_hsenc|_hsmi)$", re.I)
 EN_WORDS = set(
     "the an and or but of to in on at by for with from as is are was were been has have had "
@@ -28,17 +33,42 @@ EN_WORDS = set(
 
 
 def check_public(url):
-    """Refuse non-http(s) URLs and hosts that resolve to private, loopback or link-local addresses.
-
-    Article links come from untrusted feeds; without this a feed could point the agent at internal endpoints.
-    shortcut: the check and the connection resolve DNS separately (rebinding window); pin the IP if that ever matters.
-    """
+    """Validate the initial URL and each redirect before it reaches the transport."""
     parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username is not None or "\\" in parts.netloc:
         raise ValueError(f"not an http(s) URL: {url}")
-    for info in socket.getaddrinfo(parts.hostname, parts.port or 443, proto=socket.IPPROTO_TCP):
-        if not ipaddress.ip_address(info[4][0]).is_global:
-            raise ValueError(f"refusing non-public address for {parts.hostname}")
+    _addresses(parts.hostname, parts.port or 443)
+
+
+def _addresses(host, port):
+    addresses = [ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+    if not addresses or any(not ip.is_global or ip.is_multicast for ip in addresses):
+        raise ValueError("Non-public article address")
+    return addresses
+
+
+def _connect(address, timeout, source):
+    # Revalidate at connect time and pass only an IP literal. TLS still verifies the original hostname.
+    host, port = address
+    for ip in _addresses(host, port):
+        try:
+            return socket.create_connection((str(ip), port), timeout, source)
+        except OSError:
+            continue
+    raise OSError("Article connection failed")
+
+
+class _PublicHTTP(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    def http_open(self, req):
+        def connection(host, **kwargs):
+            cls = http.client.HTTPSConnection if req.type == "https" else http.client.HTTPConnection
+            conn = cls(host, **kwargs)
+            conn._create_connection = _connect
+            return conn
+
+        return self.do_open(connection, req)
+
+    https_open = http_open
 
 
 class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
@@ -47,7 +77,7 @@ class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_opener = urllib.request.build_opener(_CheckedRedirects)
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _PublicHTTP(), _CheckedRedirects)
 
 
 def fetch(url, accept="*/*"):
@@ -89,7 +119,7 @@ def html_to_text(html):
 def normalize_url(url):
     """Canonical form for dedupe: http(s) only, lower-case host, no fragment or tracking params."""
     parts = urlsplit((url or "").strip())
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname or parts.username is not None or "\\" in parts.netloc:
         return None
     query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not TRACKING.match(k)])
     netloc = parts.hostname.lower() + (f":{parts.port}" if parts.port else "")
@@ -130,6 +160,28 @@ def is_english(text):
     if len(words) < 6:
         return text.isascii()
     return sum(w in EN_WORDS for w in words) / len(words) >= 0.08
+
+
+def hungarian(text):
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    return bool(re.search("[őű]", text, re.I) or (sum(w in HU_WORDS for w in words) >= 2 and re.search("[áéíóöúü]", text, re.I)))
+
+
+def english_audio(text):
+    """Reject foreign sentences and untrusted links even inside an otherwise English script."""
+    for part in re.split(r"(?<=[.!?])\s+|\n", text):
+        if not part.strip():
+            continue
+        if re.search(
+            r"https?://|www\.|[őű]|\b(?:helyesbítés|vagy|hogy|megjelent|magyarul|hírek|frissítés|igen|nem|szia|köszönöm|indult|rakéta)\b",
+            part,
+            re.I,
+        ):
+            return False
+        part = re.sub(r"(?:[\w-]+\.)+[a-z]{2,}(?: \(\d{4}-\d\d-\d\d\))?:", "", part, flags=re.I)
+        if not is_english(re.sub("[ ·—–’“”]", " ", part)):
+            return False
+    return True
 
 
 def parse_feed(data, source):
@@ -179,7 +231,14 @@ def collect(feeds, now=None, *, covered=()):
             published = datetime.fromisoformat(it["published"]) if it["published"] else None
             if covered is not None and published and now - published > MAX_AGE and it["url"] not in covered:
                 continue
-            if it["url"] in seen or not is_english(f"{it['title']} {it['excerpt']}"):
+            text = f"{it['title']} {it['excerpt']}"
+            if feed_url in HUNGARIAN:
+                if not hungarian(text):
+                    continue
+                it["lang"] = "hu"
+            elif not is_english(text):
+                continue
+            if it["url"] in seen:
                 continue
             seen.add(it["url"])
             items.append(it)

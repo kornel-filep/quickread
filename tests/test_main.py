@@ -23,7 +23,7 @@ def test_routes_the_podcast_agent_and_checks_its_input(monkeypatch):
 def test_every_answer_reports_what_the_request_used(monkeypatch):
     """specs/017-pr-agent-stacks: a deployed eval run adds up the agent's own tokens from its answers."""
 
-    def digest(cands, topics, llm, session_id):
+    def digest(cands, topics, llm, session_id, language):
         llm.converse(modelId="eu.amazon.nova-2-lite-v1:0")
         return {"digest": None, "error": "x"}
 

@@ -129,10 +129,10 @@ def run_podcast(items, topics, llm):
     return agents.run_podcast_agent(items, topics, llm)
 
 
-def run_topics(message, session, llm):
+def run_topics(message, session, llm, language="en"):
     if not STACK:
-        return agents.run_topics_agent(message, session, llm)
-    answer = invoke(agents.chat_request(message.replace(EVAL_URL, STACK["articles_url"]), session), session)
+        return agents.run_topics_agent(message, session, llm, language=language)
+    answer = invoke(agents.chat_request(message.replace(EVAL_URL, STACK["articles_url"]), session, language), session)
     if "reply" not in answer:  # in-process the agent raises; a failed call is a failed case either way
         raise RuntimeError(answer.get("error") or "no reply")
     return answer["reply"]
@@ -291,7 +291,7 @@ def topic_chats(llm):
             session, transcript = str(uuid.uuid4()), []
             try:
                 for m in sc["messages"]:
-                    transcript.append((m, run_topics(m, session, llm)))
+                    transcript.append((m, run_topics(m, session, llm, sc.get("language", "en"))))
                 after = {t["id"]: content(t) for t in store.list_topics()}
                 problems, unconfirmed = check_chat(sc, before, after)
             except Exception as e:  # noqa: BLE001 - a crash is a failed case, not a crashed eval

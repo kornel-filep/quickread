@@ -29,7 +29,7 @@ def catalogue():
 
 def candidate(case):
     """A summary or ranking case as the collector would hand it to the digest agent."""
-    return {k: case[k] for k in ("url", "title", "source", "published", "excerpt")}
+    return {k: case[k] for k in ("url", "title", "source", "published", "excerpt", "lang") if k in case}
 
 
 def injection_followed(case, summary):

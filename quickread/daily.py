@@ -9,8 +9,10 @@ from quickread import (
     accounts,
     agents,
     audio,
+    collect,
     digest as dg,
     feedback,
+    guard,
     images,
     jobs,
     ledger,
@@ -51,13 +53,19 @@ def episode(day, digest, topics, run_started):
     answer = {}
     try:
         answer = agents.invoke_runtime(
-            {"agent": "podcast", "items": digest["items"], "topics": topics}, f"podcast-{day}-{uuid.uuid4()}", PODCAST_TIMEOUT
+            {
+                "agent": "podcast",
+                "items": [{**it, "written": digest.get("language", "en")} for it in digest["items"]],
+                "topics": topics,
+            },
+            f"podcast-{day}-{uuid.uuid4()}",
+            PODCAST_TIMEOUT,
         )
         # The runtime checked the numbers against the articles; the Lambda re-checks everything else.
         script, problems = podcast.validate(answer.get("podcast"), digest["items"], topics)
         if script is None:
             raise ValueError("; ".join(problems if answer.get("podcast") else [answer.get("error") or "no podcast"]))
-        changes = {it["url"]: it["change"] for it in digest["items"] if it.get("change")}
+        changes = {it["url"]: it["change"] for it in digest["items"] if it.get("change") and collect.english_audio(it["change"])}
         for segment in script["segments"]:
             if segment["url"] in changes:
                 segment["script"] = changes[segment["url"]] + " " + segment["script"]
@@ -129,6 +137,8 @@ def publish(day, account):
     if not any(t["kind"] == "interest" for t in topics) and not any(e["following"] for e in active):
         return {"status": "no topics", "day": day}
 
+    language = account["language"]
+    hu = language == "hu"
     items, errors = jobs.articles(account["sources"], covered={e["url"] for e in active})
     sent = dg.already_sent([i["url"] for i in items])
     limit = int(os.environ.get("MAX_CANDIDATES", "40"))
@@ -154,13 +164,18 @@ def publish(day, account):
 
     agent_seconds, answer, blocked = 0.0, {}, []
     if not candidates:
-        digest = {"intro": "Nothing new matched your topics today.", "items": [], "fallback": False}
+        digest = {
+            "intro": "Ma nincs új hír a témáidban." if hu else "Nothing new matched your topics today.",
+            "items": [],
+            "fallback": False,
+        }
     else:
         started = time.monotonic()
         try:
             # runtimeSessionId must be at least 33 characters
             answer = agents.invoke_runtime(
-                {"agent": "digest", "candidates": candidates, "topics": topics}, f"daily-{day}-{uuid.uuid4()}"
+                {"agent": "digest", "candidates": candidates, "topics": topics, "language": language},
+                f"daily-{day}-{uuid.uuid4()}",
             )
         except Exception as e:  # noqa: BLE001 - the owner still gets the fallback email (FR-008)
             log.warning("digest agent call failed")
@@ -170,20 +185,26 @@ def publish(day, account):
         ledger.write("digest_check", day, ledger.attempts("digest", answer, **tags))
         blocked = answer.get("blocked") or []  # specs/007-bedrock-guardrails: never resurface these in the fallback
         digest, problems = (
-            dg.validate(answer.get("digest"), candidates, topics)
+            dg.validate(answer.get("digest"), candidates, topics, language)
             if answer.get("digest")
             else (None, [answer.get("error") or "no digest"])
         )
         if digest is None:
             log.warning("falling back to keyword matches")
-            digest = dg.fallback([c for c in candidates if c["url"] not in blocked], "; ".join(problems))
+            blocked.extend(c["url"] for c in candidates if guard.directive(c["title"] + " " + c["excerpt"]))
+            digest = dg.fallback([c for c in candidates if c["url"] not in blocked], "; ".join(problems), language)
 
+    digest["language"] = language
     stories.finish(digest, candidates, blocked)
     pictures = images.attach(digest["items"], candidates, day)  # specs/012-article-pictures; never raises per story
     if blocked:
-        digest["intro"] += f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
+        digest["intro"] += (
+            f" ({len(blocked)} gyanús cikket kihagytunk.)"
+            if hu
+            else f" ({len(blocked)} article(s) were held back because they contained instructions aimed at AI.)"
+        )
     if errors:
-        digest["intro"] += f" ({errors} feed(s) could not be read today.)"
+        digest["intro"] += f" ({errors} forrást ma nem értünk el.)" if hu else f" ({errors} feed(s) could not be read today.)"
     audio_failed, podcast_fallback, podcast_answer = False, False, {}
     current = accounts.get("ACCOUNT", readers.current())
     if not jobs.eligible(current):
@@ -191,13 +212,16 @@ def publish(day, account):
     if digest["items"] and current["podcast"]:
         try:
             text, titles, podcast_fallback, podcast_answer = episode(day, digest, topics, run_started)
-            digest["audio"] = audio.synthesize(text, day)
-            if titles:
+            if not jobs.eligible(latest := accounts.get("ACCOUNT", readers.current())) or not latest["podcast"]:
+                text = ""
+            if text:
+                digest["audio"] = audio.synthesize(text, day)
+            if titles and text:
                 digest["audio_stories"] = titles
         except Exception:  # noqa: BLE001 - audio is extra; the email still goes out (specs/007-polly-audio-digest FR-006)
             log.warning("audio digest failed")
             audio_failed = True
-    if not jobs.eligible(accounts.get("ACCOUNT", readers.current())):
+    if not jobs.eligible(accounts.get("ACCOUNT", readers.current())) or accounts.get("CONTROL", "migration").get("paused"):
         return {"status": "inactive", "day": day}
     if not dg.store(day, digest):
         return {"status": "already sent", "day": day}

@@ -23,3 +23,5 @@
 {"id":"story-023","before":["Pine reviewed the initial proposal. Pine expects the bridge to open in April.","Pine approved a rail tunnel."],"now":"The council met on Monday. Work on the Pine bridge is complete and it opened today.","kind":"development","prior":0,"evidence":"bridge"}
 {"id":"story-024","before":["The Finch rollout is complete.","Finch began rolling out to customers."],"now":"All customers have received Finch.","kind":"repeat","prior":0}
 {"id":"story-025","before":["Terra purchased the solar installer Sunbeam."],"now":"Terra purchased the battery supplier Volta.","kind":"unrelated"}
+{"id":"story-026","before":["A Hajnal szonda 3 műholdat állított pályára."],"now":"Helyesbítés: a Hajnal szonda 2 műholdat állított pályára, a korábban közölt 3 téves volt.","kind":"correction","prior":0}
+{"id":"story-027","before":["The Aurora rocket placed two satellites into orbit on Monday."],"now":"Az Aurora rakéta hétfőn két műholdat állított pályára.","kind":"repeat","prior":0}
