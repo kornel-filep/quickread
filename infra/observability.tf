@@ -140,6 +140,11 @@ locals {
       dimensions  = { FunctionName = aws_lambda_function.fn["web"].function_name }
       comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
     }
+    story-errors = {
+      description = "QuickRead could not load story history or compare all related articles."
+      namespace   = "QuickRead", metric = "StoryErrors", stat = "Sum", period = 3600, periods = 1, dimensions = {}
+      comparison  = "GreaterThanOrEqualToThreshold", threshold = 1, missing = "notBreaching"
+    }
     memory-errors = {
       description = "The story memory (embeddings or S3 Vectors) failed during the daily run, so repeat-story dedup was weakened."
       namespace   = "QuickRead", metric = "MemoryErrors", stat = "Sum", period = 3600, periods = 1, dimensions = {}

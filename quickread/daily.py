@@ -127,7 +127,8 @@ def run(day):
         candidates = rank.rank([i for i in items if i["url"] not in sent], topics, limit=limit)
         vectors = {}
     stats["StorySeconds"] = round(time.monotonic() - started, 3)
-    memory_errors = stats.pop("MemoryErrors") + stats["StoryErrors"] + history_errors
+    stats["StoryErrors"] += history_errors
+    memory_errors = stats.pop("MemoryErrors")
     log.info(
         "collected=%d already_sent=%d repeats=%d candidates=%d feed_errors=%s memory_errors=%d",
         len(items), len(sent), stats["Repeats"], len(candidates), errors, memory_errors,

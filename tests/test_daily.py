@@ -527,7 +527,7 @@ def test_podcast_change_keeps_final_segment_within_limit(setup, monkeypatch):
     assert fallback and "Update: Released." in spoken
 
 
-def test_comparison_outage_keeps_updated_article(setup, monkeypatch):
+def test_comparison_outage_keeps_updated_article(setup, monkeypatch, capsys, caplog):
     item = {"url": "https://eval.example/a", "title": "Rust", "excerpt": "Preview.", "source": "News", "published": "2026-11-23"}
     monkeypatch.setattr(collect, "collect", lambda feeds, **kw: ([item], []))
     daily.run("2026-11-23")
@@ -543,6 +543,9 @@ def test_comparison_outage_keeps_updated_article(setup, monkeypatch):
     daily.run("2026-11-24")
     [result] = dg.get("2026-11-24")["items"]
     assert "story" not in result and result["url"] == item["url"]
+    metrics = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')][-1]
+    assert metrics["StoryErrors"] == 1 and metrics["MemoryErrors"] == 0
+    assert "Story comparison 0 unavailable (TimeoutError)" in caplog.text
 
 
 def test_shadow_run_keeps_delivery_and_reports_learning_cost(setup, ledger_bucket, monkeypatch):
@@ -566,3 +569,37 @@ def test_shadow_run_keeps_delivery_and_reports_learning_cost(setup, ledger_bucke
     data = json.loads(boto3.client("s3").get_object(Bucket="ledger", Key="ledger/learning/latest.json")["Body"].read())
     assert data["month"] == 0.02 and data["shadow"] == 1
     assert data["history"][0]["leaks"] == 0
+
+
+def test_story_comparisons_overlap_without_mixing_results(monkeypatch):
+    from threading import Barrier
+
+    from quickread import stories
+
+    waiting = Barrier(3, timeout=2)
+
+    def runtime(payload, session, timeout):
+        [pair] = payload["comparisons"]
+        waiting.wait()
+        return {"results": [{"id": pair["id"], "kind": "unrelated"}], "usage": DIGEST_USAGE}
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", runtime)
+    pool = {u: {"url": u, "title": u, "score": 1} for u in "abcdef"}
+    stats = dict.fromkeys(["StoryErrors", "StoryTokens", "StoryCostUsd"], 0)
+    result = stories.classify("day", pool, {u: [it] for u, it in pool.items()}, {}, stats)
+    assert result == list(pool.values())
+    assert stats["StoryErrors"] == 0 and stats["StoryTokens"] == 6 * 4715
+
+
+def test_story_deadline_skips_queued_calls_and_keeps_candidates(monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from quickread import stories
+
+    times = iter([0, 120, 121])
+    monkeypatch.setattr(stories, "time", SimpleNamespace(monotonic=lambda: next(times)))
+    monkeypatch.setattr(daily.agents, "invoke_runtime", lambda *_: pytest.fail("Started after deadline"))
+    pool = {u: {"url": u, "title": u, "score": 1} for u in "ab"}
+    stats = dict.fromkeys(["StoryErrors", "StoryTokens", "StoryCostUsd"], 0)
+    assert stories.classify("day", pool, {u: [it] for u, it in pool.items()}, {}, stats) == list(pool.values())
+    assert stats["StoryErrors"] == 2 and "deadline reached, skipped 2" in caplog.text

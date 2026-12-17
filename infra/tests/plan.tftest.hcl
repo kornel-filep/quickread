@@ -113,7 +113,7 @@ run "plan" {
     error_message = "Use the learning provider independently and alert at USD 100."
   }
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.main) == 11 && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
+    condition     = length(aws_cloudwatch_metric_alarm.main) == 12 && aws_cloudwatch_metric_alarm.main["story-errors"].metric_name == "StoryErrors" && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
     error_message = "every alarm must email the owner"
   }
   assert {
