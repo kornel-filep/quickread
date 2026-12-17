@@ -116,6 +116,8 @@ class FakeBedrock:
 
     def converse(self, **kw):
         self.calls += 1
+        if kw.get("inferenceConfig", {}).get("maxTokens") == 1:
+            return {"output": {"message": {"content": [{"text": "YES"}]}}, "stopReason": "max_tokens"}
         if "system" in kw and kw["system"][0]["text"].startswith("Compare each news"):
             return _tool("record_comparisons", {"results": []})
         if "toolChoice" in kw.get("toolConfig", {}):  # the judge
