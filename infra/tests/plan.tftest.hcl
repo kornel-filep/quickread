@@ -194,6 +194,12 @@ run "plan" {
     error_message = "The web service cannot write digests or open registration. The judge cannot change reader data."
   }
   assert {
+    condition = (contains(local.db_grants.web.UpdateItem, "SESSION")
+      && contains(local.db_grants.web.GetItem, "MFA")
+    && contains(local.db_grants.web.DeleteItem, "MFA"))
+    error_message = "The reader checks MFA enrollment, consumes it once and enforces session inactivity limits."
+  }
+  assert {
     condition = (aws_lambda_function.fn["daily"].environment[0].variables.WEB_URL == "https://quickread.example.com/"
     && aws_synthetics_canary.web.run_config[0].environment_variables.WEB_URL == "https://quickread.example.com/")
     error_message = "email links and the canary must use the web view's domain (specs/009-custom-domain)"

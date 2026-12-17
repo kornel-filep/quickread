@@ -1,18 +1,13 @@
 """Private web view (Lambda Function URL): the built UI plus a JSON API, specs/004-web-ui-shadcn/contracts/web-api.md."""
 
 import base64
-import hashlib
-import hmac
 import json
 import mimetypes
 import os
 import re
-import secrets
-import time
 from decimal import Decimal
 from pathlib import Path
 
-import boto3
 from botocore.exceptions import ClientError
 
 from quickread import (
@@ -30,9 +25,7 @@ from quickread import (
     topics as store,
 )
 
-SESSION_SECONDS = 7 * 86400
 STATIC = Path(__file__).parent / "static"  # web/dist, copied in by scripts/build.sh
-_secret = None
 _files = None
 
 # presigned MP3s (specs/007) and article pictures (specs/012) come from the audio bucket
@@ -45,33 +38,9 @@ SECURITY_HEADERS = {
     "frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
+    "Strict-Transport-Security": "max-age=31536000",
 }
 COOKIE = "Path=/; Secure; HttpOnly; SameSite=Strict"
-
-
-def secret():
-    global _secret
-    if _secret is None:
-        raw = boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["WEB_SECRET_ID"])["SecretString"]
-        _secret = json.loads(raw)
-    return _secret
-
-
-def _sign(value):
-    return hmac.new(secret()["cookie_key"].encode(), value.encode(), hashlib.sha256).hexdigest()
-
-
-def new_session(now=None):
-    value = f"{int(now or time.time()) + SESSION_SECONDS}.{secrets.token_hex(16)}"
-    return f"{value}.{_sign(value)}"
-
-
-def session_id(cookie, now=None):
-    """The session id if the cookie is valid and unexpired, else None."""
-    m = re.fullmatch(r"(\d+)\.([0-9a-f]{32})\.([0-9a-f]{64})", cookie or "")
-    if not m or not hmac.compare_digest(_sign(f"{m[1]}.{m[2]}"), m[3]) or int(m[1]) < (now or time.time()):
-        return None
-    return m[2]
 
 
 def _num(o):
@@ -223,16 +192,9 @@ def json_body(event):
     return data, None
 
 
-def login(data):
-    password = data.get("password")
-    if isinstance(password, str) and hmac.compare_digest(password.encode(), secret()["password"].encode()):
-        return respond(204, cookies=[f"session={new_session()}; Max-Age={SESSION_SECONDS}; {COOKIE}"])
-    return respond(401, {"error": "Wrong password."})
-
-
 def signed_in(result):
     data, token = result
-    cookies = [f"__Host-reader={token}; Max-Age={SESSION_SECONDS}; {COOKIE}"] if token else None
+    cookies = [f"__Host-reader={token}; Max-Age={accounts.session_seconds(data)}; {COOKIE}"] if token else None
     response = respond(200, data, cookies)
     if token:
         response["headers"]["X-QuickRead-Session"] = accounts.hashed("view:" + token)

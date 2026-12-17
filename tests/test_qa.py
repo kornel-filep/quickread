@@ -1,4 +1,4 @@
-"""QA dashboard API (specs/016-qa-dashboard): sign-in reuse, run validation and guard, run views, history shaping."""
+"""QA dashboard API (specs/016-qa-dashboard): isolated sign-in, run validation and guard, run views, history shaping."""
 
 import json
 import os
@@ -124,6 +124,7 @@ class FakeAthena:
 
 @pytest.fixture
 def qa_env(aws, monkeypatch):
+    monkeypatch.setattr(app, "_secret", None)
     monkeypatch.setenv("QA_MODELS", json.dumps(MODELS))
     monkeypatch.setenv("QA_JUDGES", json.dumps(JUDGES))
     monkeypatch.setenv("PROJECT", "quickread-qa-evals")
@@ -530,3 +531,14 @@ def test_learning_report_reads_only_the_latest_snapshot(cookie, monkeypatch):
     assert body(req("GET", "/api/learning", cookie=cookie)) == {}
     boto3.client("s3").put_object(Bucket="qa-runs", Key="ledger/learning/aggregate.json", Body=b'{"shadow":14}')
     assert body(req("GET", "/api/learning", cookie=cookie)) == {"shadow": 14}
+
+
+def test_qa_and_reader_credentials_are_independent(qa_env, cookie, pool):
+    from test_accounts import cookie as reader_cookie, login, request
+
+    assert not hasattr(app.web, "login")
+    assert request("me", session="session=" + cookie)["statusCode"] == 401
+    assert request("me", session="__Host-reader=" + cookie)["statusCode"] == 401
+    reader = reader_cookie(login()).split("=", 1)[1]
+    assert req("GET", "/api/config", cookie=reader)["statusCode"] == 401
+    assert req("GET", "/api/config", cookie=cookie)["statusCode"] == 200

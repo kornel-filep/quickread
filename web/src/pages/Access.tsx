@@ -1,11 +1,12 @@
 import { ArrowRight, Copy } from "lucide-react"
-import { QRCodeSVG } from "qrcode.react"
-import { useState, type FormEvent } from "react"
+import { lazy, Suspense, useState, type FormEvent } from "react"
 
 import { api, type Reader } from "@/api"
 import { Field, Otp, Password, Step, Submit } from "@/components/forms"
 import { Button } from "@/components/ui/button"
 import { useText, type Language } from "@/lib/language"
+
+const QRCodeSVG = lazy(() => import("qrcode.react").then((module) => ({ default: module.QRCodeSVG })))
 
 type Enrollment = { step: "enroll"; email: string; secret: string; flow: string }
 export type SecurityResult = Reader & { codes?: string[] }
@@ -79,13 +80,15 @@ export function Authenticator({
         "Olvasd be a kódot az Apple Jelszavak, a Google Authenticator vagy az 1Password alkalmazással. Ezen az eszközön a beállítási kulcsot is használhatod."
       )}
     >
-      <QRCodeSVG
-        value={uri}
-        size={188}
-        marginSize={4}
-        className="mx-auto rounded-lg"
-        title={t("Authenticator QR code", "Hitelesítő QR-kód")}
-      />
+      <Suspense fallback={<div className="h-[188px]" />}>
+        <QRCodeSVG
+          value={uri}
+          size={188}
+          marginSize={4}
+          className="mx-auto rounded-lg"
+          title={t("Authenticator QR code", "Hitelesítő QR-kód")}
+        />
+      </Suspense>
       <div className="text-center text-sm">
         {t("Setup key", "Beállítási kulcs")}
         <code className="mt-1 block break-all select-all">{result.secret}</code>
@@ -96,12 +99,13 @@ export function Authenticator({
           e.preventDefault()
           setBusy(true)
           try {
+            setError("")
             setResult(await api<SecurityResult>("mfa", { flow: result.flow, otp: new FormData(e.currentTarget).get("otp") }))
           } catch {
             setError(
               t(
-                "Verification failed. Start setup again for a new key.",
-                "Sikertelen ellenőrzés. Kezdd újra a beállítást egy új kulccsal."
+                "Check the code and try again. After five minutes, restart setup for a new key.",
+                "Ellenőrizd a kódot, majd próbáld újra. Öt perc után kezdd újra a beállítást egy új kulccsal."
               )
             )
           } finally {
@@ -110,7 +114,8 @@ export function Authenticator({
         }}
       >
         <Otp />
-        {error ? <p role="alert">{error}</p> : <Submit busy={busy}>{t("Verify", "Ellenőrzés")}</Submit>}
+        {error && <p role="alert">{error}</p>}
+        <Submit busy={busy}>{t("Verify", "Ellenőrzés")}</Submit>
         <Button type="button" variant="ghost" onClick={cancel}>
           {t("Back", "Vissza")}
         </Button>
@@ -202,7 +207,10 @@ export default function Access({ done, language }: { done: (account: Reader) => 
           ? { email: identity.email, password: fields.newPassword }
           : { email: fields.email, password: fields.password }
       if (register) change("login")
-      const result = await api<Reader | Enrollment | { step: "mfa" | "recovery" }>("login", { ...auth, ...(challenge ? fields : {}) })
+      const result = await api<Reader | Enrollment | { step: "mfa" | "recovery" }>("login", {
+        ...auth,
+        ...(challenge ? fields : {}),
+      })
       if (!("step" in result)) return done(result)
       if (result.step === "enroll") {
         setSetup(result)

@@ -1,7 +1,7 @@
 import { LogOut, Menu, Settings as Cog, Shield, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 
-import { api, clearView, SignedOut, SignedOutContext, type Reader } from "@/api"
+import { api, clearView, notifySessionChange, SignedOut, SignedOutContext, type Reader } from "@/api"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
 import { TabsBtn, TabsProvider } from "@/components/ui/tab"
@@ -42,16 +42,9 @@ export default function App() {
     clearView()
     setReader(null)
   }, [])
-  const notify = () => {
-    try {
-      localStorage.setItem("session-change", crypto.randomUUID())
-    } catch {
-      /* Storage may be disabled. */
-    }
-  }
   const signedOut = useCallback(() => {
     clear()
-    notify()
+    notifySessionChange()
   }, [clear])
   useEffect(() => {
     document.documentElement.lang = locale
@@ -117,7 +110,7 @@ export default function App() {
             <Access
               language={locale}
               done={(account) => {
-                notify()
+                notifySessionChange()
                 setReader(account)
                 if (path === "/login") navigate("/")
               }}

@@ -162,7 +162,9 @@ test("unsubscribe requires a confirmation for the signed-in reader", async () =>
 
 test("a stale request cannot restore the previous session or its data", async () => {
   let resolveOld!: (value: Response) => void
-  const old = new Promise<Response>((resolve) => { resolveOld = resolve })
+  const old = new Promise<Response>((resolve) => {
+    resolveOld = resolve
+  })
   const fetch = vi
     .fn()
     .mockReturnValueOnce(old)
@@ -178,17 +180,51 @@ test("a stale request cannot restore the previous session or its data", async ()
   expect(fetch.mock.calls.at(-1)![1]).toMatchObject({ cache: "no-store", headers: { "X-QuickRead-Session": "new" } })
 })
 
-test("interrupted recovery restarts with a remaining code and requires a new authenticator",async()=>{
-  const calls=mockApi({"GET me":{status:401},"POST login":(init)=>{
-    const data=JSON.parse(String(init?.body))
-    return {body:data.recovery ? {step:"enroll",flow:"new",secret:"NEWTOTP",email:reader.email} : {step:"recovery"}}
-  }})
-  render(<App/>)
-  await fill("Email",reader.email)
-  await fill("Password","sample")
+test("interrupted recovery restarts with a remaining code and requires a new authenticator", async () => {
+  const calls = mockApi({
+    "GET me": { status: 401 },
+    "POST mfa": (init) =>
+      JSON.parse(String(init?.body)).otp === "888888"
+        ? { body: { ...reader, mfa: true, codes: ["save-this-code"] } }
+        : { status: 401 },
+    "POST login": (init) => {
+      const data = JSON.parse(String(init?.body))
+      return {
+        body: data.recovery ? { step: "enroll", flow: "new", secret: "NEWTOTP", email: reader.email } : { step: "recovery" },
+      }
+    },
+  })
+  render(<App />)
+  await fill("Email", reader.email)
+  await fill("Password", "sample")
   await click("Sign in")
-  await fill("Recovery code","remaining")
+  await fill("Recovery code", "remaining")
   await click("Verify")
   expect(await screen.findByText("NEWTOTP")).toBeInTheDocument()
-  expect(calls.map(c=>c.route)).toEqual(["GET me","POST login","POST login"])
+  expect(calls.map((c) => c.route)).toEqual(["GET me", "POST login", "POST login"])
+  expect(await screen.findByTitle("Authenticator QR code")).toBeInTheDocument()
+  await fill("Authenticator code", "123456")
+  await click("Verify")
+  expect(await screen.findByRole("alert")).toHaveTextContent("try again")
+  await userEvent.clear(screen.getByLabelText("Authenticator code"))
+  await fill("Authenticator code", "888888")
+  await click("Verify")
+  expect(await screen.findByText("save-this-code")).toBeInTheDocument()
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+})
+
+test("replacing a sign-in token clears other tabs without sharing the token", async () => {
+  localStorage.removeItem("session-change")
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(reader, { headers: { "X-QuickRead-Session": "active" } }))
+      .mockResolvedValueOnce(Response.json(reader, { headers: { "X-QuickRead-Session": "updated" } }))
+  )
+  await api("me")
+  expect(localStorage.getItem("session-change")).toBeNull()
+  await api("security", {})
+  expect(localStorage.getItem("session-change")).toBeTruthy()
+  expect(localStorage.getItem("session-change")).not.toContain("updated")
 })

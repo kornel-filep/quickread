@@ -65,7 +65,7 @@ def test_posts_must_be_json_objects(aws):
 
 def test_tampered_and_expired_cookies(cookie, monkeypatch):
     assert req("GET", "/api/digests", cookie="b" * 64)["statusCode"] == 401
-    assert req("GET", "/api/digests", cookie=web.new_session())["statusCode"] == 401
+    assert req("GET", "/api/digests", cookie=f"9999999999.{'a' * 32}.{'b' * 64}")["statusCode"] == 401
     assert req("GET", "/api/digests", cookie=cookie)["statusCode"] == 200
     monkeypatch.setattr(accounts, "now", lambda: 9999999999)
     assert req("GET", "/api/digests", cookie=cookie)["statusCode"] == 401

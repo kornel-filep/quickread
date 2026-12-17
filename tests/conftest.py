@@ -143,9 +143,6 @@ def aws(monkeypatch, fake_memory):
         boto3.client("secretsmanager").create_secret(
             Name="quickread/web", SecretString=json.dumps({"password": "correct horse battery staple", "cookie_key": "k" * 32})
         )
-        import quickread.web
-
-        quickread.web._secret = None
         yield
 
 

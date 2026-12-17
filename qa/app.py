@@ -1,13 +1,15 @@
 """QuickRead QA dashboard (specs/016-qa-dashboard/contracts/qa-api.md): a separate app at quickread-qa.<domain>.
 
-History from the quality ledger (Athena), on-demand eval runs (CodeBuild builds of the deployed commit). Sign-in,
-sessions, JSON responses and static files are the web view's own (quickread/web.py), with this app's secret.
+History from the quality ledger (Athena), on-demand eval runs (CodeBuild builds of the deployed commit). Only QA uses
+this password and cookie key. The reader and QA share JSON responses and the static file server.
 """
 
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -84,6 +86,42 @@ WHERE dt BETWEEN ? AND ? AND ((suite = 'live_judge' AND subject = 'daily') OR (s
 GROUP BY 1, 2
 ORDER BY 1
 """  # element_at: null for a run recorded before specs/022, where a map subscript would fail the query
+
+
+SESSION_SECONDS = 7 * 86400
+_secret = None
+
+
+def secret():
+    global _secret
+    if _secret is None:
+        raw = boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["WEB_SECRET_ID"])["SecretString"]
+        _secret = json.loads(raw)
+    return _secret
+
+
+def _sign(value):
+    return hmac.new(secret()["cookie_key"].encode(), value.encode(), hashlib.sha256).hexdigest()
+
+
+def new_session(now=None):
+    value = f"{int(now or time.time()) + SESSION_SECONDS}.{secrets.token_hex(16)}"
+    return f"{value}.{_sign(value)}"
+
+
+def session_id(cookie, now=None):
+    """The session id if the cookie is valid and unexpired, else None."""
+    m = re.fullmatch(r"(\d+)\.([0-9a-f]{32})\.([0-9a-f]{64})", cookie or "")
+    if not m or not hmac.compare_digest(_sign(f"{m[1]}.{m[2]}"), m[3]) or int(m[1]) < (now or time.time()):
+        return None
+    return m[2]
+
+
+def login(data):
+    password = data.get("password")
+    if isinstance(password, str) and hmac.compare_digest(password.encode(), secret()["password"].encode()):
+        return web.respond(204, cookies=[f"session={new_session()}; Max-Age={SESSION_SECONDS}; {web.COOKIE}"])
+    return web.respond(401, {"error": "Wrong password."})
 
 
 def allowed(name):
@@ -365,8 +403,8 @@ def handler(event, context=None):
     if error:
         return error
     if path == "/api/login" and method == "POST":
-        return web.login(data)
+        return login(data)
     cookies = dict(c.split("=", 1) for c in event.get("cookies", []) if "=" in c)
-    if not web.session_id(cookies.get("session")):
+    if not session_id(cookies.get("session")):
         return web.respond(401, {"error": "sign in"})
     return api(method, path, data, event.get("queryStringParameters") or {})

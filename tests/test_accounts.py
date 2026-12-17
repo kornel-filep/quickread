@@ -320,3 +320,50 @@ def test_bad_password_inputs_are_rejected_without_internal_errors(pool):
     for invalid in ("a@..example.com", "a.@example.com", ".a@example.com", "a@-abc.example"):
         assert request("forgot", {"email": invalid})["statusCode"] == 400
     assert request("me", session="session=legacy")["statusCode"] == 401
+
+
+def test_mfa_session_expires_after_one_hour_idle_or_one_day(admin, monkeypatch):
+    start = accounts.now()
+    for seconds in range(3000, 86400, 3000):
+        monkeypatch.setattr(accounts, "now", lambda n=seconds: start + n)
+        assert request("me", session=admin)["statusCode"] == 200
+    monkeypatch.setattr(accounts, "now", lambda: start + 86401)
+    assert request("me", session=admin)["statusCode"] == 401
+    fresh = cookie(login("owner@example.com", otp="123456"))
+    monkeypatch.setattr(accounts, "now", lambda: start + 90002)
+    assert request("me", session=fresh)["statusCode"] == 401
+
+
+def test_recovery_setup_survives_a_mistyped_totp_and_is_single_use(pool):
+    reader = cookie(login())
+    setup = body(request("security", {"action": "enroll", "password": PASSWORD}, reader))
+    challenge = {"flow": setup["flow"], "otp": "888888"}
+    assert request("mfa", {**challenge, "otp": "000000"})["statusCode"] == 401
+    enrolled = request("mfa", challenge)
+    assert cookie(enrolled)
+    assert request("mfa", challenge)["statusCode"] == 401
+    replacement = body(login(recovery=body(enrolled)["codes"][0]))
+    assert request("mfa", {"flow": replacement["flow"], "otp": "000000"})["statusCode"] == 401
+    assert cookie(request("mfa", {"flow": replacement["flow"], "otp": "888888"}))
+
+
+def test_interrupted_password_reset_blocks_old_password_until_retry(pool, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    signed = cookie(login())
+    data = {"email": "alice@example.com", "newPassword": "Clearest glass above the clouds 71"}
+    request("forgot", {"email": data["email"]})
+
+    def interrupt(**args):
+        assert login()["statusCode"] == 401
+        raise ClientError({"Error": {"Code": "InternalErrorException"}}, "AdminSetUserPassword")
+
+    with monkeypatch.context() as m:
+        m.setattr(pool, "admin_set_user_password", interrupt)
+        assert request("forgot", {**data, "proof": last_code()})["statusCode"] == 503
+    assert request("me", session=signed)["statusCode"] == 401
+    assert login()["statusCode"] == 401
+    request("forgot", {"email": data["email"]})
+    assert request("forgot", {**data, "proof": last_code()})["statusCode"] == 200
+    assert cookie(login(password=data["newPassword"]))
+    assert login()["statusCode"] == 401

@@ -27,6 +27,14 @@ export class SignedOut extends Error {}
 // A stale tab must never apply a change with a different browser session.
 let view = ""
 let generation = 0
+export function notifySessionChange() {
+  try {
+    localStorage.setItem("session-change", crypto.randomUUID())
+  } catch {
+    // When storage is disabled the server still rejects stale tabs.
+  }
+}
+
 export function clearView() {
   generation++
   view = ""
@@ -49,7 +57,10 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   if (res.status === 401 && !["login", "security", "forgot", "mfa", "register"].includes(path)) throw new SignedOut()
   if (res.ok && res.headers.has("X-QuickRead-Session")) {
     const next = res.headers.get("X-QuickRead-Session")!
-    if (view !== next) generation++
+    if (view !== next) {
+      if (view) notifySessionChange()
+      generation++
+    }
     view = next
   }
   if (!res.ok) throw new Error(errorText(data?.error ?? `Request failed (${res.status})`))

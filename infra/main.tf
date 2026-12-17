@@ -301,10 +301,10 @@ locals {
   private_keys = ["TOPIC#*", "HISTORY#*", "DIGEST#*", "FEEDBACK#*", "FOLLOW#*", "LEARNING#*", "RANKING#*", "BLIND#*"]
   db_grants = {
     web = {
-      GetItem            = concat(local.private_keys, ["CALIBRATION#*", "ACCOUNT", "SESSION", "EMAIL", "INVITE", "VERIFY", "USAGE", "CONTROL"])
+      GetItem            = concat(local.private_keys, ["CALIBRATION#*", "ACCOUNT", "SESSION", "EMAIL", "INVITE", "VERIFY", "USAGE", "CONTROL", "MFA"])
       Query              = concat(local.private_keys, ["ACCOUNT", "INVITE"])
       PutItem            = ["TOPIC#*", "HISTORY#*", "FEEDBACK#*", "FOLLOW#*", "LEARNING#*", "BLIND#*", "CALIBRATION#*", "ACCOUNT", "EMAIL", "MFA", "SESSION", "CHAT", "VERIFY", "INVITE", "PROVISION"]
-      UpdateItem         = ["INVITE", "LIMIT", "USAGE", "ACCOUNT"]
+      UpdateItem         = ["INVITE", "LIMIT", "USAGE", "ACCOUNT", "SESSION"]
       DeleteItem         = ["CALIBRATION#*", "FEEDBACK#*", "EMAIL", "SESSION", "MFA", "PROVISION", "VERIFY"]
       ConditionCheckItem = ["CONTROL"]
     }

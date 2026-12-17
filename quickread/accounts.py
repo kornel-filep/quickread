@@ -17,7 +17,7 @@ from botocore.exceptions import ClientError
 
 from quickread.topics import table
 
-SESSION_SECONDS = 7 * 86400
+MFA_IDLE = 3600
 PUBLIC = ("name", "email", "ui", "language", "sources", "mail", "podcast", "consent", "ready", "mfa", "admin")
 
 
@@ -135,15 +135,21 @@ def throttle(key, maximum, seconds=600):
         raise
 
 
+def session_seconds(account):
+    return 86400 if account["mfa"] else 7 * 86400
+
+
 def session(account):
     token = secrets.token_hex(32)
+    started = now()
     table().put_item(
         Item={
             "pk": "SESSION",
             "sk": hashed(token),
             "reader": account["sk"],
             "epoch": account["epoch"],
-            "ttl": now() + SESSION_SECONDS,
+            "ttl": started + session_seconds(account),
+            **({"idle": started + MFA_IDLE} if account["mfa"] else {}),
             "chat": secrets.token_hex(16),
         }
     )
@@ -154,11 +160,31 @@ def authenticate(token):
     if not re.fullmatch("[a-f0-9]{64}", token):
         raise Refused()
     item = get("SESSION", hashed(token))
-    if item.get("ttl", 0) <= now():
+    at = now()
+    if item.get("ttl", 0) <= at:
         raise Refused()
     account = get("ACCOUNT", item["reader"])
-    if account.get("status") != "active" or account["epoch"] != item["epoch"] or (account["admin"] and not account["mfa"]):
+    if (
+        account.get("status") != "active"
+        or account.get("changing")
+        or account["epoch"] != item["epoch"]
+        or (account["admin"] and not account["mfa"])
+    ):
         raise Refused()
+    if account["mfa"]:
+        if item.get("idle", 0) <= at:
+            raise Refused()
+        if item["idle"] < at + MFA_IDLE:
+            db = table()
+            try:
+                db.update_item(
+                    Key={"pk": "SESSION", "sk": item["sk"]},
+                    UpdateExpression="SET idle = :end",
+                    ConditionExpression="idle > :now",
+                    ExpressionAttributeValues={":end": at + MFA_IDLE, ":now": at},
+                )
+            except db.meta.client.exceptions.ConditionalCheckFailedException as exc:
+                raise Refused() from exc
     return account, item["chat"]
 
 
@@ -221,7 +247,7 @@ def login(data):
     if not isinstance(email, str):
         raise Refused()
     email = email.strip().lower()
-    if not (account := by_email(email)):
+    if not (account := by_email(email)) or account.get("changing"):
         throttle("password:" + email, 12)
         raise Refused()
     recovery = data.get("recovery")
@@ -299,7 +325,7 @@ def strong_password(value, email):
         }
         or not word
         or word == word[:1] * len(word)
-        or any(word == (base * 43)[: len(word)] for base in common)
+        or any(word == (base * len(word))[: len(word)] for base in common)
         or re.fullmatch(r"(password|quickread|qwertyuiop|jelsz[oó]|administrator|letmein|welcome)[0-9!@#$%&.*_-]*", word)
     ):
         raise Refused(400, "This password is too common. Choose an unrelated passphrase or use a password manager.")
@@ -498,9 +524,9 @@ def enroll(account, access):
     return {"step": "enroll", "secret": secret, "flow": token, "email": account["email"]}
 
 
-def issue_codes(account):
+def issue_codes(account, *ops):
     codes = [secrets.token_hex(16) for _ in range(8)]
-    updated = save(account, revoke=True, mfa=True, recovering=False, enrollment="", codes=[hashed(c) for c in codes])
+    updated = save(account, *ops, revoke=True, mfa=True, recovering=False, enrollment="", codes=[hashed(c) for c in codes])
     return {**public(updated), "codes": codes}, session(updated)
 
 
@@ -509,17 +535,18 @@ def verify_factor(data):
     if not isinstance(token, str) or not isinstance(code, str) or not re.fullmatch("[0-9]{6}", code):
         raise Refused()
     key = {"pk": "MFA", "sk": hashed(token)}
-    flow = table().delete_item(Key=key, ReturnValues="ALL_OLD").get("Attributes", {})
+    flow = get(**key)
     if flow.get("ttl", 0) <= now():
         raise Refused()
     account = get("ACCOUNT", flow["reader"])
     if account.get("status") != "active" or account.get("enrollment") != key["sk"] or account["epoch"] != flow["epoch"]:
         raise Refused()
+    throttle("mfa:" + key["sk"], 6)
     result = cognito().verify_software_token(AccessToken=flow["access"], UserCode=code)
     if result["Status"] != "SUCCESS":
         raise Refused()
     set_factor(account, True)
-    return issue_codes(account)
+    return issue_codes(account, ("Delete", {"Key": key, "ConditionExpression": "attribute_exists(pk)"}))
 
 
 def security(account, data):
@@ -575,14 +602,14 @@ def security(account, data):
 
 def change_password(account, data, *ops):
     value = strong_password(data.get("newPassword"), account["email"])
-    account = save(account, *ops, revoke=True)
+    # Block old-password sign-ins until the provider confirms the write. A fresh email reset can retry.
+    account = save(account, *ops, revoke=True, changing=True)
     cognito().admin_set_user_password(**user(account["sk"]), Password=provider_password(value), Permanent=True)
-    # Invalidate sessions started between code consumption and the Cognito write.
     table().update_item(
         Key={"pk": "ACCOUNT", "sk": account["sk"]},
-        UpdateExpression="ADD epoch :one, revision :one",
-        ConditionExpression="attribute_exists(pk)",
-        ExpressionAttributeValues={":one": 1},
+        UpdateExpression="REMOVE changing ADD revision :one",
+        ConditionExpression="epoch = :epoch",
+        ExpressionAttributeValues={":one": 1, ":epoch": account["epoch"]},
     )
 
 
