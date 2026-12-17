@@ -180,7 +180,8 @@ under 1 USD a run and publish to CloudWatch `QuickRead/Evals`.
 
 ## Eval gate on pull requests (specs/014-eval-gate-redteam, specs/017-pr-agent-stacks)
 
-The `eval-gate` job (`.github/workflows/pr-agent.yml`) runs for every non-draft pull request that touches `quickread/`,
+To run the gate on a draft from this repository, put `<!-- run-eval-gate -->` in the description before you open it or push a commit. Keep the draft open until the job removes its stack.
+The `eval-gate` job (`.github/workflows/pr-agent.yml`) runs for these drafts and every ready pull request that touches `quickread/`,
 `evals/`, `main.py`, `pyproject.toml`, `uv.lock`, a workflow, `infra/modules/`, `infra/pr/` or the build and stack
 scripts. It deploys that pull request's agents as their own stack (`infra/pr`, the same `infra/modules/agents` module
 production uses), runs the golden set and the prompt-injection red team against the deployed runtime

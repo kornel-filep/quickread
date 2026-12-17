@@ -1,4 +1,4 @@
-# Pull-request agent stacks (specs/017-pr-agent-stacks/contracts/pr-stack.md): each ready pull request that can change
+# Pull-request agent stacks (specs/017-pr-agent-stacks/contracts/pr-stack.md): each eligible pull request that can change
 # the AI deploys the agents into AWS as its own stack, the golden set and red team run against that deployed agent, the
 # regression gate (specs/014-eval-gate-redteam) decides, and the stack is destroyed in the same run, whatever happened.
 # A pull request can edit this file, so the AWS role (infra/ci, github-evals-quickread) is the boundary, not this file.
@@ -19,10 +19,12 @@ concurrency:
 env:
   PR: ${{ github.event.pull_request.number }}
 jobs:
-  # Required before merging (CLAUDE.md). Skipped (and passing) for drafts and until AWS_EVALS_ROLE_ARN is set; its steps
-  # are skipped for pull requests that cannot change what the agents do.
+  # Required before merge (AGENTS.md). A same-repository draft can ask for an early run in its description.
   eval-gate:
-    if: github.event_name == 'pull_request' && github.event.action != 'closed' && !github.event.pull_request.draft && vars.AWS_EVALS_ROLE_ARN != ''
+    if: >-
+      github.event_name == 'pull_request' && github.event.action != 'closed' && vars.AWS_EVALS_ROLE_ARN != '' &&
+      (!github.event.pull_request.draft ||
+       (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.body, '<!-- run-eval-gate -->')))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
