@@ -38,6 +38,7 @@ run "plan" {
   }
   assert {
     condition = (alltrue([for a in flatten([for s in jsondecode(aws_iam_policy.pr_boundary.policy).Statement : flatten([s.Action])]) : !startswith(a, "cognito-idp:") && !startswith(a, "secretsmanager:")])
+      && one([for s in jsondecode(aws_iam_policy.pr_boundary.policy).Statement : s if s.Sid == "Catalogue"]).Condition.Null["dynamodb:LeadingKeys"] == "false"
     && toset(one([for s in jsondecode(aws_iam_policy.pr_boundary.policy).Statement : s if s.Sid == "Catalogue"]).Condition["ForAllValues:StringLike"]["dynamodb:LeadingKeys"]) == toset(["TOPIC#*", "HISTORY#*", "FEEDBACK#*", "LEARNING#*", "CHAT"]))
     error_message = "PR runtimes may only use scoped test data and cannot access identities or secrets."
   }

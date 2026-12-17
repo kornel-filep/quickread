@@ -296,7 +296,7 @@ locals {
   }
   snapshot       = "${aws_s3_bucket.audio.arn}/feeds/current.json.gz"
   media          = [for folder in ["audio", "images"] : "${aws_s3_bucket.audio.arn}/${folder}/????????????????????????????????/*"]
-  ledger_writers = ["daily", "web", "judge"]
+  ledger_writers = ["daily", "judge"]
   # Only scoped keys are accessible. The legacy partitions stay offline for rollback.
   private_keys = ["TOPIC#*", "HISTORY#*", "DIGEST#*", "FEEDBACK#*", "FOLLOW#*", "LEARNING#*", "RANKING#*", "BLIND#*"]
   db_grants = {
@@ -449,8 +449,11 @@ data "aws_iam_policy_document" "fn" {
   dynamic "statement" {
     for_each = contains(local.ledger_writers, each.key) ? [1] : []
     content {
-      actions   = ["s3:PutObject"]
-      resources = concat(["${aws_s3_bucket.ledger.arn}/ledger/suite=*"], each.key == "judge" ? ["${aws_s3_bucket.ledger.arn}/ledger/learning/aggregate.json"] : [])
+      actions = ["s3:PutObject"]
+      resources = concat(
+        [for suite in(each.key == "judge" ? ["live_judge", "judge_agreement"] : ["digest_check", "podcast_check", "run"]) : "${aws_s3_bucket.ledger.arn}/ledger/suite=${suite}/*"],
+        each.key == "judge" ? ["${aws_s3_bucket.ledger.arn}/ledger/learning/aggregate.json"] : []
+      )
     }
   }
   statement {
@@ -462,6 +465,11 @@ data "aws_iam_policy_document" "fn" {
     content {
       actions   = ["dynamodb:${statement.key}"]
       resources = [aws_dynamodb_table.main.arn]
+      condition {
+        test     = "Null"
+        variable = "dynamodb:LeadingKeys"
+        values   = ["false"]
+      }
       condition {
         test     = "ForAllValues:StringLike"
         variable = "dynamodb:LeadingKeys"

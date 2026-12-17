@@ -87,7 +87,7 @@ run "plan" {
   }
   assert {
     condition = alltrue([for name, f in aws_lambda_function.fn :
-      try(f.environment[0].variables.LEDGER_BUCKET == aws_s3_bucket.ledger.id, false) == contains(["web", "daily", "judge"], name)
+      try(f.environment[0].variables.LEDGER_BUCKET == aws_s3_bucket.ledger.id, false) == contains(["daily", "judge"], name)
       && f.environment[0].variables.GIT_SHA == var.git_sha
       && f.environment[0].variables.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT == "false"
       && !contains(keys(f.environment[0].variables), "WEB_SECRET_ID")
@@ -178,15 +178,16 @@ run "plan" {
   }
   assert {
     condition = alltrue([for f in data.aws_iam_policy_document.fn : alltrue([for st in f.statement :
-      one(st.condition).variable == "dynamodb:LeadingKeys" && one(st.condition).test == "ForAllValues:StringLike"
-      && length(setintersection(toset(one(st.condition).values), toset(["*", "DIGEST", "TOPIC", "HISTORY", "FEEDBACK", "SEEN"]))) == 0
+      alltrue([for c in st.condition : c.variable == "dynamodb:LeadingKeys"])
+      && one([for c in st.condition : c.values if c.test == "Null"]) == tolist(["false"])
+      && length(setintersection(toset(one([for c in st.condition : c.values if c.test == "ForAllValues:StringLike"])), toset(["*", "DIGEST", "TOPIC", "HISTORY", "FEEDBACK", "SEEN"]))) == 0
       if anytrue([for action in st.actions : startswith(action, "dynamodb:") && action != "dynamodb:DescribeTable"])
     ])])
     error_message = "Limit each function to specific partition keys. Keep the legacy catalogue inaccessible."
   }
   assert {
     condition = alltrue([for st in data.aws_iam_policy_document.fn["web"].statement :
-      !contains(one(st.condition).values, "DIGEST#*") && !contains(one(st.condition).values, "CONTROL")
+      alltrue([for c in st.condition : !contains(c.values, "DIGEST#*") && !contains(c.values, "CONTROL")])
       if length(setintersection(toset(st.actions), toset(["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]))) > 0
       ]) && alltrue([for st in data.aws_iam_policy_document.fn["judge"].statement :
       !anytrue([for a in st.actions : contains(["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:Scan"], a)])

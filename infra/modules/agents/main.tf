@@ -131,6 +131,11 @@ data "aws_iam_policy_document" "agent" {
     actions   = ["dynamodb:Query", "dynamodb:GetItem"]
     resources = [var.table.arn]
     condition {
+      test     = "Null"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["false"]
+    }
+    condition {
       test     = "ForAllValues:StringLike"
       variable = "dynamodb:LeadingKeys"
       values   = ["TOPIC#*", "HISTORY#*", "LEARNING#*", "FEEDBACK#*"]
@@ -139,6 +144,11 @@ data "aws_iam_policy_document" "agent" {
   statement {
     actions   = ["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
     resources = [var.table.arn]
+    condition {
+      test     = "Null"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["false"]
+    }
     condition {
       test     = "ForAllValues:StringLike"
       variable = "dynamodb:LeadingKeys"
@@ -149,6 +159,11 @@ data "aws_iam_policy_document" "agent" {
     # The runtime can consume a signed-in chat grant. It cannot issue one.
     actions   = ["dynamodb:DeleteItem"]
     resources = [var.table.arn]
+    condition {
+      test     = "Null"
+      variable = "dynamodb:LeadingKeys"
+      values   = ["false"]
+    }
     condition {
       test     = "ForAllValues:StringEquals"
       variable = "dynamodb:LeadingKeys"

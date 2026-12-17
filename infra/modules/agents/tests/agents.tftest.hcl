@@ -33,9 +33,11 @@ run "production" {
   command = plan
   assert {
     condition = alltrue([for st in data.aws_iam_policy_document.agent.statement :
-      one(st.condition).variable == "dynamodb:LeadingKeys" &&
-      length(setsubtract(toset(one(st.condition).values), toset(["TOPIC#*", "HISTORY#*", "LEARNING#*", "FEEDBACK#*", "CHAT"]))) == 0 &&
-      (!contains(one(st.condition).values, "CHAT") || st.actions == toset(["dynamodb:DeleteItem"]))
+      alltrue([for c in st.condition : c.variable == "dynamodb:LeadingKeys"]) &&
+      one([for c in st.condition : c.values if c.test == "Null"]) == tolist(["false"]) &&
+      alltrue([for c in st.condition :
+        length(setsubtract(toset(c.values), toset(["TOPIC#*", "HISTORY#*", "LEARNING#*", "FEEDBACK#*", "CHAT"]))) == 0 &&
+      (!contains(c.values, "CHAT") || st.actions == toset(["dynamodb:DeleteItem"])) if startswith(c.test, "ForAllValues:")])
     if anytrue([for a in st.actions : startswith(a, "dynamodb:")])])
     error_message = "The agent cannot access accounts or create chat grants."
   }

@@ -408,7 +408,7 @@ resource "aws_iam_policy" "pr_boundary" {
       { Sid = "GuardrailProfile", Effect = "Allow", Action = "bedrock:ApplyGuardrail", Resource = local.guardrail_region },
       {
         Sid       = "Catalogue", Effect = "Allow", Resource = format(local.arn, "dynamodb", "table/quickread-pr-*")
-        Condition = { "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["TOPIC#*", "HISTORY#*", "FEEDBACK#*", "LEARNING#*", "CHAT"] } }
+        Condition = { "Null" = { "dynamodb:LeadingKeys" = "false" }, "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["TOPIC#*", "HISTORY#*", "FEEDBACK#*", "LEARNING#*", "CHAT"] } }
         Action    = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
       },
       { Sid = "StoryMemory", Effect = "Allow", Action = ["s3vectors:QueryVectors", "s3vectors:GetVectors"], Resource = format(local.arn, "s3vectors", "bucket/quickread-pr-*/index/*") },
