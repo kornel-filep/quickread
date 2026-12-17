@@ -3,9 +3,11 @@
 import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 
+import { useText } from "@/lib/language"
 import { cn } from "@/lib/utils"
 
 export function PasswordInput({ className, ...props }: Omit<React.ComponentProps<"input">, "type">) {
+  const t = useText()
   const [isVisible, setIsVisible] = useState(false)
 
   return (
@@ -20,7 +22,7 @@ export function PasswordInput({ className, ...props }: Omit<React.ComponentProps
       />
       <button
         type="button"
-        aria-label={isVisible ? "Hide password" : "Show password"}
+        aria-label={isVisible ? t("Hide password", "Jelszó elrejtése") : t("Show password", "Jelszó mutatása")}
         className="absolute inset-y-0 right-0 flex w-11 cursor-pointer items-center justify-center text-muted-foreground"
         onClick={() => setIsVisible((prev) => !prev)}
       >

@@ -162,7 +162,7 @@ def test_chat_runtime_failure_is_a_reply(cookie, monkeypatch):
     monkeypatch.setattr(web.agents, "invoke_runtime", boom)
     assert "unavailable" in body(req("POST", "/api/chat", {"message": "hi"}, cookie=cookie))["reply"]
     monkeypatch.setattr(web.agents, "invoke_runtime", lambda p, s: {"error": "boom"})
-    assert body(req("POST", "/api/chat", {"message": "hi"}, cookie=cookie))["reply"] == "Sorry, that failed: boom"
+    assert body(req("POST", "/api/chat", {"message": "hi"}, cookie=cookie))["reply"] == "Sorry, the assistant is unavailable."
 
 
 def test_logout_clears_cookie(cookie):

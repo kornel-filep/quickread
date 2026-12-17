@@ -7,7 +7,7 @@ import { at, mockApi } from "@/test-utils"
 
 const sig = "a".repeat(32)
 
-test("an email rating link saves without sign-in and names the story", async () => {
+test("a signed-in email rating link saves and names the story", async () => {
   const calls = mockApi({ "POST rate": { body: { day: "2026-11-26", item: 2, rating: "up", title: "Story 3" } } })
   at(`/rate/2026-11-26/2/up/${sig}`)
   render(<App />)
@@ -33,5 +33,13 @@ test("a malformed rating path is not a rating page", async () => {
   at("/rate/2026-11-26/2/meh/xyz")
   render(<App />)
   expect(await screen.findByText("Not found.")).toBeInTheDocument()
+  expect(calls.some((c) => c.route === "POST rate")).toBe(false)
+})
+
+test("anonymous rating links require sign-in before any rating request", async () => {
+  const calls = mockApi({ "GET me": { status: 401 } })
+  at(`/rate/2026-11-26/2/up/${sig}`)
+  render(<App />)
+  expect(await screen.findByLabelText("Email")).toBeInTheDocument()
   expect(calls.some((c) => c.route === "POST rate")).toBe(false)
 })

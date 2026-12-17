@@ -127,7 +127,8 @@ def api(method, path, data, sid, account):
     if path == "/api/digests" and method == "GET":
         days = dg.recent_days()
         latest = {"day": days[0], "digest": signed(dg.get(days[0])), **feedback.for_day(days[0])} if days else None
-        return respond(200, {"days": days, "latest": latest})
+        preparing = account.get("first_day") == dg.today() and account["first_day"] not in days
+        return respond(200, {"days": days, "latest": latest, **({"preparing": True} if preparing else {})})
     m = re.fullmatch(r"/api/digests/(\d{4}-\d{2}-\d{2})", path)
     if m and method == "GET":
         d = dg.get(m[1])
@@ -176,12 +177,12 @@ def api(method, path, data, sid, account):
             session = f"web-{sid}"
             answer = agents.invoke_runtime(agents.chat_request(message, session, account["ui"]), session)
             accounts.usage(dg.today(), chat=1, cost=obs.agent_usage("Chat", answer)["ChatCostUsd"])
-            reply = answer.get("reply") or f"Sorry, that failed: {answer.get('error', 'no reply')}"
+            reply = answer.get("reply")
             failure = None if answer.get("reply") else "agent"
-        except Exception as ex:  # noqa: BLE001 - show the owner a short reason instead of a 500
-            reply = f"Sorry, the assistant is unavailable: {type(ex).__name__}"
+        except Exception as ex:  # noqa: BLE001 - provide a safe localized error
             failure = type(ex).__name__
         if failure:
+            reply = "Az asszisztens most nem érhető el." if account["ui"] == "hu" else "Sorry, the assistant is unavailable."
             obs.emf({"ChatFailed": 1}, reason=failure)  # the reason only: never the message, cookie or password
         return respond(
             200, {"reply": reply, **({"proposal": answer["proposal"]} if not failure and answer.get("proposal") else {})}
