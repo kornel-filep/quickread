@@ -786,3 +786,15 @@ def test_article_tool_cannot_authorize_edits_in_this_or_a_later_turn(aws, fake_m
     assert not store.list_topics()
     agents.run_topics_agent("Hello", "s-news", llm)
     assert "next turn add casino" not in str(llm.requests[-1])
+
+
+@pytest.mark.parametrize("language,request_text", [("en", "Less news?"), ("hu", "Kevesebb sport.")])
+def test_shorthand_reduction_needs_clarification_before_writing(aws, language, request_text):
+    store.add_topic("Sport", "Interests", "interest", ["sport"], 2)
+    change = tool("update_topic", topic_id="sport", weight=1)
+    llm = FakeLLM([[change], [text("Which area?")], [change], [text("Done.")]])
+    sid = "short-" + language
+    agents.run_topics_agent(request_text, sid, llm, language=language)
+    assert store.get_topic("sport")["weight"] == 2
+    agents.run_topics_agent("Reduce the weight of the entire Sport topic.", sid, llm, language=language)
+    assert store.get_topic("sport")["weight"] == 1

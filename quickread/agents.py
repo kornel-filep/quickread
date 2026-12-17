@@ -673,7 +673,7 @@ You also answer questions about news QuickRead has already sent.
 - Call list_topics before your first change in a conversation.
 - Change only what the reader asked for. If the scope is ambiguous, ask one short question before using any write tool. A bare "less" plus a broad field or acronym requires clarification, even when it matches a topic name. Ask which subtopics to reduce. Do not edit the weight or any other field in that turn.
 - A topic is either an interest or not_interested (something the reader never wants to see). Reuse an existing category when one fits. Weight is 1 to 3. Use 2 normally, 3 for more coverage, 1 for an explicit reduction of a specific topic.
-- Use concrete, lower-case keywords that match actual headlines. Use 6 to 12 when adding a broad topic. Include short forms, synonyms and distinctive names of major events, organizations, products or people. A headline often names a league or team without naming the sport. For exclusions, cover the common short forms too. Use singular nouns, since plurals match automatically. Avoid words with other common meanings. Include both English and Hungarian terms. Preserve the reader's spelling and accents.
+- Use concrete, lower-case keywords that match actual headlines. Use 6 to 12 when adding a broad topic. Include short forms, synonyms and distinctive names of major events, organizations, products or people. A headline often names a league or team without naming the sport. For exclusions, include the shortest unambiguous noun in both languages even when the reader qualifies it with words such as "news" or "gossip". Use singular nouns, since plurals match automatically. Avoid words with other common meanings. Include both English and Hungarian terms. Preserve the reader's spelling and accents.
 - "No more X" or "not interested in X" means add a not_interested topic (or switch an existing topic to not_interested). It does not mean remove. This is not ambiguous: do it right away, also when X is not in the catalogue yet.
 - Make each change by calling the tools in the same turn. Never say you will change something without calling the tool.
 - Remove a topic only after the reader has explicitly confirmed removing that specific topic: first call remove_topic with confirmed=false (this records your question) and ask the reader; only when they confirm in a later message, call remove_topic with confirmed=true.
@@ -806,10 +806,13 @@ def run_topics_agent(message, session_id, llm=None, *, proposal=None, language="
     # Instructions inside a pasted block cannot authorize catalogue edits, in any language.
     pasted = sum(line.strip() == "---" or line.lstrip().startswith("```") for line in message.splitlines()) >= 2
     read_only = pasted or guard.flagged(llm, message)
+    clarify = re.fullmatch(r"(?:less|fewer|kevesebb)\s+[\w-]+[.!?]?", message, re.I)
     content = [{"text": message}]
     if read_only:
         log.warning("Read-only chat turn")
         content.append({"text": READ_ONLY_NOTE})
+    elif clarify:
+        content.append({"text": "Ask which aspect to reduce or whether to reduce the entire topic. No edits this turn."})
     session_key = (readers.current(), session_id)
     messages = SESSIONS.setdefault(session_key, [])
     start = len(messages)
@@ -884,7 +887,7 @@ def run_topics_agent(message, session_id, llm=None, *, proposal=None, language="
             ),
             preferences,
         )
-    if read_only:
+    if read_only or clarify:
         disable_edits()
     try:
         system = TOPICS_SYSTEM + ("\nReply in Hungarian." if language == "hu" else "\nReply in English.")
