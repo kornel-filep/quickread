@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from botocore.exceptions import ClientError
@@ -465,6 +466,8 @@ def test_ungrounded_summary_is_sent_back(guardrail):
     msg = result_text(llm.requests[1]["messages"][-1]["content"][0])
     assert "item 0: summary is not supported by the article text (grounding score 0.31)" in msg
     assert "rewrite" in msg and "another relevant candidate" in msg
+    assert "candidate ID 0" in msg and "Rust 2.0" in msg
+    assert "Rust 2.0" not in str(out["attempts"])
     assert out["digest"]["items"][0]["summary"] == "Shipped." and out["ungrounded"] == 1
 
 
@@ -598,7 +601,8 @@ def test_podcast_segment_must_be_grounded(guardrail):
     good = {**bad, "segments": [good["segments"][0], bad["segments"][1]]}
     llm = FakeLLM([[tool("submit_podcast", **bad)], [tool("submit_podcast", **good)], [text("ok")]], ungrounded=["exploded"])
     out = agents.run_podcast_agent(P_ITEMS, TOPICS, llm)
-    assert "segment 0: not supported by the article" in result_text(llm.requests[1]["messages"][-1]["content"][0])
+    retry = result_text(llm.requests[1]["messages"][-1]["content"][0])
+    assert "segment 0: not supported by the article" in retry and "Keep supported segments unchanged" in retry
     assert out["podcast"] and out["ungrounded"] == 1
 
 
@@ -699,8 +703,6 @@ def test_digest_retry_identifies_the_supporting_link_that_duplicates_a_pick(lead
 
 
 def test_digest_recovers_valid_picks_after_two_oversized_submissions():
-    from pathlib import Path
-
     case = json.loads(Path("evals/golden/digest_retry.json").read_text())
     candidates = [{**CANDS[0], "url": f"https://eval.example/news/{i}?source=long-link"} for i in range(36)]
     turns = []
@@ -740,3 +742,15 @@ def test_digest_reviews_unpicked_candidates_once_on_a_busy_day():
     assert len(out["digest"]["items"]) == 14
     out = agents.run_digest_agent(many, TOPICS, FakeLLM([first, first, [text("ok")]]))
     assert len(out["digest"]["items"]) == 9
+
+
+def test_busy_digest_reviews_coverage_after_grounding_retry(guardrail):
+    many = [{**CANDS[0], "url": f"https://eval.example/news/{i}"} for i in range(24)]
+    case = json.loads(Path("evals/golden/digest_retry.json").read_text())
+    bad, short, revised = map(picks, case["grounding_retry_sizes"])
+    bad["items"][0]["summary"] = "It exploded."
+    turns = [[tool("submit_digest", **data)] for data in (bad, short, revised)]
+    llm = FakeLLM([*turns, [text("ok")]], ungrounded=["exploded"])
+    out = agents.run_digest_agent(many, TOPICS, llm)
+    assert "unpicked" in result_text(llm.requests[2]["messages"][-1]["content"][0])
+    assert len(out["digest"]["items"]) == 14 and out["ungrounded"] == 1
