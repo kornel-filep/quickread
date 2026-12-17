@@ -116,6 +116,21 @@ def numbers_missing(text, source):
     return [n for n in _NUMBER.findall(text) if decimal(n) not in available]
 
 
+WEEKDAYS = (
+    ("monday", "hétfő"),
+    ("tuesday", "kedd"),
+    ("wednesday", "szerda"),
+    ("thursday", "csütörtök"),
+    ("friday", "péntek"),
+    ("saturday", "szombat"),
+    ("sunday", "vasárnap"),
+)
+
+
+def changed_weekday(text, source):
+    return any(rank.hits(pair, text) and not rank.hits(pair, source) for pair in WEEKDAYS)
+
+
 def fallback(candidates, why, language="en"):
     """Use original reporting when a summary or translation cannot be verified."""
     hu = language == "hu"

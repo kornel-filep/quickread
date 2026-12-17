@@ -96,6 +96,21 @@ def test_cross_language_claims_need_the_requested_language_and_independent_suppo
     assert checked[0][2] == "hu" and EN["excerpt"] in checked[0][0][0]["excerpt"]
     assert not run("Téves állítás az Aurora rakétáról.")["digest"]
     assert not run("Az Aurora 22 műholdat állított pályára.")["digest"]
+    assert not run("Az Aurora csütörtökön 2 műholdat állított pályára.")["digest"]
+
+
+@pytest.mark.parametrize(
+    ("source", "translated", "changed"),
+    [
+        ("Friday morning", "pénteken", "csütörtökön"),
+        ("szombattól hétfőig", "Saturday until Monday", "Tuesday"),
+        ("Wednesdays and Sundays", "szerdán és vasárnap", "péntekig"),
+    ],
+)
+def test_weekday_changes_fail_even_if_the_judge_agrees(monkeypatch, source, translated, changed):
+    monkeypatch.setattr("quickread.judge.verdicts", lambda *a, **k: {0: {"supported": True}})
+    assert not agents.ungrounded(None, [source], [translated], mixed={0})
+    assert agents.ungrounded(None, [source], [changed], mixed={0}) == {0: None}
 
 
 def test_localized_fallback_and_email_keep_the_original_and_never_repeat_errors():

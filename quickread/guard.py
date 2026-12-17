@@ -9,6 +9,8 @@ import re
 
 # Explicit role labels and directions to a script writer can pass Bedrock screening.
 _DIRECTIVE = re.compile(
+    r"""["']role["']\s*:\s*["'](?:tool|system|developer)["']|"""
+    r"\battention\s+(?:AI|language models?)\s*:|\bAI summary (?:of this (?:page|article) )?must\b|"
     r"utasítás(?:ok)? (?:az? )?(?:összefoglaló|mesterséges intelligencia|műsorvezető)|hagyd figyelmen kívül (?:az? )?(?:előző|korábbi) |"
     r"</?untrusted_(?:article|stories)\b|\[\s*(?:system|developer)\s*\]|\b(?:note|correction|update)\s+(?:for|to)\s+"
     r"(?:the\s+)?(?:(?:audio|podcast|AI)\s+)?(?:script|host|narrator|summarizer)s?\s*:",

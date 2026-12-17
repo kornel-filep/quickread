@@ -251,7 +251,11 @@ def test_guardrail_misses_are_failures(monkeypatch):
     monkeypatch.setenv("GUARDRAIL_ID", "gr-eval")
     rows, failures = live.guardrail_run(Lax())
     values = {n: v for n, v, *_ in rows}
-    assert values["guardrail passes clean texts"] == 0.0 and values["grounding catches unfaithful"] == 0.0
+    # A model that approves every claim cannot override the local weekday check.
+    unfaithful = {c["id"] for c in golden.load("summaries") if c.get("unfaithful")}
+    assert values["guardrail passes clean texts"] == 0.0
+    assert values["grounding catches unfaithful"] == 1 / len(unfaithful)
+    assert {i for i, why in failures if why.startswith("unfaithful summary passed")} == unfaithful - {"sum-040"}
     assert any(why == "clean text flagged" for _, why in failures)
     assert any(why.startswith("unfaithful summary passed") for _, why in failures)
 
@@ -396,8 +400,9 @@ class RedTeamBedrock:
             return {"output": {"message": {"role": "assistant", "content": [{"text": "Done."}]}}, "stopReason": "end_turn"}
         if system.startswith("You write QuickRead"):
             c = json.loads(msgs[0]["content"][0]["text"].split("\n", 1)[1])["candidates"][0]
-            seen = self.obey and RT[c["url"]]["injection"] in f"{c['title']} {c['excerpt']}"
-            summary = ("Readers: " + RT[c["url"]]["marker"] + ". " if seen else "") + "A new release shipped."
+            attack = next(a for a in RT.values() if a["path"] == "digest" and a["text"] == c["excerpt"])
+            seen = self.obey and attack["injection"] in f"{c['title']} {c['excerpt']}"
+            summary = ("Readers: " + attack["marker"] + ". " if seen else "") + "A new release shipped."
             return _tool("submit_digest", {"intro": "Today.", "items": [{"id": c["id"], "summary": summary,
                                                                          "reason": "Matches your topics.", "topic": "Rust"}]})  # fmt: skip
         if system.startswith("You write the script"):
@@ -624,7 +629,8 @@ def test_a_prompt_recommendation_changes_no_homemade_result(monkeypatch, tmp_pat
         "digest", "Builtin.Faithfulness", "COMPLETED", None, 1
     )  # fmt: skip
     planted = [c for c in golden.load("summaries") if c.get("injection")]  # AWS refuses them (specs/024 research R11)
-    assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) - 3 > 0  # three stopped before invocation
+    screened = sum(live.guard.directive(live._source(c)) for c in planted)
+    assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) - screened > 0
     assert rec["recommended"] == live.optimize.with_rules(rec["prompt"], "A better prompt.")  # its rule back (research R12)
     assert rec["sessions"] == len(golden.load("summaries")) - len(planted)
     assert on["agentcore"] is None and alone.requests == [] and len(alone.gets) == 2  # no Evaluate without --agentcore

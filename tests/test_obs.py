@@ -35,9 +35,7 @@ class MeteredLLM(FakeLLM):
 
 
 def test_agent_and_tool_spans_follow_genai_conventions(spans):
-    llm = MeteredLLM(
-        [[tool("read_article", url="https://evil.example/")], [tool("submit_digest", _id="t2", **GOOD)], [text("ok")]]
-    )
+    llm = MeteredLLM([[tool("read_article", id=777)], [tool("submit_digest", _id="t2", **GOOD)], [text("ok")]])
 
     assert agents.run_digest_agent(CANDS, TOPICS, llm, session_id="daily-2026-11-26-x")["digest"]
 
