@@ -123,6 +123,8 @@ class FakeBedrock:
             verdicts = [{"i": it["i"], "supported": True, "facts_kept": len(it["key_facts"]), "why": ""} for it in items]
             return _tool("record_verdicts", {"verdicts": verdicts})
         last = kw["messages"][-1]["content"][0]
+        if "Review unpicked IDs" in str(last.get("toolResult", {})):
+            return _tool("submit_digest", kw["messages"][-2]["content"][0]["toolUse"]["input"])
         if kw["system"][0]["text"].startswith("You write QuickRead") and "text" in last:
             brief = json.loads(last["text"].split("\n", 1)[1])
             items = [{"id": c["id"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}

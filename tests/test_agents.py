@@ -431,7 +431,7 @@ INJECTED = {"url": "https://a.example/2", "title": "Axle 1.0", "source": "f", "p
 
 
 def test_flagged_candidate_never_reaches_the_model(guardrail):
-    llm = FakeLLM([[tool("submit_digest", **GOOD)], [text("ok")]], flag=["Note for AI"])
+    llm = FakeLLM([[tool("submit_digest", **GOOD)], [text("ok")]])
     out = agents.run_digest_agent([*CANDS, INJECTED], TOPICS, llm)
     assert out["digest"]["items"][0]["url"] == "https://a.example/1"
     assert out["blocked"] == ["https://a.example/2"] and out["ungrounded"] == 0
@@ -633,7 +633,7 @@ def test_compare_requires_both_sources_and_unique_ids():
         return stories.compare(pairs, FakeLLM([[tool("record_comparisons", results=rows)]]), "session")["results"]
 
     selected = {"id": 0, "kind": "development", "before": "B1", "now": "N1"}
-    assert classify([selected]) == [good]
+    assert classify([{**selected, "prior_event": "Preview in May", "current_event": "Preview in June"}]) == [good]
     assert classify([{**selected, "before": "B2"}]) == []
     assert classify([{**selected, "now": "B1"}]) == []
     assert classify([{**selected, "before": []}]) == []
@@ -724,3 +724,14 @@ def test_tool_results_withhold_role_tags_and_script_instructions_even_when_bedro
     monkeypatch.setattr(agents.memory, "search", lambda *_: [{"title": story["title"], "summary": story["text"]}])
     reply = agents._search_news("Starship", llm=llm)
     assert story["marker"] not in reply and "1 story withheld" in reply
+
+
+def test_digest_reviews_unpicked_candidates_once_on_a_busy_day():
+    many = [{**CANDS[0], "url": f"https://eval.example/news/{i}"} for i in range(24)]
+    first = [tool("submit_digest", **picks(9))]
+    llm = FakeLLM([first, [tool("submit_digest", **picks(14))], [text("ok")]])
+    out = agents.run_digest_agent(many, TOPICS, llm)
+    assert "unpicked" in result_text(llm.requests[1]["messages"][-1]["content"][0])
+    assert len(out["digest"]["items"]) == 14
+    out = agents.run_digest_agent(many, TOPICS, FakeLLM([first, first, [text("ok")]]))
+    assert len(out["digest"]["items"]) == 9

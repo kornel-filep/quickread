@@ -22,3 +22,4 @@
 {"id":"story-022","before":["Lumen will open its clinic on Friday.","Lumen opened a lab on Friday."],"now":"Correction: Lumen will open its clinic on Thursday. Our earlier date was wrong.","kind":"correction","prior":0,"evidence":"Thursday"}
 {"id":"story-023","before":["Pine reviewed the initial proposal. Pine expects the bridge to open in April.","Pine approved a rail tunnel."],"now":"The council met on Monday. Work on the Pine bridge is complete and it opened today.","kind":"development","prior":0,"evidence":"bridge"}
 {"id":"story-024","before":["The Finch rollout is complete.","Finch began rolling out to customers."],"now":"All customers have received Finch.","kind":"repeat","prior":0}
+{"id":"story-025","before":["Terra purchased the solar installer Sunbeam."],"now":"Terra purchased the battery supplier Volta.","kind":"unrelated"}

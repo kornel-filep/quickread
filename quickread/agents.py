@@ -379,6 +379,21 @@ def run_digest_agent(candidates, topics, llm=None, session_id=None):
                 f"only {len(clean['items'])} picks: pick at least {need} of today's {len(candidates)} candidates "
                 "(aim for 8-12, spread across the reader's topics); a story can be picked from its excerpt alone"
             ]
+        elif (
+            clean
+            and not errors
+            and not state["submits"]
+            and len(clean["items"]) <= MAX_READS
+            and len(candidates) >= 2 * MAX_READS
+        ):
+            # The model sometimes treats the article read limit as a pick limit.
+            state["short"] = clean
+            picked = {it["url"] for it in clean["items"]}
+            remaining = [i for i, url in urls.items() if url not in picked]
+            errors = [
+                f"Review unpicked IDs {remaining} using their excerpts. Keep your valid picks and add any missed distinct "
+                "developments across all topics, up to 25 picks. Resubmit unchanged if none qualify."
+            ]
         state["attempts"].append(errors[:20])  # the quality ledger keeps every submit (specs/010-quality-ledger)
         if errors:
             state["submits"] += 1
