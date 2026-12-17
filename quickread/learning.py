@@ -189,6 +189,13 @@ def annotate(items, ratings, stats):
             usage = obs.agent_usage("Learning", result)
             stats["LearningCostUsd"] += usage["LearningCostUsd"]
             stats["LearningTokens"] += usage["LearningInputTokens"] + usage["LearningOutputTokens"]
+            if "error" in result:
+                reason = str(result["error"]).removeprefix("RuntimeError: ")
+                if not re.fullmatch(r"OpenAI (request failed|HTTP [0-9]{3})|Unknown learning model", reason):
+                    reason = "runtime error"
+                log.warning("Learning batch unavailable (%s)", reason)
+                stats["LearningErrors"] += 1
+                break
             labels = validated(batch, result["labels"])
             with db.batch_writer() as writer:
                 for h, label in zip(chunk, labels, strict=True):
