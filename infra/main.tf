@@ -169,7 +169,7 @@ resource "aws_s3_object" "agent_code" {
 # ---------------------------------------------------------------- audio digest (specs/007-polly-audio-digest)
 
 # Polly writes one MP3 per digest here, and the daily run its article pictures (images/, specs/012-article-pictures);
-# the web view hands out 1-hour presigned GET URLs. Kept as long as digests.
+# the web view hands out 15-minute presigned GET URLs. Kept as long as digests.
 resource "aws_s3_bucket" "audio" {
   bucket_prefix = "quickread-audio-"
 }

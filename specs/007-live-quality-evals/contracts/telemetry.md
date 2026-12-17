@@ -4,8 +4,12 @@
 
 | input | effect |
 |---|---|
-| `{}` (schedule, `var.judge_schedule`, default 09:00 `var.timezone`) | score today's digest |
+| `{}` (schedule, `var.judge_schedule`, default 09:00 `var.timezone`) | Score up to five eligible summaries for today. Require consent and at least three contributing readers. |
 | `{"day": "YYYY-MM-DD"}` (by hand) | score that day; any other `day` value → `ValueError`, no calls |
+
+The judge skips a day without a qualifying group. A closed table stops processing.
+The agreement check uses only public story facts and eligible ratings.
+Keep private text, labels and ratings out of operational telemetry.
 
 ## Metrics (namespace `QuickRead`, EMF from `quickread-judge`)
 
@@ -30,10 +34,11 @@
 
 ## Canary `quickread-web`
 
-Hourly. Steps: `GET /` (200, HTML) → `POST /api/login` with the password from secret `quickread/web` (204 and a
-`session` cookie) → `GET /api/digests` with that cookie (200, JSON with `days`). Whole journey ≤ 10 s. A failure
-raises `CanaryFail("<step>: <reason>")`; the message never contains a body, header, password or cookie.
-Environment: `WEB_URL` (Function URL), `WEB_SECRET_ID`. Artifacts: `s3://quickread-canary-*/`, 30 days.
+Each hour, load the reader HTML and sign in with the synthetic credentials from `CANARY_SECRET_ID`.
+Require HTTP 200 and a `__Host-reader` cookie. List digests for the empty account. Sign out.
+Complete the journey within ten seconds. Use `WEB_URL`. Keep artifacts in `s3://quickread-canary-*/` for 30 days.
+Report the failed step and error type only. Never include a header, credential or response body.
+The canary has no administrator access. The test account cannot use reader features or receive a briefing.
 
 ## Logs
 

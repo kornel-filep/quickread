@@ -1,8 +1,12 @@
 # QuickRead infrastructure (OpenTofu)
 
-Everything QuickRead runs on, in one root module: DynamoDB table, Secrets Manager secret for the
-web password, SES identity, code bucket, the AgentCore Runtime with both agents, the daily and web
-Lambdas, the Function URL, the EventBridge schedule and a monthly budget alert.
+The root module manages Cognito, the DynamoDB table, private media, S3 Vectors, secrets, SES,
+the AgentCore runtime, Lambda functions, schedules and the budget. The separate `ci` root manages deployment roles.
+The separate `qa` root manages the QA app.
+
+**Before the first merge with reader accounts**, follow the [cutover and rollback guide](../docs/migration.md).
+Update `infra/ci` by hand. Check your private owner email and SES recipient access. Stop the old writers.
+A merge to main can deploy automatically. The new app stays closed until migration verification.
 
 `domain.tf` puts the web view at `https://quickread.<domain>` (CloudFront + an ACM certificate in us-east-1) and sends
 the digest from `quickread@<domain>` (SES domain identity with DKIM, MAIL FROM `mail.<domain>` and DMARC). `var.domain`
@@ -34,22 +38,20 @@ tofu init -backend-config=backend.hcl
 tofu apply
 ```
 
-The first apply sends an SES verification email to `email`: click the link, or no digest can be
-sent. Then:
+Verify the SES sender and the address for operational alerts. Use the private owner address for the first account.
+Keep the existing `feeds` list. The deployed module adds public English and Hungarian sources.
+The default schedule starts the dispatcher at 07:00 in Europe/Budapest. Each active reader has a separate job.
+The daily worker requires a trusted event. Use the dispatcher to refresh the public collection.
+See [migration](../docs/migration.md) for the commands.
 
-```bash
-aws secretsmanager get-secret-value --secret-id quickread/web --query SecretString --output text   # web password
-tofu output web_url
-aws lambda invoke --function-name quickread-daily /dev/stdout   # run today's digest now
-```
+The deployed app uses a private Cognito user pool and an app client with a secret.
+QuickRead verifies the address with SES. Cognito checks passwords and TOTP codes.
+The administrator creates each invitation. Keep the old web secret available to the operator until verification.
+The monitoring account uses its own secret. The QA app keeps its existing separate secret.
 
-Optional, for Claude models (specs/013-claude-provider): create an API key in the Claude Console (the organization
-that receives your Max plan's monthly API credit) and store it once. The prompt keeps the key out of shell history;
-the agents stay on Nova until `model_id` (or `make eval-live ARGS="--judge claude-sonnet-5-5"`) names a `claude-` id.
-
-```bash
-read -rs KEY && aws secretsmanager put-secret-value --secret-id quickread/anthropic --secret-string "$KEY"; unset KEY
-```
+For optional Claude models, provision the API key directly in Secrets Manager at `quickread/anthropic`.
+Use a secure input method. Do not pass keys in shell arguments, state, logs or chat.
+Keep reader data with the approved providers. Use synthetic data for provider experiments.
 
 ### Optional OpenAI model
 
@@ -114,7 +116,6 @@ make build
 cd infra/qa
 tofu init -backend-config=../backend.hcl -backend-config=key=quickread-qa/terraform.tfstate
 TF_VAR_git_sha=$(git rev-parse HEAD) tofu apply
-aws secretsmanager get-secret-value --secret-id quickread/qa --query SecretString --output text   # password
 ```
 
 Models a run may pick are `qa_models` / `qa_judges` (variables.tf). `claude-*` ids need the Anthropic key in the secret
@@ -122,10 +123,12 @@ Models a run may pick are `qa_models` / `qa_judges` (variables.tf). `claude-*` i
 
 ## Observability (specs/006-observability-evals)
 
-`observability.tf` turns on CloudWatch Transaction Search and Bedrock model invocation logging (both are account and
-region settings), creates the SNS topic `quickread-alerts` with its alarms and the `quickread` dashboard. The
-Lambdas run with the ADOT layer (`adot_layer_arn`), X-Ray active tracing and JSON logs; the runtime starts under
-`opentelemetry-instrument`.
+`observability.tf` enables CloudWatch Transaction Search, SNS alarms and the dashboard.
+The new configuration removes the account's Bedrock invocation logging configuration in the region.
+Check other applications in the same account and region before the change.
+Use a separate account or region if another application needs content logging.
+Keep ADOT span content capture off. Retain the old invocation log group for its remaining 30-day window.
+See [privacy checks](../docs/migration.md#before-opening-registration).
 
 Before the merge that introduced this (from a machine with admin credentials):
 
@@ -150,16 +153,16 @@ for g in aws/spans /aws/application-signals/data $(for p in /aws/bedrock-agentco
 done
 ```
 
-If the first apply fails on `aws_xray_trace_segment_destination` with AccessDenied on `logs:CreateLogGroup`, `infra/ci` is older than
-the `TransactionSearchLogGroups` statement: re-apply it. If it fails on `aws_bedrock_model_invocation_logging_configuration` with a permissions error, the new role had not
-propagated yet: re-run the deploy.
+If the deploy role lacks access, check `infra/ci` and wait for IAM propagation.
+Do not give the deploy role the old web password or permission to manage Cognito users.
 
 ## Live quality (specs/007-live-quality-evals)
 
-`quickread-judge` scores 5 random items of each day's digest with the golden judge (Nova Pro) at `judge_schedule`
-(09:00 by default) and publishes `QuickRead` `Live*` metrics; `quality.tf` adds the hourly Synthetics canary
-`quickread-web` (signs in to the web view) and three Application Signals SLOs (through the `awscc` provider). Alarms:
-`live-quality`, `judge-failed`, `canary-failed`.
+`quickread-judge` scores up to five eligible summaries with the golden judge at `judge_schedule` (09:00 by default).
+The job requires a group of at least three consenting readers for that day. It can skip a day.
+The hourly Synthetics canary signs in to an empty account and signs out. It cannot read reader data.
+Follow `quickread-live-quality`, `quickread-judge-failed`, `quickread-canary-failed` and the queue,
+delivery and cleanup alarms.
 
 Before the merge that introduced this, re-apply `infra/ci` (step 2 above: Synthetics, canary bucket, Cloud Control and
 SLO permissions). After the deploy, rerun the retention loop above once the canary has run (its log group is
@@ -222,7 +225,7 @@ DynamoDB and S3. Until `AWS_EVALS_ROLE_ARN` is set the job is skipped. Raise the
 ## Story memory (specs/007-semantic-memory)
 
 `main.tf` creates the S3 Vectors bucket `quickread-memory` with the index `stories`. The daily Lambda embeds its
-shortlist with Titan Text Embeddings V2 to skip repeat stories and remembers every sent story; the topics agent
+shortlist with Titan Text Embeddings V2 to skip repeat stories and remembers each published story under its reader ID; the topics agent
 searches it for "what happened with X this week?". Titan V2 needs no model-access request in eu-central-1 beyond the
 account's Bedrock access.
 
@@ -233,7 +236,8 @@ Before the merge that introduced this, re-apply `infra/ci` (the deploy role need
 cd infra/ci && tofu init -backend-config=../backend.hcl -backend-config=key=quickread/ci.tfstate && tofu apply
 ```
 
-Digests sent before the deploy are not back-filled; the memory fills from the next run.
+Migration copies the existing vectors with the owner's reader ID. Each search filters by that ID before it selects results.
+Keep the original unscoped vectors offline for rollback.
 
 ## Find every resource
 
@@ -250,7 +254,8 @@ resource group `quickread` that collects them.
 
 ## Notes
 
-- The web password and cookie key are generated by `random_password`, so they are in the state
-  file. The state bucket is private and versioned; treat it as secret.
-- The DynamoDB table has deletion protection. `tofu destroy` stops there on purpose.
+- Restrict access to all versions of state. Historical versions include the old password and cookie key.
+  Current state includes the Cognito app client secret. QA state includes the separate QA secret.
+  Keep state, plans, credentials and real variable files out of source control.
+- Keep DynamoDB and Cognito deletion protection on. A full destroy is unsafe.
 - `tofu test` (run by `make check`) plans with mocked providers; it needs no AWS access.
