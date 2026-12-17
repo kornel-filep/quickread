@@ -331,13 +331,18 @@ def prepare(items, sent, day, catalogue, limit, metrics, lines):
     ranked = learning.select(fresh, catalogue, limit, day, metrics)
     pool = {c["url"]: c for c in ranked}
     hints = {}
+    more = []
     for c in fresh:
         url = c["url"]
         tokens = set(re.findall(r"[^\W_]{3,}", text(c).lower()))
-        possible = [e for e, terms in followed if tokens & terms]
-        if followed or url in by_url or CORRECTION.search(text(c)):
-            pool.setdefault(url, c)
-        hints[url] = possible
+        hints[url] = [e for e, terms in followed if tokens & terms]
+        direct = url in by_url or bool(CORRECTION.search(text(c)))
+        if url not in pool and (direct or followed):
+            overlap = max((len(tokens & terms) for _, terms in followed), default=0)
+            more.append((direct, overlap, c))
+    # Bound extra searches even when a reader follows a story. Keep some semantic matches without shared words.
+    for _, _, c in sorted(more, key=lambda row: row[:2], reverse=True)[:limit]:
+        pool[c["url"]] = c
     matches, vectors, errors = memory.related(pool.values())
     metrics["MemoryErrors"] += errors
     prior = {}

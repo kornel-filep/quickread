@@ -680,3 +680,49 @@ def test_hungarian_digest_keeps_english_audio_optional_and_independent(setup, mo
     assert d["language"] == "hu" and d["items"][0]["headline"] == "Új kiadás"
     assert "Új kiadás" in sent_emails()[0].body and "angol hanganyag" in sent_emails()[0].body
     assert "Deep dive" in setup.spoken[0] and "Megjelent" not in setup.spoken[0]
+
+
+def test_one_follow_cannot_embed_the_entire_feed(setup, monkeypatch):
+    from quickread import stories
+
+    day = "2026-11-26"
+    previous = {"url": "https://eval.example/orbit", "title": "Atlas mission", "excerpt": "Flight planned.", "source": "Space"}
+    dg.store("2026-11-25", {"items": [previous]})
+    stories.action({"day": "2026-11-25", "item": 0, "action": "follow"}, day)
+    articles = [
+        {"url": f"https://eval.example/{i}", "title": "Weather", "excerpt": "Forecast.", "source": "Weather"} for i in range(1000)
+    ]
+    articles.extend(
+        [
+            {**previous, "excerpt": "Flight starts Tuesday."},
+            {**previous, "url": "https://eval.example/update", "title": "Atlas mission in orbit"},
+            {**previous, "url": "https://eval.example/correction", "title": "Correction: Launch date"},
+            {**previous, "url": "https://eval.example/rust", "title": "Rust"},
+        ]
+    )
+    for it in articles:
+        it["published"] = None
+    checked = []
+    monkeypatch.setattr(daily.memory, "related", lambda items: (checked.extend(it["url"] for it in items) or {}, {}, 0))
+    monkeypatch.setattr(stories, "classify", lambda day, pool, prior, chosen, metrics: list(pool))
+    topics = store.list_topics()
+    result, _ = stories.prepare(articles, {previous["url"]}, day, topics, 40, {"MemoryErrors": 0}, stories.history(day, topics))
+    assert len(checked) <= 80
+    assert {it["url"] for it in articles[-4:]} <= set(result)
+
+
+def test_late_story_work_leaves_time_to_publish_without_audio(setup, monkeypatch):
+    from types import SimpleNamespace
+
+    clock = SimpleNamespace(seconds=0)
+    monkeypatch.setattr(daily, "time", SimpleNamespace(monotonic=lambda: clock.seconds))
+    agent = daily.agents.invoke_runtime
+
+    def slow(*args):
+        clock.seconds = 600
+        return agent(*args)
+
+    monkeypatch.setattr(daily.agents, "invoke_runtime", slow)
+    assert daily.run("2026-11-26")["status"] == "sent"
+    assert not setup.spoken and len(sent_emails()) == 1
+    assert dg.get("2026-11-26")["items"]

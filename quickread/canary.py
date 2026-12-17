@@ -49,15 +49,16 @@ def handler(event=None, context=None):
     if status != 200 or not session:
         raise CanaryFail(f"sign-in: HTTP {status}" + ("" if session else ", no session cookie"))
 
-    status, _, body = _call("digests", base + "/api/digests", cookie=session)
     try:
-        ok = status == 200 and "days" in json.loads(body)
-    except ValueError:
-        ok = False
-    if not ok:
-        raise CanaryFail(f"digests: HTTP {status}, no digest list")
-
-    _call("logout", base + "/api/logout", "POST", {}, session)
+        status, _, body = _call("digests", base + "/api/digests", cookie=session)
+        try:
+            ok = status == 200 and json.loads(body) == {"days": [], "latest": None}
+        except ValueError:
+            ok = False
+        if not ok:
+            raise CanaryFail(f"digests: HTTP {status}, expected an empty account")
+    finally:
+        _call("logout", base + "/api/logout", "POST", {}, session)
     seconds = time.monotonic() - started
     if seconds > MAX_SECONDS:
         raise CanaryFail(f"journey took {seconds:.1f} s (limit {MAX_SECONDS} s)")

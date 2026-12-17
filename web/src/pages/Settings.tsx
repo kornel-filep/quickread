@@ -53,8 +53,9 @@ export default function Settings({ reader, save, go }: Props) {
     setSaved(false)
     try {
       if (!action) {
-        const { name, ui, language, sources, podcast, mail, consent } = values
-        apply(await api<Reader>("settings", { name, ui, language, sources, podcast, mail, consent }))
+        const fields = ["name", "ui", "language", "sources", "podcast", "mail", "consent"] as const
+        const edits = fields.filter((key) => values[key] !== reader[key]).map((key) => [key, values[key]])
+        apply(await api<Reader>("settings", Object.fromEntries(edits)))
         return
       }
       const result = await api<Factor | { step: "verify" | "login" } | { deleted: true }>("security", { ...fields, action })

@@ -103,12 +103,7 @@ test("saves independent preferences, replaces language and clears private pages 
   expect(await screen.findByText("Beállítások mentve.")).toBeInTheDocument()
   expect(calls.at(-1)?.body).toEqual({
     ui: "hu",
-    name: "Riley",
-    language: "en",
-    sources: "en",
-    mail: true,
     podcast: true,
-    consent: false,
   })
   expect(screen.getByText(reader.email)).toBeInTheDocument()
   act(() => {

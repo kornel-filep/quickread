@@ -119,9 +119,9 @@ def chat(payload, session, llm):
     return {"reply": reply, **({"proposal": proposal} if proposal else {})}
 
 
-def invoke_runtime(payload, session_id, timeout=900):
+def invoke_runtime(payload, session_id, timeout=240):
     """Call the deployed AgentCore Runtime (main.py) and return its JSON answer."""
-    rt = boto3.client("bedrock-agentcore", config=Config(read_timeout=timeout, retries={"max_attempts": 1}))
+    rt = boto3.client("bedrock-agentcore", config=Config(read_timeout=timeout, retries={"total_max_attempts": 1}))
     resp = rt.invoke_agent_runtime(
         agentRuntimeArn=os.environ["AGENT_RUNTIME_ARN"],
         runtimeSessionId=session_id,

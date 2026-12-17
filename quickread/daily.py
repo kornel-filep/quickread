@@ -214,6 +214,8 @@ def publish(day, account):
             text, titles, podcast_fallback, podcast_answer = episode(day, digest, topics, run_started)
             if not jobs.eligible(latest := accounts.get("ACCOUNT", readers.current())) or not latest["podcast"]:
                 text = ""
+            if text and time.monotonic() - run_started + audio.WAIT_SECONDS > 840:
+                raise TimeoutError("Reserve the last minute for publication")
             if text:
                 digest["audio"] = audio.synthesize(text, day)
             if titles and text:

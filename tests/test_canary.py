@@ -31,6 +31,8 @@ def serve(behaviour):
             if self.path == "/api/digests":
                 if behaviour.get("digests_status"):
                     return self.send(behaviour["digests_status"], b'{"error": "boom"}')
+                if behaviour.get("private"):
+                    return self.send(200, b'{"days": ["2026-12-01"], "latest": "private marker"}')
                 ok = self.headers.get("Cookie") == f"__Host-reader={COOKIE}"
                 return self.send(200, b'{"days": [], "latest": null}') if ok else self.send(401, b'{"error": "sign in"}')
             self.send(404)
@@ -38,6 +40,7 @@ def serve(behaviour):
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if self.path == "/api/logout" and self.headers.get("Cookie") == f"__Host-reader={COOKIE}":
+                behaviour["logout"] = True
                 return self.send(204)
             if (
                 self.path == "/api/login"
@@ -85,6 +88,12 @@ def test_wrong_password_fails_at_sign_in(web):
 def test_broken_digest_list_fails_at_digests(web):
     web["digests_status"] = 500
     fails("^digests: HTTP 500$")
+
+
+def test_nonempty_list_stops_the_monitor_and_signs_out(web):
+    web["private"] = True
+    fails("^digests: HTTP 200, expected an empty account$")
+    assert web["logout"]
 
 
 def test_unreachable_site_fails_at_page(web, monkeypatch):
