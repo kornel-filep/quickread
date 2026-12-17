@@ -50,8 +50,14 @@ def validate(script, items, topics, sources=None):
             errors.append(f"segment {i}: another segment already covers this story")
             continue
         used_topics.setdefault(topic_of(item), []).append(i)
-        if not SEGMENT_CHARS[0] <= len(body) <= SEGMENT_CHARS[1]:
-            errors.append(f"segment {i}: script must be {SEGMENT_CHARS[0]}-{SEGMENT_CHARS[1]} characters")
+        minimum, maximum = SEGMENT_CHARS
+        if not minimum <= len(body) <= maximum:
+            fix = (
+                f"add at least {minimum - len(body)} characters. Ask a question about a reported detail and answer it with the article's facts"
+                if len(body) < minimum
+                else f"remove at least {len(body) - maximum} characters"
+            )
+            errors.append(f"segment {i}: script must be {minimum}-{maximum} characters ({len(body)} for {item['url']}), {fix}.")
         if sources is not None and (missing := dg.numbers_missing(body, sources.get(item["url"], ""))):
             errors.append(
                 f"segment {i}: numbers {list(dict.fromkeys(missing))} are not in this story's article; say only what it says"

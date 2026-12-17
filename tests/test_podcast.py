@@ -101,3 +101,11 @@ def test_topic_error_names_the_clash_and_the_unused_topics():
     assert any(
         "segments 0 and 1 are all 'Rust'" in e and "unused topic: 'Energy' (https://a.example/battery)" in e for e in errors
     ), errors
+
+
+def test_short_segment_retry_has_the_exact_shortfall_and_identifies_the_story():
+    short = "The Hajnal rocket launched two satellites on Tuesday. Its engine will be reused after the test."
+    _, errors = podcast.validate(script(seg(ITEMS[0]["url"]), seg(ITEMS[2]["url"], short)), ITEMS, TOPICS)
+    [error] = errors
+    assert "segment 1" in error and ITEMS[2]["url"] in error
+    assert f"add at least {podcast.SEGMENT_CHARS[0] - len(short)} characters" in error

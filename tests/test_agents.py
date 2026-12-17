@@ -798,3 +798,16 @@ def test_shorthand_reduction_needs_clarification_before_writing(aws, language, r
     assert store.get_topic("sport")["weight"] == 2
     agents.run_topics_agent("Reduce the weight of the entire Sport topic.", sid, llm, language=language)
     assert store.get_topic("sport")["weight"] == 1
+
+
+def test_podcast_uses_the_verified_english_headline_when_available():
+    items = [
+        {**P_ITEMS[0], "title": "Frissítés", "headline": "Update", "lang": "hu", "written": "en"},
+        {**P_ITEMS[1], "headline": "Űrhajó", "written": "hu"},
+    ]
+    llm = FakeLLM([[text("Stop")]])
+    agents.run_podcast_agent(items, TOPICS, llm)
+    brief = json.loads(llm.requests[0]["messages"][0]["content"][0]["text"].split("\n", 1)[1])
+    grouped = brief["stories_by_topic"]
+    assert grouped["Rust"][0]["title"] == "Update"
+    assert grouped["Space"][0]["title"] == "Starship"
