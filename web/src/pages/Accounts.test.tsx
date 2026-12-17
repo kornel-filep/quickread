@@ -242,3 +242,20 @@ test("repeat calibration keeps existing interests and exclusions until changed i
   await click("Travel")
   expect(await button("Travel")).toHaveAttribute("aria-pressed", "true")
 })
+
+test("shows codes after a verified login resumes interrupted enrollment", async () => {
+  mockApi({
+    "GET me": { status: 401 },
+    "POST login": (init) => ({
+      body: JSON.parse(String(init?.body)).otp ? { ...reader, mfa: true, codes: ["saved-after-retry"] } : { step: "mfa" },
+    }),
+  })
+  render(<App />)
+  await fill("Email", reader.email)
+  await fill("Password", "sample")
+  await click("Sign in")
+  await fill("Authenticator code", "123456")
+  await click("Verify")
+  expect(await screen.findByText("saved-after-retry")).toBeInTheDocument()
+  expect(await button("I saved my codes")).toBeEnabled()
+})

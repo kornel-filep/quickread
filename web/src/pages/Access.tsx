@@ -132,7 +132,7 @@ export default function Access({ done, language }: { done: (account: Reader) => 
   const [busy, setBusy] = useState(false)
   const [identity, setIdentity] = useState({ email: "", code: "" })
   const [credentials, setCredentials] = useState<Credentials>()
-  const [setup, setSetup] = useState<Enrollment>()
+  const [setup, setSetup] = useState<Factor>()
   const login = mode === "login"
   const register = mode === "register"
   const verify = register || mode === "reset"
@@ -207,12 +207,12 @@ export default function Access({ done, language }: { done: (account: Reader) => 
           ? { email: identity.email, password: fields.newPassword }
           : { email: fields.email, password: fields.password }
       if (register) change("login")
-      const result = await api<Reader | Enrollment | { step: "mfa" | "recovery" }>("login", {
+      const result = await api<Factor | { step: "mfa" | "recovery" }>("login", {
         ...auth,
         ...(challenge ? fields : {}),
       })
-      if (!("step" in result)) return done(result)
-      if (result.step === "enroll") {
+      if (!("step" in result) && !result.codes) return done(result)
+      if (!("step" in result) || result.step === "enroll") {
         setSetup(result)
         setCredentials(undefined)
       } else {

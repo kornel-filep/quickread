@@ -367,3 +367,46 @@ def test_interrupted_password_reset_blocks_old_password_until_retry(pool, monkey
     assert request("forgot", {**data, "proof": last_code()})["statusCode"] == 200
     assert cookie(login(password=data["newPassword"]))
     assert login()["statusCode"] == 401
+
+
+def test_recovery_after_interrupted_mfa_disable_requires_password_and_unused_code(pool, monkeypatch):
+    reader = cookie(login())
+    setup = body(request("security", {"action": "enroll", "password": PASSWORD}, reader))
+    issued = request("mfa", {"flow": setup["flow"], "otp": "888888"})
+    code = body(issued)["codes"][0]
+    with monkeypatch.context() as m:
+
+        def conflict(*_args, **_kw):
+            raise accounts.Refused(409)
+
+        m.setattr(accounts, "save", conflict)
+        response = request("security", {"action": "disable-mfa", "password": PASSWORD, "otp": "123456"}, cookie(issued))
+        assert response["statusCode"] == 409
+    assert ALICE not in pool.mfa and accounts.get("ACCOUNT", ALICE)["mfa"]
+    assert "cookies" not in login()
+    assert "cookies" not in login(otp="123456")
+    assert login(recovery=code, password="wrong")["statusCode"] == 401
+    assert login(recovery="bad")["statusCode"] == 401
+    recovery = login(recovery=code)
+    assert "cookies" not in recovery and body(recovery)["step"] == "enroll"
+    assert login(recovery=code)["statusCode"] == 401
+
+
+def test_recover_code_issuance_after_provider_enrollment_succeeded(pool, monkeypatch):
+    reader = cookie(login())
+    setup = body(request("security", {"action": "enroll", "password": PASSWORD}, reader))
+    assert "codes" not in body(login(otp="123456"))
+    with monkeypatch.context() as m:
+
+        def conflict(*_args, **_kw):
+            raise accounts.Refused(409)
+
+        m.setattr(accounts, "issue_codes", conflict)
+        assert request("mfa", {"flow": setup["flow"], "otp": "888888"})["statusCode"] == 409
+    assert ALICE in pool.mfa
+    assert "cookies" not in login()
+    assert "cookies" not in login(otp="654321")
+    resumed = login(otp="123456")
+    assert body(resumed)["mfa"] and len(body(resumed)["codes"]) == 8
+    assert request("me", session=reader)["statusCode"] == 401
+    assert "codes" not in body(login(otp="123456"))

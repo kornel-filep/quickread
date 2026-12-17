@@ -167,6 +167,7 @@ def authenticate(token):
     if (
         account.get("status") != "active"
         or account.get("changing")
+        or account.get("recovering")
         or account["epoch"] != item["epoch"]
         or (account["admin"] and not account["mfa"])
     ):
@@ -222,10 +223,11 @@ def password_auth(account, data):
     response = cognito().admin_initiate_auth(
         **args, AuthFlow="ADMIN_USER_PASSWORD_AUTH", AuthParameters={**params, "PASSWORD": provider_password(password)}
     )
-    if response.get("ChallengeName") == "SOFTWARE_TOKEN_MFA":
+    challenged = response.get("ChallengeName") == "SOFTWARE_TOKEN_MFA"
+    if challenged:
         code = data.get("otp")
         if not code:
-            return None
+            return None, True
         if not isinstance(code, str) or not re.fullmatch("[0-9]{6}", code):
             raise Refused()
         response = cognito().admin_respond_to_auth_challenge(
@@ -234,12 +236,12 @@ def password_auth(account, data):
             ChallengeResponses={**params, "SOFTWARE_TOKEN_MFA_CODE": code},
             Session=response["Session"],
         )
-    elif account["mfa"]:
-        raise Refused()
     access = response.get("AuthenticationResult", {}).get("AccessToken")
     if not access:
         raise Refused()
-    return access
+    if account["mfa"] and not challenged:
+        return None, False  # Interrupted disable. Only a recovery code can start replacement.
+    return access, challenged
 
 
 def login(data):
@@ -261,10 +263,13 @@ def login(data):
         codes = [c for c in account["codes"] if c != hashed(recovery)]
         account = save(account, revoke=True, recovering=True, mfa=False, codes=codes)
         set_factor(account, False)
-        return enroll(account, password_auth(account, data)), None
-    access = password_auth(account, data)
+        access, _ = password_auth(account, data)
+        return enroll(account, access), None
+    access, challenged = password_auth(account, data)
     if not access:
-        return {"step": "mfa"}, None
+        return {"step": "mfa" if challenged else "recovery"}, None
+    if challenged and not account["mfa"] and account.get("enrollment"):
+        return issue_codes(account)  # Cognito enabled MFA before the previous transaction finished.
     if account["admin"] and not account["mfa"]:
         return enroll(account, access), None
     return public(account), session(account)
@@ -550,7 +555,8 @@ def verify_factor(data):
 
 
 def security(account, data):
-    if not (access := password_auth(account, data)):
+    access, _ = password_auth(account, data)
+    if not access:
         raise Refused()
     action = data.get("action")
     uid = account["sk"]
