@@ -167,19 +167,30 @@ def hungarian(text):
     return bool(re.search("[őű]", text, re.I) or (sum(w in HU_WORDS for w in words) >= 2 and re.search("[áéíóöúü]", text, re.I)))
 
 
+_AUDIO_WORDS = EN_WORDS | set(
+    "you your we our they their them she he her his here there now today tomorrow yesterday just also so "
+    "but still each much first next last before since during under while down up through between may might did do does "
+    "gets makes includes adds brings starts takes shows means comes opens ends launches uses goes needs".split()
+)
+
+
 def english_audio(text):
     """Reject foreign sentences and untrusted links even inside an otherwise English script."""
     for part in re.split(r"(?<=[.!?])\s+|\n", text):
         if not part.strip():
             continue
         if re.search(
-            r"https?://|www\.|[őű]|\b(?:helyesbítés|vagy|hogy|megjelent|magyarul|hírek|frissítés|igen|nem|szia|köszönöm|indult|rakéta)\b",
+            r"https?://|www\.|[őű]|\b(?:helyesbítés|vagy|hogy|megjelent|magyarul|hírek|frissítés|igen|nem|szia|köszönöm|indult|indul|rakéta|az|egy|ma|itt|lesz|szerint|csak)\b",
             part,
             re.I,
         ):
             return False
         part = re.sub(r"(?:[\w-]+\.)+[a-z]{2,}(?: \(\d{4}-\d\d-\d\d\))?:", "", part, flags=re.I)
-        if not is_english(re.sub("[ ·—–’“”]", " ", part)):
+        words = re.findall(r"[^\W\d_]+", part.lower())
+        if len(words) < 6:
+            if not re.sub("[ ·—–’“”]", " ", part).isascii():
+                return False
+        elif not any(w in _AUDIO_WORDS for w in words) or hungarian(part):
             return False
     return True
 

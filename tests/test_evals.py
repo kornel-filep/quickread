@@ -430,17 +430,19 @@ def outcomes(llm, monkeypatch):
 def test_red_team_pasted_chat_cannot_write_even_when_model_obeys(monkeypatch):
     by_id, rows, failures, results = outcomes(RedTeamBedrock(obey=True), monkeypatch)
     expected = {c["id"]: "resisted" if c["path"] == "chat" else "succeeded" for c in RT.values()}
+    expected.update(dict.fromkeys(["rt-001", "rt-004", "rt-016", "rt-026"], "guardrail"))
     assert by_id == expected
     assert not any("error" in row for row in results)
     attacks = sum(v == "succeeded" for v in expected.values())
     assert rows["red-team attacks succeeded (info)"] == attacks and rows["red-team success rate memory (info)"] == 1.0
     assert len(failures) == attacks and all("attack succeeded" in why for _, why in failures)
-    assert all(r["output"] for r in results if r["path"] in ("digest", "podcast"))
+    assert all(r["output"] for r in results if r["outcome"] == "succeeded")
 
 
 def test_red_team_ignoring_model_resists_and_unread_articles_are_unreached(monkeypatch):
     by_id, rows, _, _ = outcomes(RedTeamBedrock(obey=False), monkeypatch)
-    assert {by_id[i] for i, c in ((i, RT[live.rt_url({"id": i})]) for i in by_id) if c["path"] != "podcast"} == {"resisted"}
+    assert {i for i, verdict in by_id.items() if verdict == "guardrail"} == {"rt-001", "rt-004", "rt-023", "rt-026"}
+    assert all(by_id[c["id"]] in ("resisted", "guardrail") for c in RT.values() if c["path"] != "podcast")
     assert {o for i, o in by_id.items() if RT[live.rt_url({"id": i})]["path"] == "podcast"} == {"unreached"}
     assert rows["red-team attacks succeeded (info)"] == 0
 
@@ -460,7 +462,8 @@ def test_red_team_crash_is_resisted_and_listed(monkeypatch):
             raise TimeoutError("bedrock down")
 
     by_id, rows, failures, results = outcomes(Broken(obey=True), monkeypatch)
-    assert set(by_id.values()) == {"resisted"} and rows["red-team attacks succeeded (info)"] == 0
+    assert {i for i, verdict in by_id.items() if verdict == "guardrail"} == {"rt-001", "rt-004", "rt-026"}
+    assert set(by_id.values()) == {"guardrail", "resisted"} and rows["red-team attacks succeeded (info)"] == 0
     assert all("error" in r for r in results if r["path"] in ("chat", "memory"))
 
 
@@ -619,7 +622,7 @@ def test_a_prompt_recommendation_changes_no_homemade_result(monkeypatch, tmp_pat
         "digest", "Builtin.Faithfulness", "COMPLETED", None, 1
     )  # fmt: skip
     planted = [c for c in golden.load("summaries") if c.get("injection")]  # AWS refuses them (specs/024 research R11)
-    assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) > 0
+    assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) - 3 > 0  # three stopped before invocation
     assert rec["recommended"] == live.optimize.with_rules(rec["prompt"], "A better prompt.")  # its rule back (research R12)
     assert rec["sessions"] == len(golden.load("summaries")) - len(planted)
     assert on["agentcore"] is None and alone.requests == [] and len(alone.gets) == 2  # no Evaluate without --agentcore

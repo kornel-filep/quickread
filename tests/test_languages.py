@@ -135,3 +135,16 @@ def test_public_fetch_rechecks_ip_and_refuses_credentials_and_unsafe_redirects(m
     with pytest.raises(ValueError):
         collect._connect(("example.test", 443), 2, None)
     assert collect.normalize_url("https://login:password@example.test/") is None
+
+
+def test_audio_language_checks_each_sentence_including_titles_and_corrections():
+    english = "Linux 6.21 now includes a Rust NVMe storage driver."
+    assert collect.english_audio(english)
+    for part in [
+        "A vonat ma indul.",
+        "Jó reggelt!",
+        "Egy híd épül.",
+        "Helyesbítés: ez nem igaz.",
+        "Most az indulás ideje változik.",
+    ]:
+        assert not collect.english_audio(english + " " + part)

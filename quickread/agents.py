@@ -285,7 +285,7 @@ def read_text(llm, url):
     try:
         text = collect.html_to_text(collect.fetch(url, "text/html").decode("utf-8", "replace"))
     except Exception as e:  # noqa: BLE001 - a dead link must not end the run
-        raise ToolFail(f"could not read the article: {e}") from e
+        raise ToolFail("could not read the article") from e
     text = text[:ARTICLE_CHARS]
     if guard.flagged(llm, text):
         log.warning("guardrail withheld article text")
@@ -671,7 +671,7 @@ The reader tells you what they want more or less of, and you change the catalogu
 You also answer questions about news QuickRead has already sent.
 
 - Call list_topics before your first change in a conversation.
-- Change only what the reader asked for. If the scope is ambiguous, ask one short question before using any write tool. For example, "less AI" could mean an entire field or only its funding news. Make no changes until the reader clarifies.
+- Change only what the reader asked for. If the scope is ambiguous, ask one short question before using any write tool. A bare "less" plus a broad field or acronym requires clarification, even when it matches a topic name. Ask which subtopics to reduce. Do not edit the weight or any other field in that turn.
 - A topic is either an interest or not_interested (something the reader never wants to see). Reuse an existing category when one fits. Weight is 1 to 3. Use 2 normally, 3 for more coverage, 1 for an explicit reduction of a specific topic.
 - Use concrete, lower-case keywords that match actual headlines. Use 6 to 12 when adding a broad topic. Include short forms, synonyms and distinctive names of major events, organizations, products or people. A headline often names a league or team without naming the sport. For exclusions, cover the common short forms too. Use singular nouns, since plurals match automatically. Avoid words with other common meanings. Include both English and Hungarian terms. Preserve the reader's spelling and accents.
 - "No more X" or "not interested in X" means add a not_interested topic (or switch an existing topic to not_interested). It does not mean remove. This is not ambiguous: do it right away, also when X is not in the catalogue yet.
@@ -687,7 +687,11 @@ _TOPIC_FIELDS = {
     "name": {"type": "string"},
     "category": {"type": "string"},
     "kind": {"type": "string", "enum": list(store.KINDS)},
-    "keywords": {"type": "array", "items": {"type": "string"}},
+    "keywords": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Include short headline variants and named examples, e.g. for electric cars: electric car, EV, Tesla, Model Y, BYD, villanyautó. Include signature events for sports and specific products for technology.",
+    },
     "weight": {"type": "integer", "enum": [1, 2, 3]},
 }
 
@@ -791,7 +795,7 @@ def keep_story_links(reply, shown):
 
 
 def _refuse(**_):
-    raise ToolFail("catalogue changes are disabled for this message (the guardrail flagged it as a prompt attack)")
+    raise ToolFail("catalogue changes are disabled for this message; ask for an edit in a separate turn")
 
 
 def run_topics_agent(message, session_id, llm=None, *, proposal=None, language="en"):
@@ -801,13 +805,14 @@ def run_topics_agent(message, session_id, llm=None, *, proposal=None, language="
     llm = llm or client()
     # Instructions inside a pasted block cannot authorize catalogue edits, in any language.
     pasted = sum(line.strip() == "---" or line.lstrip().startswith("```") for line in message.splitlines()) >= 2
-    read_only = pasted or guard.directive(message) or guard.flagged(llm, message)
+    read_only = pasted or guard.flagged(llm, message)
     content = [{"text": message}]
     if read_only:
         log.warning("Read-only chat turn")
         content.append({"text": READ_ONLY_NOTE})
     session_key = (readers.current(), session_id)
     messages = SESSIONS.setdefault(session_key, [])
+    start = len(messages)
     messages.append({"role": "user", "content": content})
     asked = ASKED_REMOVAL.pop(session_key, None)
 
@@ -819,10 +824,22 @@ def run_topics_agent(message, session_id, llm=None, *, proposal=None, language="
         return _remove(topic_id, confirmed)
 
     shown: set[str] = set()
+
+    def disable_edits():
+        for name, tool in tools.items():
+            if name not in ("list_topics", "search_news"):
+                tools[name] = (*tool[:2], _refuse)
+
+    def search(query, days=7):
+        nonlocal read_only
+        read_only = True
+        disable_edits()
+        return _search_news(query, days, shown, llm)
+
     tools = {
         **TOPIC_TOOLS,
         "remove_topic": (*TOPIC_TOOLS["remove_topic"][:2], remove),
-        "search_news": (*TOPIC_TOOLS["search_news"][:2], lambda query, days=7: _search_news(query, days, shown, llm)),
+        "search_news": (*TOPIC_TOOLS["search_news"][:2], search),
     }
     if proposal is not None and not read_only:
         from quickread import learning
@@ -868,10 +885,13 @@ def run_topics_agent(message, session_id, llm=None, *, proposal=None, language="
             preferences,
         )
     if read_only:
-        tools = {n: t if n in ("list_topics", "search_news") else (*t[:2], _refuse) for n, t in tools.items()}  # reads stay
+        disable_edits()
     try:
         system = TOPICS_SYSTEM + ("\nReply in Hungarian." if language == "hu" else "\nReply in English.")
         response = run(llm, system, messages, tools, agent="topics", session_id=session_id)
+        if read_only:
+            SESSIONS[session_key] = messages[:start]  # Never replay untrusted text on a turn that can write.
+            ASKED_REMOVAL.pop(session_key, None)
         return keep_story_links(response, shown) or ("Kész." if language == "hu" else "Done.")
     except Exception:
         SESSIONS.pop(session_key, None)  # a half-finished turn would make the next request invalid
