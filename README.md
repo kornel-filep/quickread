@@ -31,6 +31,10 @@ See the [agreed plan](docs/multi-reader-plan.md) and [account decisions](docs/ad
   The administrator manages invitations and account access. The administrator cannot read other readers' digests in the app.
 - Use [OpenTofu](https://opentofu.org/) to manage the AWS resources. See [infrastructure setup](infra/README.md).
 
+For a Hungarian digest with English sources, QuickRead asks the Bedrock judge model for title translations in one batch.
+This request contains only public titles. The writer can use the suggested words. QuickRead checks the final text against the
+original report. It also checks numbers and weekdays in both languages.
+
 ## How changes are made
 
 Use the Matt Pocock skills from the Codex plugin as needed. Follow the bundled [Ponytail rules](.agents/skills/ponytail/SKILL.md) for every code change. See [AGENTS.md](AGENTS.md) for project rules and PR checks.

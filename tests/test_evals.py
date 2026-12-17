@@ -120,6 +120,9 @@ class FakeBedrock:
             return {"output": {"message": {"content": [{"text": "YES"}]}}, "stopReason": "max_tokens"}
         if "system" in kw and kw["system"][0]["text"].startswith("Compare each news"):
             return _tool("record_comparisons", {"results": []})
+        if kw.get("toolConfig", {}).get("toolChoice", {}).get("tool", {}).get("name") == "write_headlines":
+            titles = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
+            return _tool("write_headlines", {"hungarian": ["Cím"] * len(titles)})
         if "toolChoice" in kw.get("toolConfig", {}):  # the judge
             items = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
             verdicts = [
