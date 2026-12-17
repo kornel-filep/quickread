@@ -3,13 +3,14 @@
 # resources are found by their fixed names, not through the main stack's state.
 
 locals {
-  account   = data.aws_caller_identity.me.account_id
-  arn_pfx   = "arn:aws:%s:${var.region}:${local.account}"
-  host      = "quickread-qa.${var.domain}"
-  ledger    = "arn:aws:s3:::quickread-quality-${local.account}" # infra/ledger.tf
-  workgroup = "quickread"
-  catalog   = "quickread_quality"
-  project   = "quickread-qa-evals"
+  account      = data.aws_caller_identity.me.account_id
+  arn_pfx      = "arn:aws:%s:${var.region}:${local.account}"
+  host         = "quickread-qa.${var.domain}"
+  ledger       = "arn:aws:s3:::quickread-quality-${local.account}" # infra/ledger.tf
+  workgroup    = "quickread"
+  catalog      = "quickread_quality"
+  project      = "quickread-qa-evals"
+  eval_records = [for suite in ["golden_offline", "golden_live", "redteam"] : "${local.ledger}/ledger/suite=${suite}/*"]
 }
 
 # ---------------------------------------------------------------- password, runs bucket
@@ -163,7 +164,7 @@ data "aws_iam_policy_document" "codebuild" {
   }
   statement {
     actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.qa.arn}/runs/*", "${local.ledger}/ledger/*"]
+    resources = concat(["${aws_s3_bucket.qa.arn}/runs/*"], local.eval_records)
   }
   statement {
     # InvokeModelWithResponseStream: the AgentCore QuickRead-rubric evaluator's judge runs with the run's credentials
@@ -365,8 +366,12 @@ data "aws_iam_policy_document" "app" {
     resources = [local.ledger]
   }
   statement {
-    actions   = ["s3:GetObject"]
-    resources = ["${local.ledger}/ledger/*", "${local.ledger}/athena-results/*"]
+    actions = ["s3:GetObject"]
+    resources = concat(
+      local.eval_records,
+      [for suite in ["run", "live_judge", "judge_agreement", "digest_check", "podcast_check"] : "${local.ledger}/ledger/suite=${suite}/*"],
+      ["${local.ledger}/ledger/learning/aggregate.json", "${local.ledger}/athena-results/*"]
+    )
   }
   statement {
     actions   = ["s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]

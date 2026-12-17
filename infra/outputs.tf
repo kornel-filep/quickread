@@ -6,9 +6,19 @@ output "demo_url" {
   value = "https://${local.demo_host}/"
 }
 
-output "web_secret_id" {
-  description = "aws secretsmanager get-secret-value --secret-id <this> --query SecretString"
-  value       = aws_secretsmanager_secret.web.id
+output "migration" {
+  description = "Resource identifiers for the one-time migration. No secret values."
+  value = {
+    TABLE_NAME       = aws_dynamodb_table.main.name
+    USER_POOL        = aws_cognito_user_pool.readers.id
+    CLIENT_ID        = aws_cognito_user_pool_client.web.id
+    WEB_SECRET_ID    = aws_secretsmanager_secret.web.id
+    CANARY_SECRET_ID = aws_secretsmanager_secret.canary.id
+    AUDIO_BUCKET     = aws_s3_bucket.audio.id
+    MEMORY_BUCKET    = aws_s3vectors_vector_bucket.memory.vector_bucket_name
+    AWS_REGION       = var.region
+    BEDROCK_REGION   = var.bedrock_region
+  }
 }
 
 output "daily_function" {

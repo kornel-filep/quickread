@@ -1,4 +1,4 @@
-"""QA dashboard API (specs/016-qa-dashboard): sign-in reuse, run validation and guard, run views, history shaping."""
+"""QA dashboard API (specs/016-qa-dashboard): isolated sign-in, run validation and guard, run views, history shaping."""
 
 import json
 import os
@@ -115,7 +115,6 @@ class FakeAthena:
                 cols,
                 [
                     ["2026-11-27", "live_judge", "0.8", "6"],
-                    ["2026-11-27", "feedback", "0.75", "4"],
                     ["2026-11-27", "judge_agreement", None, "1"],
                     ["2026-11-27", "run", "0.0123", "1"],
                     ["2026-11-27", "StoryErrors", "2", "1"],
@@ -125,6 +124,7 @@ class FakeAthena:
 
 @pytest.fixture
 def qa_env(aws, monkeypatch):
+    monkeypatch.setattr(app, "_secret", None)
     monkeypatch.setenv("QA_MODELS", json.dumps(MODELS))
     monkeypatch.setenv("QA_JUDGES", json.dumps(JUDGES))
     monkeypatch.setenv("PROJECT", "quickread-qa-evals")
@@ -387,6 +387,7 @@ def test_history_shapes_ledger_rows(cookie, qa_env):
     # days for partitions, exact UTC times for eval points; all re-formatted by the app (research.md R2)
     assert evals_params == ["'2026-11-27'", "'2026-11-28'", "'2026-11-27T08:00:00+00:00'", "'2026-11-28T00:30:00+00:00'"]
     assert prod_params == ["'2026-11-27'", "'2026-11-28'"] and "from_iso8601_timestamp" not in prod_sql
+    assert "feedback" not in prod_sql
     assert evals_sql.count("?") == 4 and prod_sql.count("?") == 2
     assert (data["from"], data["to"]) == ("2026-11-27T08:00:00+00:00", "2026-11-28T00:30:00+00:00")
     assert data["evals"][0] == {"suite": "golden_live", "metric": "digest pick precision", "at": "2026-11-27T10:00:00+00:00",
@@ -395,7 +396,6 @@ def test_history_shapes_ledger_rows(cookie, qa_env):
     assert data["evals"][1]["bar"] is None  # written before specs/021-history-chart-clarity
     assert data["production"] == [
         {"day": "2026-11-27", "measure": "Live judge faithfulness", "value": 0.8, "n": 6, "op": ">=", "bar": 0.8},
-        {"day": "2026-11-27", "measure": "Owner approval", "value": 0.75, "n": 4, "op": None, "bar": None},
         {"day": "2026-11-27", "measure": "Digest agent cost (USD)", "value": 0.0123, "n": 1, "op": None, "bar": None},
         {"day": "2026-11-27", "measure": "Story comparison failures", "value": 2, "n": 1, "op": None, "bar": None},
     ]  # kappa undefined (null) leaves no point
@@ -529,5 +529,16 @@ def test_learning_report_reads_only_the_latest_snapshot(cookie, monkeypatch):
     monkeypatch.setenv("QUALITY_BUCKET", "qa-runs")
     assert req("GET", "/api/learning")["statusCode"] == 401
     assert body(req("GET", "/api/learning", cookie=cookie)) == {}
-    boto3.client("s3").put_object(Bucket="qa-runs", Key="ledger/learning/latest.json", Body=b'{"shadow":14}')
+    boto3.client("s3").put_object(Bucket="qa-runs", Key="ledger/learning/aggregate.json", Body=b'{"shadow":14}')
     assert body(req("GET", "/api/learning", cookie=cookie)) == {"shadow": 14}
+
+
+def test_qa_and_reader_credentials_are_independent(qa_env, cookie, pool):
+    from test_accounts import cookie as reader_cookie, login, request
+
+    assert not hasattr(app.web, "login")
+    assert request("me", session="session=" + cookie)["statusCode"] == 401
+    assert request("me", session="__Host-reader=" + cookie)["statusCode"] == 401
+    reader = reader_cookie(login()).split("=", 1)[1]
+    assert req("GET", "/api/config", cookie=reader)["statusCode"] == 401
+    assert req("GET", "/api/config", cookie=cookie)["statusCode"] == 200

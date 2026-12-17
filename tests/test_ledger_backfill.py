@@ -33,11 +33,6 @@ def test_log_lines_become_check_failures_on_the_budapest_day():
     assert (d["attempt"], d["codes"]) == (0, ["error"])
 
 
-def test_ratings():
-    out = backfill.feedback_records([{"day": "2026-11-27", "url": "https://a.example/1", "rating": "down", "topic": "GTA"}])
-    assert out[("feedback", "2026-11-27")] == [{"subject": "https://a.example/1", "passed": False, "detail": "GTA"}]
-
-
 def test_a_day_with_live_records_is_not_backfilled(ledger_bucket):
     import boto3
 

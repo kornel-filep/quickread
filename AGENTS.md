@@ -11,9 +11,14 @@ Resolve all must-fix review findings and pass `make check` before merge.
 
 ## Project constraints
 
-- Keep QuickRead private and in English for one user. Get owner approval before adding users or sharing.
-- Edit topics and non-interests through chat. Keep topic categories and their history.
-  Send one digest email per run through Amazon SES.
+- Keep QuickRead private and invite-only. One administrator controls admission.
+  Use an authenticated reader ID or a trusted job for each private operation. Never use a default reader.
+  Use synthetic data for isolation checks. Read [the migration guide](docs/migration.md) before deployment.
+- Support English and Hungarian. Keep interface, sources and digest language independent.
+  Keep administration and QA in English. Use chat for ongoing topic edits after calibration.
+  Keep topic categories and their history.
+- Publish one digest per reader per Budapest day. Send at most one optional briefing through Amazon SES.
+  Start email on. Start English podcasts and product improvement off. Keep personal learning separate.
 - Use managed AWS services with low idle cost. Explain why a long-running server is necessary.
 - Define and apply AWS resources with OpenTofu. Document any one-time manual setup.
   Never commit state, real variable values or secrets. Use a managed secret store and minimum IAM permissions.
@@ -51,7 +56,8 @@ SLOs): `specs/007-live-quality-evals/`. Path-scoped details are in
 - New agent, tool or AWS call: rely on ADOT for AWS SDK and Bedrock spans; add a manual span only for
   structure ADOT cannot see (agent runs, tool calls). New outcome worth alerting on: `obs.emf(...)` plus an
   alarm in `infra/observability.tf`.
-- Never put secrets, cookies or passwords in logs, spans or metric properties.
+- Keep secrets, sessions, reader IDs, email, private text and story links out of logs, spans and metric properties.
+  Keep production prompt and response logging off. Apply [ADR 0006](docs/adr/0006-product-improvement.md) to shared evaluation.
 - No third-party observability SaaS or wrapper libraries; OpenTelemetry API + AWS services only.
 
 ## Tooling

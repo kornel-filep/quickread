@@ -3,10 +3,13 @@
 import os
 import re
 import secrets
+import unicodedata
 from datetime import UTC, datetime
 
 import boto3
 from botocore.exceptions import ClientError
+
+from quickread.readers import partition
 
 KINDS = ("interest", "not_interested")
 
@@ -24,7 +27,7 @@ def _now():
 
 
 def topic_id(name):
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return re.sub(r"[\W_]+", "-", unicodedata.normalize("NFC", name.lower())).strip("-")
 
 
 def _clean(item):
@@ -65,21 +68,25 @@ def validate(t):
 
 
 def list_topics():
-    resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "TOPIC"})
+    resp = table().query(KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": partition("TOPIC")})
     items = resp["Items"]
     # shortcut: no pagination, a 1 MB page holds thousands of topics; paginate if a catalogue ever gets that big.
+    return ordered(items)
+
+
+def ordered(items):
     return sorted((_clean(i) for i in items), key=lambda t: (t["category"].lower(), t["name"].lower()))
 
 
 def get_topic(tid):
-    item = table().get_item(Key={"pk": "TOPIC", "sk": tid}).get("Item")
+    item = table().get_item(Key={"pk": partition("TOPIC"), "sk": tid}).get("Item")
     return _clean(item) if item else None
 
 
 def history(limit=20):
     resp = table().query(
         KeyConditionExpression="pk = :p",
-        ExpressionAttributeValues={":p": "HISTORY"},
+        ExpressionAttributeValues={":p": partition("HISTORY")},
         ScanIndexForward=False,
         Limit=limit,
     )
@@ -89,7 +96,7 @@ def history(limit=20):
 def _history_put(action, tid, before, after):
     # microseconds keep entries in write order; the suffix only breaks exact ties
     sk = f"{datetime.now(UTC).isoformat(timespec='microseconds')}#{secrets.token_hex(4)}"
-    item = {"pk": "HISTORY", "sk": sk, "topic_id": tid, "action": action, "undone": False}
+    item = {"pk": partition("HISTORY"), "sk": sk, "topic_id": tid, "action": action, "undone": False}
     if before:
         item["before"] = before
     if after:
@@ -100,7 +107,7 @@ def _history_put(action, tid, before, after):
 def _topic_put(t, expect_version):
     """Put for a topic, conditioned on the version we read (None = must not exist)."""
     item = {
-        "pk": "TOPIC",
+        "pk": partition("TOPIC"),
         "sk": t["id"],
         **{k: t[k] for k in ("name", "category", "kind", "keywords", "weight", "version", "updated_at")},
     }
@@ -117,7 +124,7 @@ def _topic_delete(tid, expect_version):
     return {
         "Delete": {
             "TableName": table().name,
-            "Key": {"pk": "TOPIC", "sk": tid},
+            "Key": {"pk": partition("TOPIC"), "sk": tid},
             "ConditionExpression": "version = :v",
             "ExpressionAttributeValues": {":v": expect_version},
         }
@@ -174,7 +181,11 @@ def undo_last_change():
     while last is None:
         kw = {"ExclusiveStartKey": start} if start else {}
         resp = table().query(
-            KeyConditionExpression="pk = :p", ExpressionAttributeValues={":p": "HISTORY"}, ScanIndexForward=False, Limit=50, **kw
+            KeyConditionExpression="pk = :p",
+            ExpressionAttributeValues={":p": partition("HISTORY")},
+            ScanIndexForward=False,
+            Limit=50,
+            **kw,
         )
         last = next((h for h in resp["Items"] if h["action"] != "undo" and not h.get("undone")), None)
         start = resp.get("LastEvaluatedKey")
@@ -193,7 +204,7 @@ def undo_last_change():
     mark = {
         "Update": {
             "TableName": table().name,
-            "Key": {"pk": "HISTORY", "sk": last["sk"]},
+            "Key": {"pk": partition("HISTORY"), "sk": last["sk"]},
             "UpdateExpression": "SET undone = :t",
             "ConditionExpression": "undone = :f",
             "ExpressionAttributeValues": {":t": True, ":f": False},

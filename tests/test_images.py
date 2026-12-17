@@ -98,8 +98,14 @@ def test_attach_stores_feed_picture_then_og_fallback_and_skips_the_rest(bucket, 
              {"url": "https://n.example/5", "image": "https://cdn.example/gone.jpg"}]  # fmt: skip
     items = [{"url": c["url"]} for c in cands]
     assert images.attach(items, cands, "2026-11-27", bucket) == 2
-    assert [it.get("image") for it in items] == ["images/2026-11-27/0.jpg", "images/2026-11-27/1.webp", None, None, None]
-    obj = bucket.get_object(Bucket="qr-audio", Key="images/2026-11-27/1.webp")
+    assert [it.get("image") for it in items] == [
+        "images/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-27/0.jpg",
+        "images/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-27/1.webp",
+        None,
+        None,
+        None,
+    ]
+    obj = bucket.get_object(Bucket="qr-audio", Key="images/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-27/1.webp")
     assert obj["ContentType"] == "image/webp" and obj["Body"].read() == WEBP
 
 

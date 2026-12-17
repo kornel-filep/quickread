@@ -86,12 +86,35 @@ run "plan" {
     error_message = "the quality ledger must be private and versioned, and its workgroup settings enforced (specs/010-quality-ledger)"
   }
   assert {
-    condition     = alltrue([for f in aws_lambda_function.fn : f.environment[0].variables.LEDGER_BUCKET == aws_s3_bucket.ledger.id && f.environment[0].variables.GIT_SHA == var.git_sha])
-    error_message = "every Lambda must know the ledger bucket and the deployed commit"
+    condition = alltrue([for name, f in aws_lambda_function.fn :
+      try(f.environment[0].variables.LEDGER_BUCKET == aws_s3_bucket.ledger.id, false) == contains(["daily", "judge"], name)
+      && f.environment[0].variables.GIT_SHA == var.git_sha
+      && f.environment[0].variables.OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT == "false"
+      && !contains(keys(f.environment[0].variables), "WEB_SECRET_ID")
+      && !anytrue([for st in data.aws_iam_policy_document.fn[name].statement : contains(st.actions, "secretsmanager:GetSecretValue")])
+    ])
+    error_message = "No reader job can get the legacy secret or log GenAI content. Only ledger writers get its bucket."
   }
   assert {
-    condition     = aws_lambda_function.fn["daily"].environment[0].variables.FEEDS == jsonencode(["https://example.com/feed.xml"])
-    error_message = "feeds must reach the daily Lambda"
+    condition = (aws_lambda_function.fn["dispatch"].environment[0].variables.FEEDS == jsonencode(local.feeds)
+      && alltrue([for url in ["https://example.com/feed.xml", "https://telex.hu/rss", "https://hvg.hu/rss", "https://24.hu/feed/"] : contains(local.feeds, url)])
+      && length(local.feeds) == 12 && !contains(keys(aws_lambda_function.fn["daily"].environment[0].variables), "FEEDS")
+      && aws_scheduler_schedule.daily.target[0].arn == aws_lambda_function.fn["dispatch"].arn
+      && aws_scheduler_schedule.daily.schedule_expression == "cron(0 7 * * ? *)"
+      && aws_scheduler_schedule.daily.schedule_expression_timezone == "Europe/Budapest"
+      && aws_lambda_function.fn["daily"].reserved_concurrent_executions == 5
+      && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "bedrock:InvokeModel") && anytrue([for r in st.resources : strcontains(r, "nova-pro")])])
+      && aws_lambda_function.fn["web"].environment[0].variables.DAILY_FUNCTION == aws_lambda_function.fn["daily"].function_name
+    && aws_lambda_function.fn["dispatch"].environment[0].variables.DAILY_FUNCTION == aws_lambda_function.fn["daily"].function_name)
+    error_message = "Run one shared collection of existing and new feeds, with a bounded worker for scheduled and immediate digests."
+  }
+  assert {
+    condition = (aws_scheduler_schedule.cleanup.schedule_expression == "rate(1 hour)" &&
+      aws_lambda_function.fn["cleanup"].handler == "quickread.lifecycle.handler" &&
+      aws_s3_bucket_versioning.audio.versioning_configuration[0].status == "Enabled" &&
+      contains(keys(aws_cloudwatch_metric_alarm.main), "cleanup-failed")
+    )
+    error_message = "Retry erasure every hour. Keep media versions recoverable and covered by the eraser."
   }
   assert {
     condition = alltrue([for f in aws_lambda_function.fn : f.tracing_config[0].mode == "Active" && contains(f.layers, var.adot_layer_arn)
@@ -103,17 +126,16 @@ run "plan" {
     error_message = "Transaction Search must be on"
   }
   assert {
-    condition = (aws_bedrock_model_invocation_logging_configuration.main.logging_config[0].text_data_delivery_enabled
-      && !aws_bedrock_model_invocation_logging_configuration.main.logging_config[0].image_data_delivery_enabled
-    && aws_cloudwatch_log_group.model_invocations.retention_in_days == 30)
-    error_message = "model invocation logging: text only, 30 days"
+    condition = (aws_cloudwatch_log_group.model_invocations.retention_in_days == 30 &&
+    !strcontains(aws_cloudwatch_dashboard.main.dashboard_body, "model-invocations"))
+    error_message = "Expire legacy prompt logs and remove content links from the dashboard."
   }
   assert {
     condition     = aws_cloudwatch_metric_alarm.main["learning-cost"].threshold == 100 && aws_lambda_function.fn["daily"].environment[0].variables.LEARNING_MODEL_ID == "gpt-6-luna"
     error_message = "Use the learning provider independently and alert at USD 100."
   }
   assert {
-    condition     = length(aws_cloudwatch_metric_alarm.main) == 12 && aws_cloudwatch_metric_alarm.main["story-errors"].metric_name == "StoryErrors" && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
+    condition     = length(aws_cloudwatch_metric_alarm.main) == 20 && aws_cloudwatch_metric_alarm.main["story-errors"].metric_name == "StoryErrors" && alltrue([for a in aws_cloudwatch_metric_alarm.main : a.alarm_actions == toset([aws_sns_topic.alerts.arn])])
     error_message = "every alarm must email the owner"
   }
   assert {
@@ -137,7 +159,7 @@ run "plan" {
   }
   assert {
     condition = (aws_synthetics_canary.web.schedule[0].expression == "rate(1 hour)" && aws_synthetics_canary.web.success_retention_period == 30
-      && aws_synthetics_canary.web.run_config[0].environment_variables.WEB_SECRET_ID == aws_secretsmanager_secret.web.id
+      && aws_synthetics_canary.web.run_config[0].environment_variables.CANARY_SECRET_ID == aws_secretsmanager_secret.canary.id && aws_secretsmanager_secret.canary.name == "quickread/canary"
       && !contains(keys(aws_synthetics_canary.web.run_config[0].environment_variables), "PASSWORD")
     && aws_s3_bucket_lifecycle_configuration.canary.rule[0].expiration[0].days == 30)
     error_message = "the canary runs hourly, reads the password from the secret at run time, and keeps artifacts 30 days"
@@ -156,17 +178,34 @@ run "plan" {
     error_message = "the dashboard must chart the guardrail metrics"
   }
   assert {
-    condition = alltrue([for st in data.aws_iam_policy_document.fn["web"].statement : !contains(st.actions, "dynamodb:PutItem") || (
-      length(st.actions) == 1 && one(st.condition).variable == "dynamodb:LeadingKeys" && toset(one(st.condition).values) == toset(["FEEDBACK", "FOLLOW", "LEARNING", "BLIND"])
-    )]) && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement : contains(st.actions, "dynamodb:PutItem")])
-    error_message = "the web Lambda may write owner ratings, learning and story controls only, never topics or digests (specs/007-digest-feedback)"
+    condition = alltrue([for f in data.aws_iam_policy_document.fn : alltrue([for st in f.statement :
+      alltrue([for c in st.condition : c.variable == "dynamodb:LeadingKeys"])
+      && one([for c in st.condition : c.values if c.test == "Null"]) == tolist(["false"])
+      && length(setintersection(toset(one([for c in st.condition : c.values if c.test == "ForAllValues:StringLike"])), toset(["*", "DIGEST", "TOPIC", "HISTORY", "FEEDBACK", "SEEN"]))) == 0
+      if anytrue([for action in st.actions : startswith(action, "dynamodb:") && action != "dynamodb:DescribeTable"])
+    ])])
+    error_message = "Limit each function to specific partition keys. Keep the legacy catalogue inaccessible."
   }
   assert {
-    condition = one([for st in data.aws_iam_policy_document.fn["web"].statement :
-      one(st.condition).variable == "dynamodb:LeadingKeys" && one(one(st.condition).values) == "FEEDBACK"
-      if contains(st.actions, "dynamodb:DeleteItem")
-    ]) == true
-    error_message = "the web Lambda may delete only owner ratings"
+    condition = alltrue([for st in data.aws_iam_policy_document.fn["web"].statement :
+      alltrue([for c in st.condition : !contains(c.values, "DIGEST#*") && !contains(c.values, "CONTROL")])
+      if length(setintersection(toset(st.actions), toset(["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]))) > 0
+      ]) && alltrue([for st in data.aws_iam_policy_document.fn["judge"].statement :
+      !anytrue([for a in st.actions : contains(["dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:Scan"], a)])
+    ])
+    error_message = "The web service cannot write digests or open registration. The judge cannot change reader data."
+  }
+  assert {
+    condition = (contains(local.db_grants.daily.PutItem, "SEEN#*")
+      && contains(local.db_grants.daily.ConditionCheckItem, "ACCOUNT")
+    && contains(local.db_grants.daily.ConditionCheckItem, "CONTROL"))
+    error_message = "The daily worker must check account and migration state in the transaction with the digest and repeat markers."
+  }
+  assert {
+    condition = (contains(local.db_grants.web.UpdateItem, "SESSION")
+      && contains(local.db_grants.web.GetItem, "MFA")
+    && contains(local.db_grants.web.DeleteItem, "MFA"))
+    error_message = "The reader checks MFA enrollment, consumes it once and enforces session inactivity limits."
   }
   assert {
     condition = (aws_lambda_function.fn["daily"].environment[0].variables.WEB_URL == "https://quickread.example.com/"
@@ -187,8 +226,25 @@ run "plan" {
       && aws_route53_record.dmarc.records == toset(["v=DMARC1; p=quarantine"])
       && aws_sesv2_email_identity_mail_from_attributes.domain.mail_from_domain == "mail.example.com"
       && length(aws_route53_record.dkim) == 3
-    && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "ses:SendEmail") && length(st.resources) == 2]))
+    && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "ses:SendEmail") && length(st.resources) == 1 && one(st.condition).variable == "ses:FromAddress"]))
     error_message = "the digest must be sent from the domain with DKIM, an aligned MAIL FROM and DMARC (specs/009-custom-domain)"
+  }
+  assert {
+    condition = (
+      alltrue([for k in ["web", "daily"] :
+        contains(local.db_grants[k].PutItem, "LIMIT") &&
+        anytrue([for st in data.aws_iam_policy_document.fn[k].statement : contains(st.actions, "ses:GetAccount")]) &&
+        anytrue([for st in data.aws_iam_policy_document.fn[k].statement : contains(st.actions, "ses:SendEmail") && one(st.condition).variable == "ses:FromAddress" && one(one(st.condition).values) == local.sender])
+      ])
+      && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement :
+        contains(st.actions, "ses:CreateEmailIdentity") && endswith(one(st.resources), ":identity/*@*") && anytrue([for c in st.condition : c.variable == "aws:RequestTag/Project" && one(c.values) == "quickread-reader"])
+      ])
+      && anytrue([for st in data.aws_iam_policy_document.fn["cleanup"].statement :
+        contains(st.actions, "ses:DeleteEmailIdentity") && endswith(one(st.resources), ":identity/*@*") && one(st.condition).variable == "aws:ResourceTag/Project" && one(one(st.condition).values) == "quickread-reader"
+      ])
+      && alltrue([for k, f in data.aws_iam_policy_document.fn : alltrue([for st in f.statement : k == "cleanup" || !contains(st.actions, "ses:DeleteEmailIdentity")])])
+    )
+    error_message = "Pace SES sends, restrict the sender and manage only tagged reader email addresses."
   }
   assert {
     condition = (aws_s3_bucket_public_access_block.audio.block_public_acls && aws_s3_bucket_public_access_block.audio.block_public_policy
@@ -197,8 +253,8 @@ run "plan" {
     error_message = "the audio bucket must be private and reach both Lambdas (specs/007-polly-audio-digest)"
   }
   assert {
-    condition = (anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "s3:PutObject") && contains(st.resources, "${aws_s3_bucket.audio.arn}/images/*")])
-    && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement : contains(st.actions, "s3:GetObject") && contains(st.resources, "${aws_s3_bucket.audio.arn}/images/*")]))
+    condition = (anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "s3:PutObject") && contains(st.resources, "${aws_s3_bucket.audio.arn}/images/????????????????????????????????/*")])
+    && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement : contains(st.actions, "s3:GetObject") && contains(st.resources, "${aws_s3_bucket.audio.arn}/images/????????????????????????????????/*")]))
     error_message = "the daily run must store article pictures and the web view sign them, under images/ only (specs/012-article-pictures)"
   }
   assert {
@@ -206,8 +262,18 @@ run "plan" {
     error_message = "the Anthropic key secret exists (specs/013-claude-provider; the runtime's grant: modules/agents tests), and the agents stay on Nova by default"
   }
   assert {
-    condition     = random_password.web.length >= 32
-    error_message = "web password must be long"
+    condition = (aws_cognito_user_pool.readers.admin_create_user_config[0].allow_admin_create_user_only
+      && aws_cognito_user_pool.readers.mfa_configuration == "OPTIONAL"
+      && aws_cognito_user_pool.readers.software_token_mfa_configuration[0].enabled
+      && aws_cognito_user_pool.readers.deletion_protection == "ACTIVE"
+      && aws_cognito_user_pool.readers.password_policy[0].minimum_length >= 15
+      && one(aws_cognito_user_pool.readers.account_recovery_setting[0].recovery_mechanism).name == "admin_only"
+      && aws_cognito_user_pool_client.web.generate_secret
+      && aws_cognito_user_pool_client.web.explicit_auth_flows == toset(["ALLOW_ADMIN_USER_PASSWORD_AUTH"])
+      && aws_cognito_user_pool_client.web.prevent_user_existence_errors == "ENABLED"
+      && aws_lambda_function.fn["web"].environment[0].variables.USER_POOL == aws_cognito_user_pool.readers.id
+    && aws_lambda_function.fn["web"].environment[0].variables.CLIENT_ID == aws_cognito_user_pool_client.web.id)
+    error_message = "Only the server can create accounts, sign in readers, manage recovery and enforce the owner's authenticator."
   }
   assert {
     condition = (aws_s3_bucket_public_access_block.demo.block_public_policy && aws_s3_bucket_public_access_block.demo.restrict_public_buckets

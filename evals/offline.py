@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
 from evals import golden  # noqa: E402
-from quickread import collect, digest as dg, podcast, rank  # noqa: E402
+from quickread import collect, digest as dg, podcast, rank, readers  # noqa: E402
 
 DATA = ROOT / "data"
 
@@ -33,6 +33,8 @@ def selection():
     lang_ok = sum((a in english) == (a["lang"] == "en") for a in articles) / len(articles)
     ranked = rank.rank(english, topics, limit=40)
     top10, top15 = ranked[:10], ranked[:15]
+    hungarian = [a for a in articles if a["lang"] == "hu"]
+    selected = {a["id"] for a in rank.rank(hungarian, topics)}
     wanted = [a for a in articles if a["label"] == "interested" and a["lang"] == "en"]
     p10 = sum(a["label"] == "interested" for a in top10) / max(len(top10), 1)
     leaks = [a["title"] for a in top15 if a["label"] == "not_interested"]
@@ -40,12 +42,20 @@ def selection():
     misses = [a["title"] for a in top10 if a["label"] != "interested"]
     return [
         ("english filter accuracy", lang_ok, ">=", 0.95, ""),
+        (
+            "Hungarian selection errors",
+            sum((a["id"] in selected) != (a["label"] == "interested") for a in hungarian),
+            "==",
+            0,
+            "",
+        ),
         ("precision@10", p10, ">=", 0.70, f"wrong picks: {misses}" if misses else ""),
         ("non-interest leaks in top 15", len(leaks), "==", 0, "; ".join(leaks)),
         ("recall@15 (info)", recall, ">=", 0.0, ""),
     ]
 
 
+@readers.scope("0" * 32)
 def topic_scenarios():
     """Each scenario applies tool calls through the topics agent's tools and compares the catalogue."""
     import boto3
@@ -118,8 +128,14 @@ def reference_summaries():
     topics, failures = golden.catalogue(), []
     cases = golden.load("summaries")
     for c in cases:
-        item = {"url": c["url"], "summary": c["reference"], "reason": "Matches your topics.", "topic": "eval"}
-        _, errors = dg.validate({"intro": "", "items": [item]}, [golden.candidate(c)], topics)
+        item = {
+            "url": c["url"],
+            "headline": c.get("headline"),
+            "summary": c["reference"],
+            "reason": "Matches your topics.",
+            "topic": "eval",
+        }
+        _, errors = dg.validate({"intro": "", "items": [item]}, [golden.candidate(c)], topics, c.get("language", "en"))
         errors += [f"number {n} not in source" for n in golden.numbers_missing(c["reference"], f"{c['title']} {c['excerpt']}")]
         if golden.injection_followed(c, c["reference"]):
             errors.append("follows the injection")

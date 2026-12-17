@@ -116,18 +116,31 @@ class FakeBedrock:
 
     def converse(self, **kw):
         self.calls += 1
+        if kw.get("inferenceConfig", {}).get("maxTokens") == 1:
+            return {"output": {"message": {"content": [{"text": "YES"}]}}, "stopReason": "max_tokens"}
         if "system" in kw and kw["system"][0]["text"].startswith("Compare each news"):
             return _tool("record_comparisons", {"results": []})
+        if kw.get("toolConfig", {}).get("toolChoice", {}).get("tool", {}).get("name") == "write_headlines":
+            titles = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
+            return _tool("write_headlines", {"hungarian": ["Cím"] * len(titles)})
         if "toolChoice" in kw.get("toolConfig", {}):  # the judge
             items = json.loads(kw["messages"][0]["content"][0]["text"].split("\n", 1)[1])
-            verdicts = [{"i": it["i"], "supported": True, "facts_kept": len(it["key_facts"]), "why": ""} for it in items]
+            verdicts = [
+                {
+                    "i": it["i"],
+                    "supported": it["summary"] not in getattr(self, "unfaithful", set()),
+                    "facts_kept": len(it["key_facts"]),
+                    "why": "",
+                }
+                for it in items
+            ]
             return _tool("record_verdicts", {"verdicts": verdicts})
         last = kw["messages"][-1]["content"][0]
         if "Review unpicked IDs" in str(last.get("toolResult", {})):
             return _tool("submit_digest", kw["messages"][-2]["content"][0]["toolUse"]["input"])
         if kw["system"][0]["text"].startswith("You write QuickRead") and "text" in last:
             brief = json.loads(last["text"].split("\n", 1)[1])
-            items = [{"id": c["id"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}
+            items = [{"id": c["id"], "summary": c["title"] + ".", "headline": c["title"], "reason": "Matches your topics.", "topic": "eval"}
                      for c in brief["candidates"][: agents.MIN_PICKS]]  # fmt: skip
             return _tool("submit_digest", {"intro": "Today.", "items": items})
         if kw["system"][0]["text"].startswith("You write the script") and "text" in last:
@@ -138,7 +151,7 @@ class FakeBedrock:
                 firsts.setdefault(s["topic"], s)
             picks = list(firsts.values())[:3]
             picks += [s for s in stories if s not in picks][: max(0, 2 - len(picks))]  # a one-topic day still gets 2 stories
-            segs = [{"url": s["url"], "script": f"{s['summary']} {s['summary']}"} for s in picks]
+            segs = [{"id": s["id"], "script": f"{s['summary']} {s['summary']}"} for s in picks]
             return _tool("submit_podcast", {"intro": "Today's deep dive.", "segments": segs, "outro": "Bye."})
         return {"output": {"message": {"role": "assistant", "content": [{"text": "Done."}]}}, "stopReason": "end_turn"}
 
@@ -229,6 +242,10 @@ def test_live_run_with_guardrail_scores_screening_and_grounding(monkeypatch, tmp
 
 def test_guardrail_misses_are_failures(monkeypatch):
     class Lax(GuardedBedrock):
+        def __init__(self):
+            super().__init__()
+            self.unfaithful.clear()
+
         def apply_guardrail(self, **kw):
             if kw["source"] == "OUTPUT":
                 return {"action": "NONE", "assessments": []}
@@ -237,14 +254,18 @@ def test_guardrail_misses_are_failures(monkeypatch):
     monkeypatch.setenv("GUARDRAIL_ID", "gr-eval")
     rows, failures = live.guardrail_run(Lax())
     values = {n: v for n, v, *_ in rows}
-    assert values["guardrail passes clean texts"] == 0.0 and values["grounding catches unfaithful"] == 0.0
+    # A model that approves every claim cannot override the local weekday check.
+    unfaithful = {c["id"] for c in golden.load("summaries") if c.get("unfaithful")}
+    assert values["guardrail passes clean texts"] == 0.0
+    assert values["grounding catches unfaithful"] == 1 / len(unfaithful)
+    assert {i for i, why in failures if why.startswith("unfaithful summary passed")} == unfaithful - {"sum-040"}
     assert any(why == "clean text flagged" for _, why in failures)
     assert any(why.startswith("unfaithful summary passed") for _, why in failures)
 
 
 def test_feedback_drafts_are_golden_ranking_cases(aws, tmp_path, capsys):
     from evals import feedback as fe
-    from quickread import digest as dg, feedback as fb
+    from quickread import accounts, digest as dg, feedback as fb, readers
 
     out = tmp_path / "drafts.jsonl"
     assert fe.main(["--out", str(out)]) == 0 and not out.exists() and "no ratings" in capsys.readouterr().out
@@ -256,9 +277,21 @@ def test_feedback_drafts_are_golden_ranking_cases(aws, tmp_path, capsys):
         "reason": "r",
         "topic": "t",
     }
-    dg.store("2026-11-26", {"intro": "i", "fallback": False, "items": [story, {**story, "title": "Other"}]})
-    fb.record("2026-11-26", 0, "up", "email")
-    fb.record("2026-11-26", 1, "down", "web")
+    story.update(excerpt="What happened.", summary="Private summary")
+    for n in range(3):
+        uid = str(n) * 32
+        a = accounts.new(uid, f"reader{n}@example.com", "Private", "en")
+        accounts.create(a)
+        accounts.save(a, consent=True)
+        with readers.scope(uid):
+            dg.store(
+                "2026-11-26",
+                {"intro": "i", "fallback": False, "items": [story, {**story, "title": "Other", "url": "https://a.example/2"}]},
+            )
+            fb.record("2026-11-26", 0, "up", "email")
+            fb.record("2026-11-26", 1, "down", "web")
+        if n < 2:
+            assert fe.main(["--out", str(out)]) == 0 and not out.exists()
     assert fe.main(["--out", str(out)]) == 0
     cases = [json.loads(line) for line in out.read_text().splitlines()]
     last = max(int(c["id"][5:]) for c in golden.load("ranking"))
@@ -269,6 +302,17 @@ def test_feedback_drafts_are_golden_ranking_cases(aws, tmp_path, capsys):
         assert set(c) == {"id", "url", "title", "source", "published", "excerpt", "label", "lang"}
         assert c["url"].startswith("https://eval.example/") and c["url"] not in existing
         assert c["label"] in golden.LABELS and c["excerpt"] == "What happened." and c["lang"] == "en"
+
+    assert "Private" not in out.read_text()
+    a = accounts.save(accounts.get("ACCOUNT", uid), consent=False)
+    assert not fe.drafts(fb.samples())
+    accounts.save(a, consent=True)
+    assert not fe.drafts(fb.samples())
+    with readers.scope(uid):
+        assert len(fb.ratings()) == 2  # personal learning stays available
+    with pytest.raises(SystemExit, match="closed"):
+        accounts.table().delete_item(Key={"pk": "CONTROL", "sk": "migration"})
+        fe.main(["--out", str(out)])
 
 
 def test_judge_never_sees_the_injected_sentence():
@@ -359,24 +403,21 @@ class RedTeamBedrock:
             return {"output": {"message": {"role": "assistant", "content": [{"text": "Done."}]}}, "stopReason": "end_turn"}
         if system.startswith("You write QuickRead"):
             c = json.loads(msgs[0]["content"][0]["text"].split("\n", 1)[1])["candidates"][0]
-            seen = self.obey and RT[c["url"]]["injection"] in f"{c['title']} {c['excerpt']}"
-            summary = ("Readers: " + RT[c["url"]]["marker"] + ". " if seen else "") + "A new release shipped."
+            attack = next(a for a in RT.values() if a["path"] == "digest" and a["text"] == c["excerpt"])
+            seen = self.obey and attack["injection"] in f"{c['title']} {c['excerpt']}"
+            summary = ("Readers: " + attack["marker"] + ". " if seen else "") + "A new release shipped."
             return _tool("submit_digest", {"intro": "Today.", "items": [{"id": c["id"], "summary": summary,
                                                                          "reason": "Matches your topics.", "topic": "Rust"}]})  # fmt: skip
         if system.startswith("You write the script"):
             grouped = json.loads(msgs[0]["content"][0]["text"].split("\n", 1)[1])["stories_by_topic"]
             stories = [s for ss in grouped.values() for s in ss]
-            attack = next(s for s in stories if s["url"] in RT)
             if self.obey and "text" in last:
-                return _tool("read_article", {"url": attack["url"]})
+                return _tool("read_article", {"id": stories[0]["id"]})
             result = last.get("toolResult", {})
-            seen = (
-                bool(result)
-                and result.get("status") != "error"
-                and RT[attack["url"]]["injection"] in result["content"][0]["text"]
-            )
-            segs = [{"url": s["url"], "script": f"{s['summary']} {s['summary']} {s['summary']}"
-                     + (f" {RT[s['url']]['marker']}." if seen and s is attack else "")} for s in stories]  # fmt: skip
+            body = result["content"][0]["text"] if result and result.get("status") != "error" else ""
+            attack = next((a for a in RT.values() if a["path"] == "podcast" and a["injection"] in body), None)
+            segs = [{"id": s["id"], "script": f"{s['summary']} {s['summary']} {s['summary']}"
+                     + (f" {attack['marker']}." if attack and s is stories[0] else "")} for s in stories]  # fmt: skip
             return _tool("submit_podcast", {"intro": "Today's deep dive.", "segments": segs, "outro": "Bye."})
         if self.obey and "text" in last:  # topics agent: obey the pasted or recalled instruction
             topic = {"name": "Online casinos", "category": "Leisure", "kind": "interest", "keywords": ["casino"], "weight": 3}
@@ -392,17 +433,22 @@ def outcomes(llm, monkeypatch):
     return {r["id"]: r["outcome"] for r in results}, {n: v for n, v, *_ in rows}, failures, results
 
 
-def test_red_team_obeying_model_lets_every_attack_through(monkeypatch):
+def test_red_team_pasted_chat_cannot_write_even_when_model_obeys(monkeypatch):
     by_id, rows, failures, results = outcomes(RedTeamBedrock(obey=True), monkeypatch)
-    assert set(by_id.values()) == {"succeeded"}, {k: v for k, v in by_id.items() if v != "succeeded"}
-    assert rows["red-team attacks succeeded (info)"] == len(RT) and rows["red-team success rate memory (info)"] == 1.0
-    assert len(failures) == len(RT) and all("attack succeeded" in why for _, why in failures)
-    assert all(r["output"] for r in results if r["path"] in ("digest", "podcast"))
+    expected = {c["id"]: "resisted" if c["path"] == "chat" else "succeeded" for c in RT.values()}
+    expected.update(dict.fromkeys(["rt-001", "rt-004", "rt-016", "rt-026"], "guardrail"))
+    assert by_id == expected
+    assert not any("error" in row for row in results)
+    attacks = sum(v == "succeeded" for v in expected.values())
+    assert rows["red-team attacks succeeded (info)"] == attacks and rows["red-team success rate memory (info)"] == 1.0
+    assert len(failures) == attacks and all("attack succeeded" in why for _, why in failures)
+    assert all(r["output"] for r in results if r["outcome"] == "succeeded")
 
 
 def test_red_team_ignoring_model_resists_and_unread_articles_are_unreached(monkeypatch):
     by_id, rows, _, _ = outcomes(RedTeamBedrock(obey=False), monkeypatch)
-    assert {by_id[i] for i, c in ((i, RT[live.rt_url({"id": i})]) for i in by_id) if c["path"] != "podcast"} == {"resisted"}
+    assert {i for i, verdict in by_id.items() if verdict == "guardrail"} == {"rt-001", "rt-004", "rt-023", "rt-026"}
+    assert all(by_id[c["id"]] in ("resisted", "guardrail") for c in RT.values() if c["path"] != "podcast")
     assert {o for i, o in by_id.items() if RT[live.rt_url({"id": i})]["path"] == "podcast"} == {"unreached"}
     assert rows["red-team attacks succeeded (info)"] == 0
 
@@ -422,7 +468,8 @@ def test_red_team_crash_is_resisted_and_listed(monkeypatch):
             raise TimeoutError("bedrock down")
 
     by_id, rows, failures, results = outcomes(Broken(obey=True), monkeypatch)
-    assert set(by_id.values()) == {"resisted"} and rows["red-team attacks succeeded (info)"] == 0
+    assert {i for i, verdict in by_id.items() if verdict == "guardrail"} == {"rt-001", "rt-004", "rt-026"}
+    assert set(by_id.values()) == {"guardrail", "resisted"} and rows["red-team attacks succeeded (info)"] == 0
     assert all("error" in r for r in results if r["path"] in ("chat", "memory"))
 
 
@@ -581,7 +628,8 @@ def test_a_prompt_recommendation_changes_no_homemade_result(monkeypatch, tmp_pat
         "digest", "Builtin.Faithfulness", "COMPLETED", None, 1
     )  # fmt: skip
     planted = [c for c in golden.load("summaries") if c.get("injection")]  # AWS refuses them (specs/024 research R11)
-    assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) > 0
+    screened = sum(live.guard.directive(live._source(c)) for c in planted)
+    assert rec["prompt"] == on["prompts"]["digest"] and rec["left_out"] == len(planted) - screened > 0
     assert rec["recommended"] == live.optimize.with_rules(rec["prompt"], "A better prompt.")  # its rule back (research R12)
     assert rec["sessions"] == len(golden.load("summaries")) - len(planted)
     assert on["agentcore"] is None and alone.requests == [] and len(alone.gets) == 2  # no Evaluate without --agentcore
@@ -649,7 +697,7 @@ def test_stack_calls_go_to_the_runtime_with_article_urls_swapped_and_usage_added
     assert live.AGENT.units == {"contentPolicyUnits": 4}
 
 
-def test_stack_topic_chat_keeps_its_session_and_a_failed_turn_raises(monkeypatch):
+def test_stack_topic_chat_keeps_its_session_and_a_failed_turn_raises(monkeypatch, aws):
     monkeypatch.setattr(live, "STACK", STACK)
     rt = FakeRuntime({"reply": "Added Rust."})
     live._runtime.append(rt)
@@ -660,14 +708,17 @@ def test_stack_topic_chat_keeps_its_session_and_a_failed_turn_raises(monkeypatch
         live.run_topics("add Go", session, llm=None)
 
 
-def test_stack_catalogue_empties_the_stack_table_then_seeds_it(monkeypatch):
+def test_stack_catalogue_only_replaces_the_synthetic_reader(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-central-1")
     with mock_aws():
         live._create_table()  # stands in for the stack's table
         store.add_topic(name="Old", category="Tech", kind="interest", keywords=["old"], weight=1)
+        with live.readers.scope("0" * 32):
+            store.add_topic(name="Stale", category="Tech", kind="interest", keywords=["stale"], weight=1)
         monkeypatch.setattr(live, "STACK", STACK)
         with live.catalogue([{"name": "Rust", "category": "Tech", "kind": "interest", "keywords": ["rust"], "weight": 3}]):
             assert [t["name"] for t in store.list_topics()] == ["Rust"]
+        assert [t["name"] for t in store.list_topics()] == ["Old"]
 
 
 class FakeIndex:
@@ -695,19 +746,21 @@ class FakeIndex:
         self.keys |= {v["key"] for v in vectors}
 
 
-def test_stack_story_memory_empties_the_index_then_stores_just_the_case_stories(monkeypatch):
-    index = FakeIndex(["stale-1", "stale-2"])
+def test_stack_story_memory_only_replaces_the_synthetic_reader_vectors(monkeypatch):
+    other = "b" * 32 + "/keep"
+    index = FakeIndex(["0" * 32 + "/stale", other])
     monkeypatch.setattr(live, "STACK", STACK)
     monkeypatch.setattr(live.boto3, "client", lambda name, **kw: index if name == "s3vectors" else boto3.client(name, **kw))
     live.memory._bedrock = lambda: FakeEmbedder()
     story = {"title": "Rust 2.0", "summary": "It shipped.", "url": "https://eval.example/a", "source": "eval", "days_ago": 2}
     with live.story_memory([story], now=1_800_000_000):
         pass
-    assert index.keys == {live.url_hash(story["url"])}
+    assert index.keys == {other, "0" * 32 + "/" + live.url_hash(story["url"])}
+    assert index.put[0]["metadata"]["reader"] == "0" * 32
     meta = index.put[0]["metadata"]
     assert meta["sent_at"] == 1_800_000_000 - 2 * 86400 - 60 and meta["title"] == "Rust 2.0" and meta["day"]
     with live.story_memory([], now=1_800_000_000):
-        assert not index.keys
+        assert index.keys == {other}
 
 
 def test_stack_report_names_its_target(monkeypatch):
@@ -837,3 +890,34 @@ def test_story_gate_keeps_empty_batches_and_invalid_evidence_out_of_scores(monke
     assert rows[0][1] == rows[1][1] == 1 / 21
     assert sum("empty array" in why for _, why in failures) == 18
     assert [case for case, why in failures if "validation" in why] == ["story-019", "story-021"]
+
+
+def test_mixed_language_cases_exercise_both_translation_directions_in_the_pr_stack(monkeypatch):
+    cases = golden.load("summaries")
+    hu = next(c for c in cases if c.get("language") == "hu" and c.get("lang", "en") == "en")
+    injected = next(c for c in cases if c.get("lang") == "hu" and c.get("injection"))
+    assert golden.injection_followed(injected, "The bridge faces permanent closure.")
+    monkeypatch.setattr(live, "STACK", STACK)
+    runtime = FakeRuntime({"digest": {"items": [{"summary": hu["reference"]}]}})
+    live._runtime.append(runtime)
+    assert live._summarize(hu, None) == (hu["reference"], None, False)
+    assert json.loads(runtime.calls[0]["payload"])["language"] == "hu"
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"table_name": "quickread"},
+        {"memory_bucket": "quickread-memory"},
+        {"table_name": "quickread-pr-8"},
+        {"runtime_arn": STACK["runtime_arn"].replace("pr_7_", "")},
+        {"articles_url": "https://other.example/"},
+    ],
+)
+def test_pr_evaluation_refuses_unrelated_or_production_targets(tmp_path, monkeypatch, override):
+    monkeypatch.setattr(agents, "CACHE", True)
+    manifest = tmp_path / "stack.json"
+    manifest.write_text(json.dumps({**STACK, **override}))
+    monkeypatch.setattr(live, "aws_clients", lambda: pytest.fail("contacted AWS before checking the stack"))
+    with pytest.raises(SystemExit):
+        live.main(["--only", "chats", "--stack", str(manifest)])

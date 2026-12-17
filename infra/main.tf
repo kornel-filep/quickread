@@ -29,14 +29,22 @@ resource "aws_dynamodb_table" "main" {
   }
 }
 
-resource "random_password" "web" {
-  length  = 32
-  special = false
+# Keep the deployed password available to the migration operator. Never read or replace it here.
+removed {
+  from = random_password.web
+  lifecycle { destroy = false }
+}
+removed {
+  from = random_password.cookie_key
+  lifecycle { destroy = false }
+}
+removed {
+  from = aws_secretsmanager_secret_version.web
+  lifecycle { destroy = false }
 }
 
-resource "random_password" "cookie_key" {
-  length  = 64
-  special = false
+resource "aws_secretsmanager_secret" "canary" {
+  name = "quickread/canary"
 }
 
 resource "aws_secretsmanager_secret" "web" {
@@ -53,9 +61,45 @@ resource "aws_secretsmanager_secret" "openai" {
   name = "quickread/openai"
 }
 
-resource "aws_secretsmanager_secret_version" "web" {
-  secret_id     = aws_secretsmanager_secret.web.id
-  secret_string = jsonencode({ password = random_password.web.result, cookie_key = random_password.cookie_key.result })
+# The verified address lives in QuickRead. Cognito uses the immutable account ID.
+resource "aws_cognito_user_pool" "readers" {
+  name                = "quickread-readers"
+  deletion_protection = "ACTIVE"
+  mfa_configuration   = "OPTIONAL"
+
+  admin_create_user_config { allow_admin_create_user_only = true }
+  software_token_mfa_configuration { enabled = true }
+  account_recovery_setting {
+    recovery_mechanism {
+      name     = "admin_only"
+      priority = 1
+    }
+  }
+  password_policy {
+    minimum_length                   = 15
+    require_lowercase                = false
+    require_uppercase                = false
+    require_numbers                  = false
+    require_symbols                  = false
+    temporary_password_validity_days = 1
+  }
+}
+
+resource "aws_cognito_user_pool_client" "web" {
+  name                          = "quickread-web"
+  user_pool_id                  = aws_cognito_user_pool.readers.id
+  generate_secret               = true
+  explicit_auth_flows           = ["ALLOW_ADMIN_USER_PASSWORD_AUTH"]
+  prevent_user_existence_errors = "ENABLED"
+  enable_token_revocation       = true
+  access_token_validity         = 5
+  id_token_validity             = 5
+  refresh_token_validity        = 1
+  token_validity_units {
+    access_token  = "minutes"
+    id_token      = "minutes"
+    refresh_token = "hours"
+  }
 }
 
 # Semantic memory of sent stories (specs/007-semantic-memory): Titan V2 embeddings, queried by the daily run (dedup)
@@ -125,7 +169,7 @@ resource "aws_s3_object" "agent_code" {
 # ---------------------------------------------------------------- audio digest (specs/007-polly-audio-digest)
 
 # Polly writes one MP3 per digest here, and the daily run its article pictures (images/, specs/012-article-pictures);
-# the web view hands out 1-hour presigned GET URLs. Kept as long as digests.
+# the web view hands out 15-minute presigned GET URLs. Kept as long as digests.
 resource "aws_s3_bucket" "audio" {
   bucket_prefix = "quickread-audio-"
 }
@@ -136,6 +180,42 @@ resource "aws_s3_bucket_public_access_block" "audio" {
   block_public_policy     = true
   ignore_public_acls      = true
   restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_versioning" "audio" {
+  bucket = aws_s3_bucket.audio.id
+  versioning_configuration { status = "Enabled" }
+}
+
+# Keep the last collection only. Never expire the erasure markers.
+resource "aws_s3_bucket_lifecycle_configuration" "audio" {
+  bucket     = aws_s3_bucket.audio.id
+  depends_on = [aws_s3_bucket_versioning.audio]
+  rule {
+    id     = "old-collections"
+    status = "Enabled"
+    filter { prefix = "feeds/" }
+    noncurrent_version_expiration { noncurrent_days = 1 }
+  }
+  rule {
+    id     = "incomplete-uploads"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload { days_after_initiation = 1 }
+  }
+}
+
+resource "aws_s3_bucket_policy" "tls" {
+  for_each = { audio = aws_s3_bucket.audio.id, ledger = aws_s3_bucket.ledger.id }
+  bucket   = each.value
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Deny", Principal = "*", Action = "s3:*"
+      Resource  = ["arn:aws:s3:::${each.value}", "arn:aws:s3:::${each.value}/*"]
+      Condition = { Bool = { "aws:SecureTransport" = "false" } }
+    }]
+  })
 }
 
 # ---------------------------------------------------------------- agents: AgentCore Runtime + guardrail
@@ -191,76 +271,175 @@ locals {
     actions   = ["bedrock-agentcore:InvokeAgentRuntime"]
     resources = [module.agents.runtime_arn, "${module.agents.runtime_arn}/*"]
   }
+  feeds = distinct(concat(var.feeds, [
+    "https://feeds.bbci.co.uk/news/world/rss.xml",
+    "https://feeds.bbci.co.uk/news/business/rss.xml",
+    "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+    "https://feeds.bbci.co.uk/news/health/rss.xml",
+    "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+    "https://feeds.bbci.co.uk/sport/rss.xml",
+    "https://www.theguardian.com/culture/rss",
+    "https://www.theguardian.com/environment/rss",
+    "https://telex.hu/rss",
+    "https://hvg.hu/rss",
+    "https://24.hu/feed/",
+  ]))
+  daily_name = "quickread-daily"
+  worker = {
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["${format(local.arn_pfx, "lambda")}:function:${local.daily_name}"]
+  }
+  mail = {
+    actions    = ["ses:SendEmail"]
+    resources  = [aws_sesv2_email_identity.domain.arn]
+    conditions = [{ test = "StringEquals", variable = "ses:FromAddress", values = [local.sender] }]
+  }
+  mail_quota       = { actions = ["ses:GetAccount"], resources = ["*"] }
+  recipients       = ["${format(local.arn_pfx, "ses")}:identity/*@*"]
+  recipient_lookup = { actions = ["ses:GetEmailIdentity"], resources = local.recipients }
+  snapshot         = "${aws_s3_bucket.audio.arn}/feeds/current.json.gz"
+  media            = [for folder in ["audio", "images"] : "${aws_s3_bucket.audio.arn}/${folder}/????????????????????????????????/*"]
+  ledger_writers   = ["daily", "judge"]
+  # Only scoped keys are accessible. The legacy partitions stay offline for rollback.
+  private_keys = ["TOPIC#*", "HISTORY#*", "DIGEST#*", "FEEDBACK#*", "FOLLOW#*", "LEARNING#*", "RANKING#*", "BLIND#*"]
+  db_grants = {
+    web = {
+      GetItem            = concat(local.private_keys, ["CALIBRATION#*", "ACCOUNT", "SESSION", "EMAIL", "INVITE", "VERIFY", "USAGE", "CONTROL", "MFA"])
+      Query              = concat(local.private_keys, ["ACCOUNT", "INVITE"])
+      PutItem            = ["LIMIT", "RECIPIENT", "TOPIC#*", "HISTORY#*", "FEEDBACK#*", "FOLLOW#*", "LEARNING#*", "BLIND#*", "CALIBRATION#*", "ACCOUNT", "EMAIL", "MFA", "SESSION", "CHAT", "VERIFY", "INVITE", "PROVISION"]
+      UpdateItem         = ["INVITE", "LIMIT", "USAGE", "ACCOUNT", "SESSION"]
+      DeleteItem         = ["CALIBRATION#*", "FEEDBACK#*", "EMAIL", "SESSION", "MFA", "PROVISION", "VERIFY"]
+      ConditionCheckItem = ["CONTROL"]
+    }
+    dispatch = { GetItem = ["CONTROL"], Query = ["ACCOUNT"] }
+    daily = {
+      GetItem            = ["ACCOUNT", "CONTROL", "DIGEST#*", "LEARNING#*"]
+      Query              = ["TOPIC#*", "FEEDBACK#*", "DIGEST#*", "FOLLOW#*"]
+      PutItem            = ["LIMIT", "DIGEST#*", "RANKING#*", "LEARNING#*", "RUN#*", "SEEN#*"]
+      UpdateItem         = ["USAGE"]
+      DeleteItem         = ["RUN#*"]
+      BatchGetItem       = ["SEEN#*", "LABEL#*"]
+      BatchWriteItem     = ["LABEL#*"]
+      ConditionCheckItem = ["ACCOUNT", "CONTROL"]
+    }
+    cleanup = {
+      GetItem        = ["ACCOUNT", "CONTROL", "EMAIL"]
+      UpdateItem     = ["RECIPIENT"]
+      Query          = concat(local.private_keys, ["RECIPIENT", "SEEN#*", "LABEL#*", "RUN#*", "CALIBRATION#*", "ACCOUNT", "SESSION", "MFA", "CHAT", "PROVISION"])
+      DeleteItem     = ["ACCOUNT", "EMAIL", "PROVISION", "RECIPIENT"]
+      BatchWriteItem = concat(local.private_keys, ["SEEN#*", "LABEL#*", "RUN#*", "CALIBRATION#*", "SESSION", "MFA", "CHAT"])
+    }
+    judge = {
+      GetItem = ["ACCOUNT", "DIGEST#*", "CONTROL"]
+      Query   = ["ACCOUNT", "FEEDBACK#*", "RANKING#*", "BLIND#*"]
+    }
+  }
   functions = {
+    dispatch = {
+      handler = "quickread.jobs.dispatch"
+      timeout = 300
+      memory  = 512
+      env = {
+        TIMEZONE       = var.timezone
+        DAILY_FUNCTION = local.daily_name
+        AUDIO_BUCKET   = aws_s3_bucket.audio.id
+        FEEDS          = jsonencode(local.feeds)
+      }
+      statements = [
+        local.worker,
+        { actions = ["s3:PutObject"], resources = [local.snapshot] },
+      ]
+    }
     daily = {
       handler = "quickread.daily.handler"
       timeout = 900
       memory  = 512
       env = {
         LEARNING_MODEL_ID = var.learning_model_id
-        FEEDS             = jsonencode(var.feeds)
-        EMAIL             = var.email
         TIMEZONE          = var.timezone
         MEMORY_BUCKET     = aws_s3vectors_vector_bucket.memory.vector_bucket_name
         BEDROCK_REGION    = var.bedrock_region
         SENDER            = local.sender
-        WEB_URL           = local.web_url # rating and listen links in the email (specs/009-custom-domain)
-        WEB_SECRET_ID     = aws_secretsmanager_secret.web.id
+        WEB_URL           = local.web_url
         AUDIO_BUCKET      = aws_s3_bucket.audio.id
       }
       statements = [
-        { actions = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:BatchGetItem", "dynamodb:BatchWriteItem"], resources = [aws_dynamodb_table.main.arn] },
-        { actions = ["ses:SendEmail"], resources = [aws_sesv2_email_identity.owner.arn, aws_sesv2_email_identity.domain.arn] },
+        local.mail, local.mail_quota,
         { actions = ["s3vectors:QueryVectors", "s3vectors:GetVectors", "s3vectors:PutVectors"], resources = [aws_s3vectors_index.stories.index_arn] },
         { actions = ["bedrock:InvokeModel"], resources = [local.embed_model] },
-        { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
+        local.invoke_judge,
         local.invoke_runtime,
-        # audio digest: Polly synthesis tasks have no resource ARN; Polly writes the MP3 with this role's s3:PutObject
+        # Polly writes each MP3 with the worker's s3:PutObject grant.
         { actions = ["polly:StartSpeechSynthesisTask", "polly:GetSpeechSynthesisTask"], resources = ["*"] },
-        { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*", "${aws_s3_bucket.audio.arn}/images/*"] }, # + article pictures (specs/012)
+        { actions = ["s3:PutObject"], resources = local.media },
+        { actions = ["s3:GetObject"], resources = [local.snapshot] },
       ]
     }
     web = {
       handler = "quickread.web.handler"
       timeout = 300
-      memory  = 256
-      env     = { WEB_SECRET_ID = aws_secretsmanager_secret.web.id, AUDIO_BUCKET = aws_s3_bucket.audio.id, TIMEZONE = var.timezone }
+      memory  = 512
+      env = {
+        USER_POOL      = aws_cognito_user_pool.readers.id
+        CLIENT_ID      = aws_cognito_user_pool_client.web.id
+        AUDIO_BUCKET   = aws_s3_bucket.audio.id
+        DAILY_FUNCTION = local.daily_name
+        WEB_URL        = local.web_url
+        TIMEZONE       = var.timezone
+        SENDER         = local.sender
+      }
       statements = [
-        { actions = ["dynamodb:Query", "dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
-        # owner ratings, learning preferences and story controls only: the web view must not be able to overwrite topics or digests
         {
-          actions    = ["dynamodb:PutItem"], resources = [aws_dynamodb_table.main.arn]
-          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK", "FOLLOW", "LEARNING", "BLIND"] }]
+          actions = [
+            "cognito-idp:AdminCreateUser", "cognito-idp:AdminSetUserPassword", "cognito-idp:AdminInitiateAuth",
+            "cognito-idp:AdminRespondToAuthChallenge", "cognito-idp:AdminSetUserMFAPreference", "cognito-idp:DescribeUserPoolClient"
+          ]
+          resources = [aws_cognito_user_pool.readers.arn]
         },
+        { actions = ["s3:GetObject"], resources = concat(local.media, [local.snapshot]) },
+        local.invoke_runtime, local.mail, local.mail_quota, local.worker, local.recipient_lookup,
         {
-          actions    = ["dynamodb:DeleteItem"], resources = [aws_dynamodb_table.main.arn]
-          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK"] }]
+          actions    = ["ses:CreateEmailIdentity", "ses:TagResource"], resources = local.recipients
+          conditions = [{ test = "StringEquals", variable = "aws:RequestTag/Project", values = ["quickread-reader"] }]
         },
-        { actions = ["secretsmanager:GetSecretValue"], resources = [aws_secretsmanager_secret.web.arn] },
-        { actions = ["s3:GetObject"], resources = ["${aws_s3_bucket.audio.arn}/audio/*", "${aws_s3_bucket.audio.arn}/images/*"] }, # presigned audio and picture URLs
-        local.invoke_runtime,
       ]
     }
-    # Scores a sample of each day's digest with the golden judge (specs/007-live-quality-evals).
-    judge = {
-      handler = "quickread.judge.handler"
-      timeout = 300
-      memory  = 256
-      env     = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
+    cleanup = {
+      handler = "quickread.lifecycle.handler"
+      timeout = 900
+      memory  = 512
+      env = {
+        USER_POOL     = aws_cognito_user_pool.readers.id
+        AUDIO_BUCKET  = aws_s3_bucket.audio.id
+        MEMORY_BUCKET = aws_s3vectors_vector_bucket.memory.vector_bucket_name
+      }
       statements = [
-        { actions = ["dynamodb:GetItem"], resources = [aws_dynamodb_table.main.arn] },
-        { # judge agreement (specs/015) reads ratings and topics, nothing else
-          actions    = ["dynamodb:Query"], resources = [aws_dynamodb_table.main.arn]
-          conditions = [{ test = "ForAllValues:StringEquals", variable = "dynamodb:LeadingKeys", values = ["FEEDBACK", "TOPIC"] }]
+        local.recipient_lookup,
+        {
+          actions    = ["ses:DeleteEmailIdentity"], resources = local.recipients
+          conditions = [{ test = "StringEquals", variable = "aws:ResourceTag/Project", values = ["quickread-reader"] }]
         },
-        { # the judge only: the eu. profile routes to Nova Pro in any EU region
-          actions   = ["bedrock:InvokeModel"]
-          resources = ["arn:aws:bedrock:*::foundation-model/${trimprefix(local.judge_model, "eu.")}", "${format(local.arn_pfx, "bedrock")}:inference-profile/${local.judge_model}"]
-        },
+        { actions = ["cognito-idp:AdminDeleteUser"], resources = [aws_cognito_user_pool.readers.arn] },
+        { actions = ["s3vectors:ListVectors", "s3vectors:DeleteVectors"], resources = [aws_s3vectors_index.stories.index_arn] },
+        { actions = ["s3:PutObject"], resources = ["${aws_s3_bucket.audio.arn}/erased/*"] },
+        { actions = ["s3:ListBucket", "s3:ListBucketVersions"], resources = [aws_s3_bucket.audio.arn],
+        conditions = [{ test = "StringLike", variable = "s3:prefix", values = ["audio/*", "images/*", "erased/"] }] },
+        { actions = ["s3:DeleteObject", "s3:DeleteObjectVersion"], resources = local.media },
       ]
+    }
+    judge = {
+      handler    = "quickread.judge.handler"
+      timeout    = 300
+      memory     = 256
+      env        = { TIMEZONE = var.timezone, JUDGE_MODEL_ID = local.judge_model, BEDROCK_REGION = var.bedrock_region }
+      statements = [local.invoke_judge]
     }
   }
   judge_model = "eu.amazon.nova-pro-v1:0"
+  invoke_judge = {
+    actions   = ["bedrock:InvokeModel"]
+    resources = ["arn:aws:bedrock:*::foundation-model/${trimprefix(local.judge_model, "eu.")}", "arn:aws:bedrock:${var.bedrock_region}:${local.account}:inference-profile/${local.judge_model}"]
+  }
 }
 
 resource "aws_iam_role" "fn" {
@@ -280,10 +459,36 @@ data "aws_iam_policy_document" "fn" {
     actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
     resources = ["*"]
   }
+  dynamic "statement" {
+    for_each = contains(local.ledger_writers, each.key) ? [1] : []
+    content {
+      actions = ["s3:PutObject"]
+      resources = concat(
+        [for suite in(each.key == "judge" ? ["live_judge", "judge_agreement"] : ["digest_check", "podcast_check", "run"]) : "${aws_s3_bucket.ledger.arn}/ledger/suite=${suite}/*"],
+        each.key == "judge" ? ["${aws_s3_bucket.ledger.arn}/ledger/learning/aggregate.json"] : []
+      )
+    }
+  }
   statement {
-    # quality ledger (specs/010-quality-ledger): every Lambda adds records, none reads or deletes them
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.ledger.arn}/ledger/*"]
+    actions   = ["dynamodb:DescribeTable"]
+    resources = [aws_dynamodb_table.main.arn] # verify TableId before using a restored table
+  }
+  dynamic "statement" {
+    for_each = local.db_grants[each.key]
+    content {
+      actions   = ["dynamodb:${statement.key}"]
+      resources = [aws_dynamodb_table.main.arn]
+      condition {
+        test     = "Null"
+        variable = "dynamodb:LeadingKeys"
+        values   = ["false"]
+      }
+      condition {
+        test     = "ForAllValues:StringLike"
+        variable = "dynamodb:LeadingKeys"
+        values   = statement.value
+      }
+    }
   }
   dynamic "statement" {
     for_each = each.value.statements
@@ -321,18 +526,19 @@ resource "aws_cloudwatch_log_group" "fn" {
 }
 
 resource "aws_lambda_function" "fn" {
-  for_each          = local.functions
-  function_name     = "quickread-${each.key}"
-  role              = aws_iam_role.fn[each.key].arn
-  runtime           = "python3.13"
-  architectures     = ["arm64"]
-  handler           = each.value.handler
-  timeout           = each.value.timeout
-  memory_size       = each.value.memory
-  s3_bucket         = aws_s3_bucket.code.id
-  s3_key            = aws_s3_object.code.key
-  s3_object_version = aws_s3_object.code.version_id
-  source_code_hash  = filebase64sha256(var.code_zip)
+  for_each                       = local.functions
+  function_name                  = "quickread-${each.key}"
+  role                           = aws_iam_role.fn[each.key].arn
+  runtime                        = "python3.13"
+  architectures                  = ["arm64"]
+  handler                        = each.value.handler
+  timeout                        = each.value.timeout
+  reserved_concurrent_executions = each.key == "daily" ? 5 : -1
+  memory_size                    = each.value.memory
+  s3_bucket                      = aws_s3_bucket.code.id
+  s3_key                         = aws_s3_object.code.key
+  s3_object_version              = aws_s3_object.code.version_id
+  source_code_hash               = filebase64sha256(var.code_zip)
   # ADOT (specs/006-observability-evals): traces every AWS SDK call, injects the trace header into the AgentCore
   # call, and feeds CloudWatch Application Signals.
   layers = [var.adot_layer_arn]
@@ -349,21 +555,22 @@ resource "aws_lambda_function" "fn" {
   }
 
   environment {
-    variables = merge(each.value.env, {
+    variables = merge(each.value.env, contains(local.ledger_writers, each.key) ? { LEDGER_BUCKET = aws_s3_bucket.ledger.id } : {}, {
       TABLE_NAME              = aws_dynamodb_table.main.name
       AGENT_RUNTIME_ARN       = module.agents.runtime_arn
       AWS_LAMBDA_EXEC_WRAPPER = "/opt/otel-instrument"
       # quality ledger: where records go and the version tags they carry (specs/010-quality-ledger)
-      LEDGER_BUCKET = aws_s3_bucket.ledger.id
-      GIT_SHA       = var.git_sha
-      MODEL_ID      = var.model_id
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT = "false"
+      OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT         = "NO_CONTENT"
+      GIT_SHA                                            = var.git_sha
+      MODEL_ID                                           = var.model_id
     })
   }
 
   depends_on = [aws_iam_role_policy.fn, aws_iam_role_policy_attachment.fn_app_signals, aws_cloudwatch_log_group.fn]
 }
 
-# The web view authenticates in the app (password + signed cookie), so the URL itself is public.
+# The app checks Cognito credentials and server sessions. The sign-in URL is public.
 # Lambda adds the lambda:InvokeFunctionUrl statement (FunctionURLAllowPublicAccess) itself; declaring it conflicts.
 resource "aws_lambda_function_url" "web" {
   function_name      = aws_lambda_function.fn["web"].function_name
@@ -404,7 +611,7 @@ resource "aws_iam_role_policy" "scheduler" {
   role = aws_iam_role.scheduler.id
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = [aws_lambda_function.fn["daily"].arn, aws_lambda_function.fn["judge"].arn] }]
+    Statement = [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = [for name in ["dispatch", "judge", "cleanup"] : aws_lambda_function.fn[name].arn] }]
   })
 }
 
@@ -418,11 +625,22 @@ resource "aws_scheduler_schedule" "daily" {
   }
 
   target {
-    arn      = aws_lambda_function.fn["daily"].arn
+    arn      = aws_lambda_function.fn["dispatch"].arn
     role_arn = aws_iam_role.scheduler.arn
     retry_policy {
-      maximum_retry_attempts = 0 # a failed run already emailed a notice; a retry could double-send
+      maximum_retry_attempts = 0 # Lambda retries failed asynchronous invocations.
     }
+  }
+}
+
+resource "aws_scheduler_schedule" "cleanup" {
+  name                = "quickread-cleanup"
+  schedule_expression = "rate(1 hour)"
+  flexible_time_window { mode = "OFF" }
+  target {
+    arn      = aws_lambda_function.fn["cleanup"].arn
+    role_arn = aws_iam_role.scheduler.arn
+    input    = "{}"
   }
 }
 

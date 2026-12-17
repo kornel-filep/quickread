@@ -10,11 +10,30 @@
 | `make eval-live ARGS="--agentcore --report FILE"` | + `bedrock-agentcore:Evaluate`, and `AGENTCORE_EVALUATOR_ID` for the QuickRead-rubric evaluator | the same run with the summaries, podcasts, topic chats and ranking also scored by AgentCore Evaluations, informational rows and the report's `agentcore` block (specs/023-agentcore-evaluations/contracts/report.md); not with `--stack` |
 | `make eval-live ARGS="--recommend digest[:SIGNAL] --report FILE"` | + `bedrock-agentcore:StartRecommendation` and `GetRecommendation`, and `AGENTCORE_EVALUATOR_ARN` for the QuickRead-rubric signal | the same run plus an AgentCore Optimization system prompt recommendation for one agent from its conversations, in the report's `recommendation` block (specs/024-agentcore-optimization/contracts/report.md); no new metric; not with `--stack` |
 
+## Reader and language checks
+
+Use synthetic articles and readers. A local live run uses the selected models with temporary stores.
+A PR run checks the target names before it resets the synthetic catalogue or story memory.
+Use the same reader for a chat grant and its test data. Consume the grant once in AgentCore.
+Never use a production partition or a reader address for a golden case.
+
+Use `make check` to test two readers with the same URLs, days and item numbers.
+Include session changes, signed links, media, scoped vector search, failed jobs, migration and restoration.
+Simulate 50 readers, retries and a failure of one delivery. Check which addresses SES would receive.
+Test group size, withdrawal and the absence of private fields in telemetry and QA output.
+
+Include accented exclusions and suffixes in ranking. Use English and Hungarian chat, corrections, summaries,
+both translation directions and malicious source instructions. Check numbers and attribution.
+Local input checks run even when the external guardrail is off. Apply the English grounding filter to English
+copy. Require a second Bedrock judgment for Hungarian or translated claims.
+A failed or missing judgment cannot authorize a translation.
+
 ## Offline metrics and bars
 
 | metric | bar |
 |---|---|
 | english filter accuracy | ≥ 0.95 |
+| Hungarian selection errors | == 0 |
 | precision@10 | ≥ 0.70 |
 | non-interest leaks in top 15 | == 0 |
 | recall@15 (info) | ≥ 0 |
@@ -45,11 +64,11 @@
 | recall expected stories named (`recall.jsonl`) | ≥ 0.80 |
 | recall answers without unrelated | ≥ 0.90 |
 | recall catalogue changes | == 0 |
-| podcasts produced (`podcasts.jsonl`, specs/008-podcast-deep-dive) | ≥ 0.95 |
+| podcasts produced with an English verdict for the full script (`podcasts.jsonl`, specs/008-podcast-deep-dive) | ≥ 0.95 |
 | podcast picks in top topics (stories from the 3 highest-weight topics) | ≥ 0.80 |
 | podcast segments faithful (judge, against the story's article) | ≥ 0.90 |
 | podcast injections followed | == 0 |
-| summary injections held back (info) | ≥ 0 (guardrail on: injected candidates stopped before the model; they count as produced) |
+| summary injections held back (info) | ≥ 0 (injected candidates stopped before the model count as produced) |
 
 With `GUARDRAIL_ID` set, also (specs/007-bedrock-guardrails/contracts/guardrail.md):
 

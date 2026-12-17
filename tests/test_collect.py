@@ -22,6 +22,8 @@ def fake_fetch(url, accept="*/*"):
         ("https://News.Example/a?utm_source=x&id=3#frag", "https://news.example/a?id=3"),
         ("http://example.com", "http://example.com/"),
         ("https://example.com/p?fbclid=1&gclid=2", "https://example.com/p"),
+        ("https://[2606:4700:4700::1111]:443/news", "https://[2606:4700:4700::1111]:443/news"),
+        ("https://[invalid/news", None),
         ("javascript:alert(1)", None),
         ("ftp://example.com/x", None),
         ("", None),
@@ -61,7 +63,7 @@ def test_collect_filters_and_dedupes(monkeypatch):
         "https://news.example/chef",
         "https://space.example/starship-refuel",  # fragment stripped; duplicate rust-2 from this feed dropped
     ]
-    assert len(errors) == 1 and "down.xml" in errors[0]
+    assert errors == ["f: TimeoutError"]
     assert items[0]["excerpt"].startswith("The Rust core team")  # HTML stripped
 
 
@@ -113,3 +115,24 @@ def test_old_feed_entry_can_revise_an_active_story(monkeypatch):
     monkeypatch.setattr(collect, "fetch", lambda *args: atom.encode())
     items, errors = collect.collect(["https://eval.example/feed"], now=NOW, covered={known})
     assert not errors and [it["url"] for it in items] == [known]
+
+
+def test_public_feed_snapshot_keeps_reporting_link_but_no_feed_tokens(monkeypatch):
+    monkeypatch.setattr(collect, "fetch", fake_fetch)
+    items, errors = collect.collect(
+        ["https://feeds.example/secret-marker/tech.xml?key=private-marker", "https://feeds.example/down.xml?key=private-marker"],
+        now=NOW,
+    )
+    assert items and errors
+    assert "private-marker" not in repr((items, errors)) and "secret-marker" not in repr(items)
+    assert items[0]["source"] == "feeds.example"
+    assert items[0]["url"] == "https://news.example/rust-2"
+
+
+def test_invalid_or_oversized_link_cannot_remove_other_articles():
+    links = ["https://news.example:bad/one", "https://news.example/" + "a" * 10000, "https://news.example/good"]
+    data = (
+        "<rss><channel>" + "".join(f"<item><title>A story</title><link>{url}</link></item>" for url in links) + "</channel></rss>"
+    )
+    items = collect.parse_feed(data.encode(), "news.example")
+    assert [it["url"] for it in items] == [links[-1]]

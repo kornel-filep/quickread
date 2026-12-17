@@ -30,6 +30,18 @@ feeds = [
   "https://www.brandonsanderson.com/blogs/blog.atom",
   "https://reactormag.com/feed/",
   "https://fantasy-faction.com/feed",
+  # The deployment also includes these sources if you omit them.
+  "https://feeds.bbci.co.uk/news/world/rss.xml",
+  "https://feeds.bbci.co.uk/news/business/rss.xml",
+  "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+  "https://feeds.bbci.co.uk/news/health/rss.xml",
+  "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+  "https://feeds.bbci.co.uk/sport/rss.xml",
+  "https://www.theguardian.com/culture/rss",
+  "https://www.theguardian.com/environment/rss",
+  "https://telex.hu/rss",
+  "https://hvg.hu/rss",
+  "https://24.hu/feed/",
 ]
 # region         = "eu-central-1"
 # bedrock_region = "eu-central-1"

@@ -13,7 +13,7 @@ from urllib.parse import urljoin
 
 import boto3
 
-from quickread import collect
+from quickread import collect, readers
 
 log = logging.getLogger()
 BUDGET_SECONDS = 20  # no new fetch starts after this; worst case adds one page + one picture fetch (2 x TIMEOUT)
@@ -66,7 +66,7 @@ def attach(items, candidates, day, s3=None, budget=BUDGET_SECONDS):
             kind = sniff(data)
             if not kind:
                 continue
-            key = f"images/{day}/{n}.{kind[0]}"
+            key = f"images/{readers.current()}/{day}/{n}.{kind[0]}"
             s3 = s3 or boto3.client("s3")
             s3.put_object(Bucket=os.environ["AUDIO_BUCKET"], Key=key, Body=data, ContentType=kind[1])
             it["image"] = key

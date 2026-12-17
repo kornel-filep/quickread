@@ -37,6 +37,41 @@ resource "aws_iam_role" "deploy" {
   })
 }
 
+# Pool configuration is separate to stay within the role's aggregate inline policy limit.
+resource "aws_iam_policy" "identity" {
+  name = "github-identity-quickread"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "CreatePool", Effect = "Allow"
+        Action    = "cognito-idp:CreateUserPool", Resource = "*"
+        Condition = { StringEquals = { "aws:RequestTag/Project" = "quickread" } }
+      },
+      {
+        Sid = "ReaderPool", Effect = "Allow"
+        Action = [
+          "cognito-idp:DescribeUserPool", "cognito-idp:UpdateUserPool", "cognito-idp:ListTagsForResource", "cognito-idp:TagResource", "cognito-idp:UntagResource",
+          "cognito-idp:GetUserPoolMfaConfig", "cognito-idp:SetUserPoolMfaConfig", "cognito-idp:CreateUserPoolClient", "cognito-idp:DescribeUserPoolClient",
+          "cognito-idp:UpdateUserPoolClient", "cognito-idp:DeleteUserPoolClient"
+        ]
+        Resource  = format(local.arn, "cognito-idp", "userpool/*")
+        Condition = { StringEquals = { "aws:ResourceTag/Project" = "quickread" } }
+      },
+      {
+        Sid      = "QaPassword", Effect = "Allow"
+        Action   = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue", "secretsmanager:UpdateSecretVersionStage"]
+        Resource = format(local.arn, "secretsmanager", "secret:quickread/qa-??????")
+      },
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "identity" {
+  role       = aws_iam_role.deploy.name
+  policy_arn = aws_iam_policy.identity.arn
+}
+
 # Service-wide actions, but only on the resource names infra/main.tf creates: the AWS provider reads many
 # APIs per resource and a missing one fails a deploy on main. IAM is listed action by action.
 # shortcut: no permissions boundary, so a merged change can create a quickread-* role with more access
@@ -120,7 +155,7 @@ resource "aws_iam_role_policy" "deploy" {
         Sid    = "StackResources"
         Effect = "Allow"
         Action = [
-          "dynamodb:*", "secretsmanager:*", "ses:*", "bedrock-agentcore:*", "lambda:*", "logs:*",
+          "dynamodb:*", "secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy", "secretsmanager:ListSecretVersionIds", "secretsmanager:TagResource", "secretsmanager:UntagResource", "ses:*", "bedrock-agentcore:*", "lambda:*", "logs:*",
           "scheduler:*", "budgets:*", "resource-groups:*", "sns:*", "cloudwatch:*", "synthetics:*", "s3vectors:*",
           "codebuild:*", # the QA dashboard's eval runner (specs/016-qa-dashboard)
         ]
@@ -220,7 +255,7 @@ resource "aws_iam_role_policy" "deploy" {
         Action = [
           "xray:GetTraceSegmentDestination", "xray:UpdateTraceSegmentDestination", "xray:GetIndexingRules", "xray:UpdateIndexingRule",
           "logs:PutResourcePolicy", "logs:DescribeResourcePolicies", "logs:DeleteResourcePolicy",
-          "bedrock:GetModelInvocationLoggingConfiguration", "bedrock:PutModelInvocationLoggingConfiguration",
+          "bedrock:GetModelInvocationLoggingConfiguration",
           "bedrock:DeleteModelInvocationLoggingConfiguration",
         ]
         Resource = "*"
@@ -372,8 +407,9 @@ resource "aws_iam_policy" "pr_boundary" {
       { Sid = "Guardrail", Effect = "Allow", Action = "bedrock:ApplyGuardrail", Resource = local.guardrails, Condition = { StringEquals = local.pr_tag } },
       { Sid = "GuardrailProfile", Effect = "Allow", Action = "bedrock:ApplyGuardrail", Resource = local.guardrail_region },
       {
-        Sid    = "Catalogue", Effect = "Allow", Resource = format(local.arn, "dynamodb", "table/quickread-pr-*")
-        Action = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
+        Sid       = "Catalogue", Effect = "Allow", Resource = format(local.arn, "dynamodb", "table/quickread-pr-*")
+        Condition = { "Null" = { "dynamodb:LeadingKeys" = "false" }, "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["TOPIC#*", "HISTORY#*", "FEEDBACK#*", "LEARNING#*", "CHAT"] } }
+        Action    = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:UpdateItem", "dynamodb:ConditionCheckItem"]
       },
       { Sid = "StoryMemory", Effect = "Allow", Action = ["s3vectors:QueryVectors", "s3vectors:GetVectors"], Resource = format(local.arn, "s3vectors", "bucket/quickread-pr-*/index/*") },
       { Sid = "Code", Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::quickread-pr-*/*" },

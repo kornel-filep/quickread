@@ -1,11 +1,31 @@
 # QuickRead
 
-QuickRead gives one reader a daily selection of news.
+QuickRead gives each reader a daily selection of news.
 
 ## Language
 
+**Reader**:
+A person with a QuickRead account and personal news preferences.
+_Avoid_: User
+
+**Administrator**:
+The only **Reader** who can manage invitations and accounts. This role gives no access to the private content of other **Readers**.
+_Avoid_: Superuser
+
+**Invite code**:
+A single-use code from the **Administrator** that lets a person create a **Reader** account with an email address of their choice. The person uses the code when they verify the address.
+
+**Disabled account**:
+A **Reader** account that the **Administrator** has suspended. QuickRead keeps the reader's data and stops sign-in and digest generation until the administrator restores access.
+
+**Taste calibration**:
+The process that helps a **Reader** set or refine news preferences. The **Reader** can select interests, exclude subjects and rate sample headlines.
+
+**Product improvement**:
+The optional use of responses from **Taste calibration**, **Ratings** and **Blind comparisons** to evaluate QuickRead for all **Readers**. Each **Reader** can withdraw permission without affecting their own **Learned preferences**.
+
 **Digest**:
-The ordered selection of stories for one day. The reader can read the full selection on the web or scan a short version in the morning email.
+The ordered selection of stories for one **Reader** for one day. The web version stays available when the **Reader** turns off the **Morning briefing**.
 _Avoid_: Newspaper, edition
 
 **Lead story**:
@@ -13,8 +33,17 @@ The first story in a **Digest**. It has the most prominent position, even when i
 _Avoid_: First article with a picture
 
 **Morning briefing**:
-The short email version of the **Digest**. It includes the summary of the **Lead story** and the headlines of the other stories.
+The optional short email version of the **Digest**. It includes the summary of the **Lead story** and the headlines of the other stories.
 _Avoid_: Full email digest
+
+**Podcast**:
+An optional English audio episode about selected stories in a **Digest**. An English reading of the digest can replace the episode if the deep dive is unavailable.
+
+**Source languages**:
+The languages of the original articles that a **Reader** wants QuickRead to consider.
+
+**Digest language**:
+The language of the written **Digest** and **Morning briefing**. It can differ from the **Source languages** and the language of the app.
 
 **Reading time**:
 The estimated time to read the story summaries in a **Digest**. It excludes the original articles and audio.

@@ -35,9 +35,7 @@ class MeteredLLM(FakeLLM):
 
 
 def test_agent_and_tool_spans_follow_genai_conventions(spans):
-    llm = MeteredLLM(
-        [[tool("read_article", url="https://evil.example/")], [tool("submit_digest", _id="t2", **GOOD)], [text("ok")]]
-    )
+    llm = MeteredLLM([[tool("read_article", id=777)], [tool("submit_digest", _id="t2", **GOOD)], [text("ok")]])
 
     assert agents.run_digest_agent(CANDS, TOPICS, llm, session_id="daily-2026-11-26-x")["digest"]
 
@@ -47,7 +45,7 @@ def test_agent_and_tool_spans_follow_genai_conventions(spans):
     assert agent.attributes["gen_ai.agent.name"] == "digest"
     assert agent.attributes["gen_ai.provider.name"] == "aws.bedrock"
     assert agent.attributes["gen_ai.request.model"] == agents.MODEL
-    assert agent.attributes["session.id"] == "daily-2026-11-26-x"
+    assert "session.id" not in agent.attributes
     assert (agent.attributes["gen_ai.usage.input_tokens"], agent.attributes["gen_ai.usage.output_tokens"]) == (300, 60)
     assert agent.attributes["quickread.agent.turns"] == 3
     assert agent.status.status_code != StatusCode.ERROR
@@ -55,8 +53,8 @@ def test_agent_and_tool_spans_follow_genai_conventions(spans):
         assert s.parent.span_id == agent.context.span_id and s.context.trace_id == agent.context.trace_id
         assert s.attributes["gen_ai.operation.name"] == "execute_tool"
         assert s.attributes["gen_ai.tool.type"] == "function"
-    assert failed.attributes["gen_ai.tool.call.id"] == "t1" and ok.attributes["gen_ai.tool.call.id"] == "t2"
-    assert failed.status.status_code == StatusCode.ERROR and "only candidate URLs" in failed.status.description
+    assert all("gen_ai.tool.call.id" not in s.attributes for s in (failed, ok))
+    assert failed.status.status_code == StatusCode.ERROR and failed.status.description == "ToolFail"
     assert failed.attributes["error.type"] == "ToolFail"
     assert ok.status.status_code != StatusCode.ERROR
 
@@ -135,3 +133,9 @@ def test_luna_spans_exclude_messages_and_provider_errors(spans, monkeypatch):
     for name in ("invoke_agent agent", "chat gpt-6-luna"):
         assert got[name].attributes["gen_ai.provider.name"] == "openai"
         assert "private" not in got[name].to_json()
+
+
+def test_tool_errors_cannot_copy_private_values_into_spans_or_logs(spans, caplog):
+    llm = MeteredLLM([[tool("unknown-private-marker", _id="private-marker")], [text("done")]])
+    agents.run(llm, "s", [], {"safe": ("safe", {"type": "object"}, lambda: None)})
+    assert "private-marker" not in caplog.text + "".join(s.to_json() for s in spans().values())

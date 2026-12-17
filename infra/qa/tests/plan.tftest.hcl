@@ -81,6 +81,12 @@ run "plan" {
     error_message = "the app cannot call models or touch QuickRead's data; it writes only Athena results and runs' edited prompts"
   }
   assert {
+    condition = alltrue(flatten([for st in concat(tolist(data.aws_iam_policy_document.app.statement), tolist(data.aws_iam_policy_document.codebuild.statement)) : [
+      for r in st.resources : !endswith(r, "/ledger/*") && !strcontains(r, "/ledger/suite=feedback/") && !endswith(r, "/ledger/learning/*")
+    ]]))
+    error_message = "QA cannot use the legacy feedback or private learning reports."
+  }
+  assert {
     condition     = contains(var.qa_models, "gpt-6-luna") && contains(var.qa_judges, "gpt-6-luna") && var.qa_judges[0] == "eu.amazon.nova-pro-v1:0" && contains(one([for st in data.aws_iam_policy_document.codebuild.statement : st.resources if contains(st.actions, "secretsmanager:GetSecretValue")]), "arn:aws:secretsmanager:eu-central-1:123456789012:secret:quickread/openai-??????")
     error_message = "QA can select Luna for either role and read its key."
   }

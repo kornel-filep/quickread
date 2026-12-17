@@ -67,13 +67,13 @@ def test_built_in_signals_are_aws_evaluator_arns_and_the_rubric_comes_from_the_d
 
 def test_sessions_are_the_agents_own_in_capture_order_at_most_fifty_without_planted_injections():
     planted = optimize.planted()  # AWS's prompt attack protection refuses a request with one (research R11)
-    assert {"sum-006", "sum-034", "sum-035", "chat-008", "chat-019", "pod-013", "pod-023"} <= planted
+    assert {"sum-006", "sum-034", "sum-035", "sum-037", "chat-008", "chat-019", "pod-013", "pod-023"} <= planted
     assert not planted & {"sum-001", "chat-001", "pod-001", "ranking"}
     recorded = [{"case": "empty", "calls": []}] + [{"case": c, "calls": [{"agent": "topics"}]} for c in ("chat-008", "chat-001")]
     recorded += [{"case": f"sum-{i:03}", "calls": [{"agent": "digest"}, {"agent": "digest"}]} for i in range(70)]
     sent, left_out = optimize.sessions(recorded, "digest")
     clean = [f"sum-{i:03}" for i in range(70) if f"sum-{i:03}" not in planted]
-    assert ([s["case"] for s in sent], left_out) == (clean[:50], 11)
+    assert ([s["case"] for s in sent], left_out) == (clean[:50], 12)
     sent, left_out = optimize.sessions(recorded, "topics")
     assert ([s["case"] for s in sent], left_out) == (["chat-001"], 1)
     assert optimize.sessions(recorded, "podcast") == ([], 0)

@@ -70,7 +70,7 @@ data "aws_iam_policy_document" "canary" {
   }
   statement {
     actions   = ["secretsmanager:GetSecretValue"] # the password is read at run time, never put in the canary's config
-    resources = [aws_secretsmanager_secret.web.arn]
+    resources = [aws_secretsmanager_secret.canary.arn]
   }
 }
 
@@ -111,8 +111,8 @@ resource "aws_synthetics_canary" "web" {
   run_config {
     timeout_in_seconds = 60
     environment_variables = {
-      WEB_URL       = local.web_url # through the domain, so DNS, certificate and CloudFront are checked too
-      WEB_SECRET_ID = aws_secretsmanager_secret.web.id
+      WEB_URL          = local.web_url # through the domain, so DNS, certificate and CloudFront are checked too
+      CANARY_SECRET_ID = aws_secretsmanager_secret.canary.id
     }
   }
 

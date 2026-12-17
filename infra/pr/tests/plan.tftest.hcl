@@ -52,8 +52,8 @@ run "stack" {
     error_message = "every role in a PR stack carries the boundary"
   }
   assert {
-    condition     = aws_s3vectors_index.stories.dimension == 1024 && aws_s3vectors_index.stories.distance_metric == "cosine"
-    error_message = "story memory as in production (memory.DIMENSION)"
+    condition     = (aws_dynamodb_table.main.ttl[0].enabled && aws_dynamodb_table.main.ttl[0].attribute_name == "ttl") && aws_s3vectors_index.stories.dimension == 1024 && aws_s3vectors_index.stories.distance_metric == "cosine"
+    error_message = "Temporary grants expire and story memory matches production."
   }
   assert {
     condition     = !coalesce(aws_dynamodb_table.main.deletion_protection_enabled, false) && aws_s3_bucket.code.force_destroy && aws_s3vectors_vector_bucket.memory.force_destroy

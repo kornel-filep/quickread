@@ -1,6 +1,7 @@
 """Hard non-interest filter and keyword ranking (research.md R4)."""
 
 import re
+import unicodedata
 from collections import Counter
 from functools import lru_cache
 
@@ -20,11 +21,16 @@ def _pattern(keyword):
         body = re.escape(k) + "(?:e?s)?"
     else:
         body = re.escape(k)
+    if len(keyword) >= 4 and keyword[-1:].isalpha():
+        # Common Hungarian plural, case and vowel-length changes. Keep short acronyms exact.
+        stem = re.escape(keyword[:-1]) + {"a": "[aá]", "e": "[eé]"}.get(keyword[-1], re.escape(keyword[-1]))
+        case = "(?:ban|ben|ból|ből|ba|be|ra|re|ról|ről|tól|től|hoz|hez|höz|val|vel|nak|nek|nál|nél|ért|ig|ként|[aeoö]?n|[aeoö]?t)"
+        body = rf"(?:{body}|{stem}-?(?:[aeoö]?k(?:{case})?|{case}|{re.escape(keyword[-1])}[ae]l))"
     return re.compile(rf"(?<!\w){body}(?!\w)")
 
 
 def hits(keywords, text):
-    text = text.lower()
+    text = unicodedata.normalize("NFC", text.lower())
     return any(_pattern(k).search(text) for k in keywords)
 
 

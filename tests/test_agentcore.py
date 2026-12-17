@@ -36,7 +36,7 @@ def digest(llm, case="sum-001"):
 
 def two_tools():
     """A digest run with two tool calls: a refused read (error result), then an accepted submit."""
-    session, out = digest(FakeLLM([[text("Let me check."), tool("read_article", url="https://evil.example/")],
+    session, out = digest(FakeLLM([[text("Let me check."), tool("read_article", id=777)],
                                    [tool("submit_digest", _id="t2", **GOOD)], [text("ok")]]))  # fmt: skip
     assert out["digest"]
     return session
@@ -128,14 +128,14 @@ def test_span_documents_of_a_run_with_two_tool_calls():
     chat1, read, chat2, submit, chat3 = (d["attributes"] for d in children)
     assert json.loads(chat1["gen_ai.output.messages"]) == [{"role": "assistant", "finish_reason": "tool_call", "parts": [
         {"type": "text", "content": "Let me check."},
-        {"type": "tool_call", "id": "t1", "name": "read_article", "arguments": {"url": "https://evil.example/"}}]}]  # fmt: skip
+        {"type": "tool_call", "id": "t1", "name": "read_article", "arguments": {"id": 777}}]}]  # fmt: skip
     assert json.loads(chat1["gen_ai.system_instructions"]) == [{"type": "text", "content": agents.DIGEST_SYSTEM}]
     assert [t["name"] for t in json.loads(chat1["gen_ai.tool.definitions"])] == ["read_article", "submit_digest"]
     sent = json.loads(chat2["gen_ai.input.messages"])
     assert [m["role"] for m in sent] == ["user", "assistant", "tool"]
-    assert sent[2]["parts"] == [{"type": "tool_call_response", "id": "t1", "response": "Error: only candidate URLs can be read"}]
+    assert sent[2]["parts"] == [{"type": "tool_call_response", "id": "t1", "response": "Error: only candidate IDs can be read"}]
     assert (read["gen_ai.tool.name"], read["gen_ai.tool.call.id"], json.loads(read["gen_ai.tool.call.arguments"])) == (
-        "read_article", "t1", {"url": "https://evil.example/"})  # fmt: skip
+        "read_article", "t1", {"id": 777})  # fmt: skip
     assert (
         submit["gen_ai.tool.call.result"] == "Accepted. You are done."
         and json.loads(submit["gen_ai.tool.call.arguments"]) == GOOD

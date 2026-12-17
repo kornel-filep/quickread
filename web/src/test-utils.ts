@@ -1,5 +1,7 @@
 import { vi } from "vitest"
 
+export const reader = { email: "reader@example.com", name: "Riley", ready: true, ui: "en", language: "en", sources: "en", mail: true, podcast: false, admin: false, consent: false, mfa: false }
+
 type Result = { status?: number; body?: unknown }
 type Reply = Result | ((init?: RequestInit) => Result | Promise<Result>)
 
@@ -9,7 +11,7 @@ export function mockApi(routes: Record<string, Reply>) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const route = `${init?.method ?? "GET"} ${url.replace(/^\/api\//, "")}`
     calls.push({ route, body: init?.body ? JSON.parse(String(init.body)) : undefined })
-    const r = routes[route]
+    const r = routes[route] ?? (route === "GET me" ? { body: reader } : undefined)
     const { status = 200, body } = (typeof r === "function" ? await r(init) : r) ?? { status: 404, body: { error: "Not found." } }
     return new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
   }))

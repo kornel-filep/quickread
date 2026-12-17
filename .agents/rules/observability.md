@@ -15,7 +15,8 @@ paths:
   ADOT layer does). Never import it at module level in code the Lambdas load.
 - Metrics: `obs.emf({"Name": value}, units={...}, prop=...)` prints one EMF line (namespace `QuickRead`). Add the
   metric to `contracts/telemetry.md`, and to the dashboard/alarms in `infra/observability.tf` if it matters.
-- Logs: use `logging` (Lambda turns it into JSON with `requestId`). Never log the password, cookies, the cookie
-  key or full model prompts (Bedrock invocation logging already stores prompts).
+- Use `logging` for JSON logs. Keep application logs, spans, metrics and the live ledger free of
+  credentials, reader and session IDs, prompts, responses, private text and signed links.
+  Use error types and stable codes. Keep Bedrock invocation logging and ADOT content capture off.
 - Telemetry must never fail a run: no network calls for metrics, no exceptions from instrumentation paths.
 - Tests: spans with the in-memory exporter (`tests/test_obs.py`), EMF lines from captured stdout.

@@ -1,10 +1,9 @@
 import base64
 import json
-import time
 
 import pytest
 
-from quickread import digest as dg, topics as store, web
+from quickread import accounts, digest as dg, topics as store, web
 
 PASSWORD = "correct horse battery staple"
 
@@ -18,7 +17,7 @@ def req(method, path, data=None, cookie=None, content_type="application/json", b
         "body": body if body is not None else (json.dumps(data) if data is not None else ""),
     }
     if cookie:
-        ev["cookies"] = [f"session={cookie}"]
+        ev["cookies"] = [f"__Host-reader={cookie}"]
     return web.handler(ev)
 
 
@@ -28,11 +27,10 @@ def body(resp):
 
 @pytest.fixture
 def cookie(aws):
-    resp = req("POST", "/api/login", {"password": PASSWORD})
-    assert resp["statusCode"] == 204
-    set_cookie = resp["cookies"][0]
-    assert all(flag in set_cookie for flag in ("HttpOnly", "Secure", "SameSite=Strict", "Max-Age=604800"))
-    return set_cookie.split(";")[0].split("=", 1)[1]
+    account = accounts.new("a" * 32, "reader@example.com", "Name", "en")
+    account.update(links="k" * 32, ready=True)
+    accounts.create(account)
+    return accounts.session(account)
 
 
 @pytest.mark.parametrize(
@@ -65,13 +63,12 @@ def test_posts_must_be_json_objects(aws):
     assert req("POST", "/api/login", body="[1]")["statusCode"] == 400
 
 
-def test_tampered_and_expired_cookies(cookie):
-    exp, sid, sig = cookie.split(".")
-    assert req("GET", "/api/digests", cookie=f"{int(exp) + 999}.{sid}.{sig}")["statusCode"] == 401
-    assert req("GET", "/api/digests", cookie=f"{exp}.{'0' * 32}.{sig}")["statusCode"] == 401
-    old = web.new_session(now=time.time() - web.SESSION_SECONDS - 10)
-    assert req("GET", "/api/digests", cookie=old)["statusCode"] == 401
+def test_tampered_and_expired_cookies(cookie, monkeypatch):
+    assert req("GET", "/api/digests", cookie="b" * 64)["statusCode"] == 401
+    assert req("GET", "/api/digests", cookie=f"9999999999.{'a' * 32}.{'b' * 64}")["statusCode"] == 401
     assert req("GET", "/api/digests", cookie=cookie)["statusCode"] == 200
+    monkeypatch.setattr(accounts, "now", lambda: 9999999999)
+    assert req("GET", "/api/digests", cookie=cookie)["statusCode"] == 401
 
 
 def test_digests(cookie):
@@ -92,20 +89,32 @@ def test_digest_with_audio_gets_a_presigned_url(cookie, monkeypatch):
     monkeypatch.setenv("AUDIO_BUCKET", "qr-audio")
     item = {"title": "t", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "topic": "t"}
     dg.store("2026-11-25", {"intro": "no audio", "fallback": False, "items": [item]})
-    dg.store("2026-11-26", {"intro": "audio", "fallback": False, "items": [item], "audio": "audio/2026-11-26/t1.mp3"})
+    dg.store(
+        "2026-11-26",
+        {
+            "intro": "audio",
+            "fallback": False,
+            "items": [item],
+            "audio": "audio/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/t1.mp3",
+        },
+    )
     latest = body(req("GET", "/api/digests", cookie=cookie))["latest"]["digest"]
-    assert latest["audio_url"].startswith("https://qr-audio.s3.eu-central-1.amazonaws.com/audio/2026-11-26/t1.mp3?")
+    assert latest["audio_url"].startswith(
+        "https://qr-audio.s3.eu-central-1.amazonaws.com/audio/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/t1.mp3?"
+    )
     assert "audio_url" in body(req("GET", "/api/digests/2026-11-26", cookie=cookie))["digest"]
     assert "audio_url" not in body(req("GET", "/api/digests/2026-11-25", cookie=cookie))["digest"]
 
 
 def test_stored_pictures_become_presigned_urls(cookie, monkeypatch):
     monkeypatch.setenv("AUDIO_BUCKET", "qr-audio")
-    items = [{"title": "t", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "image": "images/2026-11-26/0.jpg"},
+    items = [{"title": "t", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "image": "images/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/0.jpg"},
              {"title": "u", "url": "https://a.example/2", "source": "s", "summary": "ok", "reason": "r"}]  # fmt: skip
     dg.store("2026-11-26", {"intro": "pictures", "fallback": False, "items": items})
     got = body(req("GET", "/api/digests/2026-11-26", cookie=cookie))["digest"]["items"]
-    assert got[0]["image"].startswith("https://qr-audio.s3.eu-central-1.amazonaws.com/images/2026-11-26/0.jpg?")
+    assert got[0]["image"].startswith(
+        "https://qr-audio.s3.eu-central-1.amazonaws.com/images/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2026-11-26/0.jpg?"
+    )
     assert "X-Amz-Signature=" in got[0]["image"] and "image" not in got[1]
 
 
@@ -138,7 +147,8 @@ def test_chat_uses_stable_session(cookie, monkeypatch):
     r1 = req("POST", "/api/chat", {"message": " more on rust "}, cookie=cookie)
     req("POST", "/api/chat", {"message": "thanks"}, cookie=cookie)
     assert body(r1) == {"reply": "Added <Rust>."}
-    assert calls[0][0] == {"agent": "topics", "message": "more on rust"}
+    assert calls[0][0]["message"] == "more on rust" and calls[0][0]["agent"] == "topics"
+    assert calls[0][0]["grant"] != calls[1][0]["grant"]
     assert calls[0][1] == calls[1][1] and len(calls[0][1]) >= 33
     for bad in ["", "   ", "x" * 2001, None, 5]:
         assert req("POST", "/api/chat", {"message": bad}, cookie=cookie)["statusCode"] == 400
@@ -152,12 +162,12 @@ def test_chat_runtime_failure_is_a_reply(cookie, monkeypatch):
     monkeypatch.setattr(web.agents, "invoke_runtime", boom)
     assert "unavailable" in body(req("POST", "/api/chat", {"message": "hi"}, cookie=cookie))["reply"]
     monkeypatch.setattr(web.agents, "invoke_runtime", lambda p, s: {"error": "boom"})
-    assert body(req("POST", "/api/chat", {"message": "hi"}, cookie=cookie))["reply"] == "Sorry, that failed: boom"
+    assert body(req("POST", "/api/chat", {"message": "hi"}, cookie=cookie))["reply"] == "Sorry, the assistant is unavailable."
 
 
 def test_logout_clears_cookie(cookie):
     resp = req("POST", "/api/logout", {}, cookie=cookie)
-    assert resp["statusCode"] == 204 and resp["cookies"][0].startswith("session=; Max-Age=0")
+    assert resp["statusCode"] == 204 and resp["cookies"][0].startswith("__Host-reader=; Max-Age=0")
 
 
 @pytest.fixture
@@ -231,7 +241,7 @@ def test_failed_chat_emits_a_metric_without_secrets(cookie, monkeypatch, capsys)
     assert PASSWORD not in raw and cookie not in raw and "secret message" not in raw
 
 
-def test_rating_from_email_link_needs_no_session_but_a_valid_signature(aws, capsys):
+def test_rating_from_email_link_needs_session_and_valid_signature(cookie, capsys):
     from quickread import feedback
 
     item = {"title": "Story", "url": "https://a.example/1", "source": "s", "summary": "ok", "reason": "r", "topic": "t"}
@@ -243,14 +253,15 @@ def test_rating_from_email_link_needs_no_session_but_a_valid_signature(aws, caps
         {**good, "sig": "0" * 32},
         {k: good[k] for k in ("day", "item", "rating")},
     ]:
-        resp = req("POST", "/api/rate", bad)
+        resp = req("POST", "/api/rate", bad, cookie)
         assert resp["statusCode"] == 403 and body(resp)["error"] == "This rating link is not valid."
     assert feedback.for_day("2026-11-26")["feedback"] == {}
-    resp = req("POST", "/api/rate", good)
+    assert req("POST", "/api/rate", good)["statusCode"] == 401
+    resp = req("POST", "/api/rate", good, cookie)
     assert resp["statusCode"] == 200 and body(resp) == {"day": "2026-11-26", "item": 0, "rating": "up", "title": "Story"}
     assert feedback.for_day("2026-11-26")["feedback"] == {"0": "up"}
     other = {"day": "2026-11-20", "item": 0, "rating": "up", "sig": feedback.sig("k" * 32, "2026-11-20", 0, "up")}
-    assert req("POST", "/api/rate", other)["statusCode"] == 404
+    assert req("POST", "/api/rate", other, cookie)["statusCode"] == 404
     assert req("POST", "/api/rate", good, content_type="text/plain")["statusCode"] == 415
     assert "k" * 32 not in capsys.readouterr().out
 
@@ -343,7 +354,7 @@ def test_reader_can_explain_and_clear_one_rating(cookie):
     assert body(req("GET", "/api/digests", cookie=cookie))["latest"]["reasons"] == {"1": "too_shallow"}
     assert req("POST", "/api/feedback", {**vote, "reason": "practical"}, cookie)["statusCode"] == 400
     signed = {**vote, "sig": feedback.sig("k" * 32, day, 1, "down")}
-    assert req("POST", "/api/rate", signed)["statusCode"] == 200
+    assert req("POST", "/api/rate", signed, cookie)["statusCode"] == 200
     assert body(req("GET", f"/api/digests/{day}", cookie=cookie))["reasons"] == {"1": "too_shallow"}
     assert req("POST", "/api/feedback", {"day": day, "item": 1}, cookie)["statusCode"] == 400
     assert req("POST", "/api/feedback", {**vote, "rating": None}, cookie)["statusCode"] == 204

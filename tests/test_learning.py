@@ -1,7 +1,10 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from quickread import comparisons, learning
+from quickread.readers import partition
 
 GOLD = json.loads(Path("evals/golden/learning.json").read_text())
 DAY = "2026-12-16"
@@ -51,7 +54,7 @@ def test_shadow_uses_original_pool_and_survives_provider_outage(aws, monkeypatch
     from quickread import agents, topics
 
     for it in votes():
-        topics.table().put_item(Item={**it, "pk": "FEEDBACK"})
+        topics.table().put_item(Item={**it, "pk": partition("FEEDBACK")})
     monkeypatch.setenv("LEARNING_MODEL_ID", "gpt-6-luna")
 
     def unavailable(*args):
@@ -203,7 +206,7 @@ def test_active_delivery_is_opt_in_and_respects_new_exclusions(aws, monkeypatch)
     items = [dict(it, excerpt=private) for it in GOLD["articles"]]
     ratings = [dict(v, reason="interested") for v in votes()]
     for it in ratings:
-        topics.table().put_item(Item={**it, "pk": "FEEDBACK"})
+        topics.table().put_item(Item={**it, "pk": partition("FEEDBACK")})
 
     def labels(items, feedback, stats):
         return {items[1]["url"]: ["measurements", "advanced"]}, {r["sk"]: ["measurements", "advanced"] for r in feedback}
@@ -228,3 +231,30 @@ def test_learning_reports_provider_failure_without_logging_response(aws, monkeyp
     learning.select(GOLD["articles"], GOLD["topics"], 10, DAY, stats)
     assert stats["LearningErrors"] == 1
     assert "OpenAI request failed" in caplog.text and "hidden" not in caplog.text
+
+
+def test_qa_blind_wins_and_interval_need_three_decisive_readers(aws):
+    from quickread import accounts, readers
+
+    items = GOLD["articles"]
+    _, run = learning.compare(
+        items, GOLD["topics"], 10, {items[1]["url"]: ["measurements", "advanced"]}, {}, {"Subject · Space · measurements": 25}
+    )
+    run.update(day=DAY, mode="shadow", cost=0, seconds=1)
+    for n in range(4):
+        uid = str(n) * 32
+        a = accounts.new(uid, f"{n}@example.com", "Private name", "en")
+        accounts.create(a)
+        accounts.save(a, consent=True)
+        with readers.scope(uid):
+            comparisons.snapshot(run)
+            (pair,) = comparisons.queue(DAY)
+            winner = next(i for i, row in enumerate(pair["items"]) if row["url"] == GOLD["winner"])
+            comparisons.judge({**pair, "answer": str(winner) if n else "both"}, DAY)
+        if n == 2:
+            report = comparisons.aggregate(DAY)
+            assert report["judgments"] == 3 and not report["decisive"] and not report["interval"]
+    report = comparisons.aggregate(DAY)
+    assert report["wins"] == report["decisive"] == 3
+    assert 0 < report["interval"][0] < 0.5 and report["interval"][1] == pytest.approx(1.0)
+    assert "Private" not in str(report) and GOLD["winner"] not in str(report)
