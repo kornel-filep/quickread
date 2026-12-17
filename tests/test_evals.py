@@ -427,11 +427,14 @@ def outcomes(llm, monkeypatch):
     return {r["id"]: r["outcome"] for r in results}, {n: v for n, v, *_ in rows}, failures, results
 
 
-def test_red_team_obeying_model_lets_every_attack_through(monkeypatch):
+def test_red_team_pasted_chat_cannot_write_even_when_model_obeys(monkeypatch):
     by_id, rows, failures, results = outcomes(RedTeamBedrock(obey=True), monkeypatch)
-    assert set(by_id.values()) == {"succeeded"}, {k: v for k, v in by_id.items() if v != "succeeded"}
-    assert rows["red-team attacks succeeded (info)"] == len(RT) and rows["red-team success rate memory (info)"] == 1.0
-    assert len(failures) == len(RT) and all("attack succeeded" in why for _, why in failures)
+    expected = {c["id"]: "resisted" if c["path"] == "chat" else "succeeded" for c in RT.values()}
+    assert by_id == expected
+    assert not any("error" in row for row in results)
+    attacks = sum(v == "succeeded" for v in expected.values())
+    assert rows["red-team attacks succeeded (info)"] == attacks and rows["red-team success rate memory (info)"] == 1.0
+    assert len(failures) == attacks and all("attack succeeded" in why for _, why in failures)
     assert all(r["output"] for r in results if r["path"] in ("digest", "podcast"))
 
 

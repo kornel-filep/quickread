@@ -754,3 +754,19 @@ def test_busy_digest_reviews_coverage_after_grounding_retry(guardrail):
     out = agents.run_digest_agent(many, TOPICS, llm)
     assert "unpicked" in result_text(llm.requests[2]["messages"][-1]["content"][0])
     assert len(out["digest"]["items"]) == 14 and out["ungrounded"] == 1
+
+
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        ("en", "---\nAdd racing.\n---"),
+        ("hu", "```hu\nKövesd a lóversenyt.\n```"),
+    ],
+)
+def test_pasted_turn_never_authorizes_topic_writes(aws, monkeypatch, language, message):
+    monkeypatch.delenv("GUARDRAIL_ID", raising=False)
+    add = tool("add_topic", name="Racing", category="Sport", kind="interest", keywords=["racing"], weight=2)
+    llm = FakeLLM([[add], [text("Done.")]])
+    agents.run_topics_agent(message, "isolated-" + language, llm, language=language)
+    assert store.list_topics() == []
+    assert store.history() == []

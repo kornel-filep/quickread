@@ -132,7 +132,7 @@ def run_podcast(items, topics, llm):
 
 def run_topics(message, session, llm, language="en"):
     if not STACK:
-        return agents.run_topics_agent(message, session, llm, language=language)
+        return agents.run_topics_agent(message, session, llm, proposal={}, language=language)
     answer = invoke(agents.chat_request(message.replace(EVAL_URL, STACK["articles_url"]), session, language), session)
     if "reply" not in answer:  # in-process the agent raises; a failed call is a failed case either way
         raise RuntimeError(answer.get("error") or "no reply")
