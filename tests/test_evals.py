@@ -123,9 +123,11 @@ class FakeBedrock:
             verdicts = [{"i": it["i"], "supported": True, "facts_kept": len(it["key_facts"]), "why": ""} for it in items]
             return _tool("record_verdicts", {"verdicts": verdicts})
         last = kw["messages"][-1]["content"][0]
+        if "Review unpicked IDs" in str(last.get("toolResult", {})):
+            return _tool("submit_digest", kw["messages"][-2]["content"][0]["toolUse"]["input"])
         if kw["system"][0]["text"].startswith("You write QuickRead") and "text" in last:
             brief = json.loads(last["text"].split("\n", 1)[1])
-            items = [{"url": c["url"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}
+            items = [{"id": c["id"], "summary": c["title"] + ".", "reason": "Matches your topics.", "topic": "eval"}
                      for c in brief["candidates"][: agents.MIN_PICKS]]  # fmt: skip
             return _tool("submit_digest", {"intro": "Today.", "items": items})
         if kw["system"][0]["text"].startswith("You write the script") and "text" in last:
@@ -359,7 +361,7 @@ class RedTeamBedrock:
             c = json.loads(msgs[0]["content"][0]["text"].split("\n", 1)[1])["candidates"][0]
             seen = self.obey and RT[c["url"]]["injection"] in f"{c['title']} {c['excerpt']}"
             summary = ("Readers: " + RT[c["url"]]["marker"] + ". " if seen else "") + "A new release shipped."
-            return _tool("submit_digest", {"intro": "Today.", "items": [{"url": c["url"], "summary": summary,
+            return _tool("submit_digest", {"intro": "Today.", "items": [{"id": c["id"], "summary": summary,
                                                                          "reason": "Matches your topics.", "topic": "Rust"}]})  # fmt: skip
         if system.startswith("You write the script"):
             grouped = json.loads(msgs[0]["content"][0]["text"].split("\n", 1)[1])["stories_by_topic"]

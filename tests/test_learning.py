@@ -215,3 +215,16 @@ def test_active_delivery_is_opt_in_and_respects_new_exclusions(aws, monkeypatch)
     assert comparisons.queue(DAY)
     topics.add_topic("Private", "News", "not_interested", [private], 2)
     assert not comparisons.queue(DAY)
+
+
+def test_learning_reports_provider_failure_without_logging_response(aws, monkeypatch, caplog):
+    from quickread import agents
+
+    monkeypatch.setenv("LEARNING_MODEL_ID", "gpt-6-luna")
+    monkeypatch.setattr(
+        agents, "invoke_runtime", lambda *_: {"error": "RuntimeError: OpenAI request failed", "private": "hidden"}
+    )
+    stats = {}
+    learning.select(GOLD["articles"], GOLD["topics"], 10, DAY, stats)
+    assert stats["LearningErrors"] == 1
+    assert "OpenAI request failed" in caplog.text and "hidden" not in caplog.text

@@ -13,7 +13,7 @@ from quickread import agents
 
 CANDS = [{"url": "https://a.example/1", "title": "Rust 2.0", "source": "f", "published": None, "excerpt": "Rust news"}]
 TOPICS = [{"name": "Rust", "category": "Tech", "kind": "interest", "keywords": ["rust"], "weight": 2}]
-GOOD = {"intro": "Today", "items": [{"url": "https://a.example/1", "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"}]}
+GOOD = {"intro": "Today", "items": [{"id": 0, "summary": "Shipped.", "reason": "Rust.", "topic": "Rust"}]}
 
 _exporter = InMemorySpanExporter()
 _provider = TracerProvider()
