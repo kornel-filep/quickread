@@ -228,3 +228,17 @@ test("replacing a sign-in token clears other tabs without sharing the token", as
   expect(localStorage.getItem("session-change")).toBeTruthy()
   expect(localStorage.getItem("session-change")).not.toContain("updated")
 })
+
+test("repeat calibration keeps existing interests and exclusions until changed in chat", async () => {
+  at("/calibrate")
+  const existing = [
+    { name: "Science", kind: "interest" },
+    { name: "Gossip", kind: "not_interested" },
+  ]
+  mockApi({ "GET calibration": { body: { phase: "topics", existing, presets: { Science: ["space"], Travel: ["rail"] } } } })
+  render(<App />)
+  expect(await button("Science")).toBeDisabled()
+  expect(await button("Exclude Gossip")).toBeDisabled()
+  await click("Travel")
+  expect(await button("Travel")).toHaveAttribute("aria-pressed", "true")
+})

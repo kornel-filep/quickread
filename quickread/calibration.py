@@ -99,6 +99,7 @@ def preview(data, account, current):
     return {
         **prefs,
         "phase": "preview",
+        "revision": account["revision"],
         "count": len(matches),
         "topics": chosen,
         "cards": cards,
@@ -206,6 +207,9 @@ def confirm(account, draft, data):
 def handle(account, data):
     key = {"pk": readers.partition("CALIBRATION"), "sk": "draft"}
     draft = accounts.get(**key)
+    stored_version = draft.get("version")
+    if draft.get("ttl", 0) <= accounts.now() or draft.get("revision") != account["revision"]:
+        draft = {}
     if data is None:
         return view(account, draft)
     action = data.get("action")
@@ -232,8 +236,8 @@ def handle(account, data):
         raise accounts.Refused(400, "Check the calibration step.")
     draft.update(key, version=secrets.token_hex(16), ttl=accounts.now() + 7 * 86400)
     op = (
-        ("Put", {"Item": draft, "ConditionExpression": "version=:v", "ExpressionAttributeValues": {":v": data["version"]}})
-        if data.get("version")
+        ("Put", {"Item": draft, "ConditionExpression": "version=:v", "ExpressionAttributeValues": {":v": stored_version}})
+        if stored_version
         else accounts.insert(draft)
     )
     accounts.transact(op)

@@ -52,6 +52,7 @@ function Wizard({ initial, reader, done, cancel, logout, error }: Props & { init
   const [custom, setCustom] = useState("")
   const [exclude, setExclude] = useState("")
   const { phase, card, count, limit } = draft
+  const retained = new Set(draft.existing.map((p) => p.name))
   const suggestions = Object.keys(draft.presets)
   const selected = picks.filter((p) => p.kind === "interest")
   const step = phase === "topics" ? 1 : phase === "preview" ? 2 : phase === "review" ? 4 : 3
@@ -165,6 +166,7 @@ function Wizard({ initial, reader, done, cancel, logout, error }: Props & { init
                       <motion.button
                         type="button"
                         key={name}
+                        disabled={retained.has(name)}
                         onClick={() => toggle(name)}
                         aria-pressed={active}
                         whileTap={reduce ? undefined : { scale: 0.965 }}
@@ -183,9 +185,10 @@ function Wizard({ initial, reader, done, cancel, logout, error }: Props & { init
                       type="button"
                       className="h-auto min-h-11 max-w-full rounded-full whitespace-normal wrap-anywhere"
                       variant="secondary"
+                      disabled={retained.has(p.name)}
                       onClick={() => toggle(p.name)}
                     >
-                      <Minus />
+                      {retained.has(p.name) ? <Check /> : <Minus />}
                       {p.kind === "not_interested" ? t("Exclude ", "Kizárás · ") : ""}
                       {p.name}
                     </Button>

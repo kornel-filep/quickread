@@ -139,3 +139,23 @@ def test_structured_survey_has_no_text_and_disappears_on_withdrawal(onboarding):
     request("settings", {"consent": False}, signed)
     assert "survey" not in accounts.get("ACCOUNT", ALICE)
     assert comparisons.aggregate(digest.today()) == {}
+
+
+@pytest.mark.parametrize("reason", ["expired", "withdrawn"])
+def test_stale_review_cannot_apply_weights_or_reenable_consent(onboarding, reason):
+    signed, queue, _ = onboarding
+    accounts.save(accounts.get("ACCOUNT", ALICE), consent=True)
+    state = post(signed, "review", preview(signed)["version"])
+    if reason == "withdrawn":
+        accounts.save(accounts.get("ACCOUNT", ALICE), consent=False)
+    else:
+        key = {"pk": readers.partition("CALIBRATION"), "sk": "draft"}
+        accounts.table().put_item(Item={**accounts.get(**key), "ttl": accounts.now() - 1})
+    expired = request(
+        "calibration", {"action": "confirm", "version": state["version"], "consent": True, "mail": True, "podcast": True}, signed
+    )
+    assert expired["statusCode"] == 409
+    assert not queue and not topics.history()
+    assert accounts.get("ACCOUNT", ALICE)["consent"] is (reason != "withdrawn")
+    assert body(request("calibration", session=signed))["phase"] == "topics"
+    assert preview(signed)["version"] != state["version"]
