@@ -22,16 +22,16 @@ def readiness(monkeypatch):
     monkeypatch.setenv("BEDROCK_REGION", "eu-central-1")
 
     def client(name, **kwargs):
-        if name == "sesv2":
-            return SimpleNamespace(
-                get_account=lambda: mail,
-                get_email_identity=lambda EmailIdentity: identity if EmailIdentity == "owner@example.com" else {},
-            )
         if name == "bedrock":
             assert kwargs["region_name"] == "eu-central-1"
             return SimpleNamespace(get_model_invocation_logging_configuration=lambda: logs)
         return boto3.client(name, **kwargs)
 
+    directory = SimpleNamespace(
+        get_account=lambda: mail,
+        get_email_identity=lambda EmailIdentity: identity if EmailIdentity == "owner@example.com" else {},
+    )
+    monkeypatch.setattr(migrate.mail, "directory", lambda: directory)
     monkeypatch.setattr(migrate, "boto3", SimpleNamespace(client=client))
     return mail, logs, identity
 

@@ -130,6 +130,27 @@ def test_classifier_is_batched_cached_and_receives_no_reader_data(aws, monkeypat
             learning.validated(["Orbit report"], raw)
 
 
+def test_rejected_subject_does_not_discard_another_articles_label(aws, monkeypatch):
+    from quickread import agents
+
+    monkeypatch.setenv("LEARNING_MODEL_ID", "gpt-6-luna")
+    items = GOLD["articles"][:2]
+    calls = []
+
+    def runtime(payload, *_):
+        calls.append(payload["texts"])
+        return {"labels": json.dumps(GOLD["mixed_labels"] if len(calls) == 1 else [["Orbit", "unknown"]])}
+
+    monkeypatch.setattr(agents, "invoke_runtime", runtime)
+    stats = dict.fromkeys(["LearningErrors", "LearningCostUsd", "LearningTokens"], 0)
+    labels, _ = learning.annotate(items, [], stats)
+    assert labels == {GOLD["winner"]: ["measurements", "advanced"]}
+    assert stats["LearningErrors"] == 1
+    labels, _ = learning.annotate(items, [], stats)
+    assert calls == [["Orbit report", "Orbit measurements"], ["Orbit report"]]
+    assert labels[items[0]["url"]] == ["orbit", ""]
+
+
 def test_temporary_evidence_and_paused_preferences(aws):
     temporary = [dict(it, reason="too_much_coverage", rating="down", day=DAY) for it in votes()]
     _, rule = learning.infer(temporary, DAY, {}, {}).popitem()

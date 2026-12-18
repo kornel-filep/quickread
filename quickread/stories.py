@@ -160,6 +160,7 @@ For an acquisition, match the buyer and target. A different event or uncertain m
 - conflict when sources dispute the same claim without resolution.
 - development for progress, a changed plan, a new fact or independent evidence about the same event.
 An independent measurement is evidence, even if it differs from a prediction.
+Read context-only sentences too, but never cite them. Cite only complete statements labeled B or N.
 For before select the B label of the most relevant previous sentence (newest reports first).
 For now select the N label of the sentence that supports your decision. A correction must cite the
 sentence containing the correction marker and corrected fact. Use labels only. Never write quotes.
@@ -201,6 +202,10 @@ COMPARISONS = {
 }
 
 
+def citable(sentence):
+    return 4 <= len(sentence.strip()) <= 200
+
+
 def compare(pairs, llm, session_id, *, model=None):
     """Digest preselection. Only return comparisons with verifiable source text."""
     if not isinstance(pairs, list) or len(pairs) != BATCH_SIZE:
@@ -221,7 +226,11 @@ def compare(pairs, llm, session_id, *, model=None):
     previous = [(i, s) for i, report in enumerate(old) for s in SENTENCE.split(report) if s.strip()]
     before = {f"B{n}": entry for n, entry in enumerate(previous, 1)}
     now = {f"N{n}": s for n, s in enumerate(SENTENCE.split(pair["now"]), 1) if s.strip()}
-    brief = {"id": pair["id"], "before": {k: s for k, (_, s) in before.items()}, "now": now}
+
+    def labels(sentences):
+        return {key if citable(s) else f"context-only-{key}": s for key, s in sentences.items()}
+
+    brief = {"id": pair["id"], "before": labels({k: s for k, (_, s) in before.items()}), "now": labels(now)}
     messages = [{"role": "user", "content": [{"text": json.dumps(brief)}]}]
     model = model or agents.MODEL
     system = [{"text": COMPARE}]
@@ -281,7 +290,7 @@ def validated(results, safe):
         if type(j) is not int or not 0 <= j < len(safe[i]["before"]):
             continue
         if not all(
-            isinstance(q, str) and 4 <= len(q.strip()) <= 200 and q in SENTENCE.split(source)
+            isinstance(q, str) and citable(q) and q in SENTENCE.split(source)
             for q, source in [(r.get("before"), safe[i]["before"][j]), (r.get("now"), safe[i]["now"])]
         ):
             continue

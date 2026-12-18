@@ -35,9 +35,16 @@ Restrict state and backup access, audit readers and set an approved expiry for o
 
 Keep SES in the [sandbox](https://docs.aws.amazon.com/ses/latest/dg/request-production-access.html).
 Send only to an eligible address. The regional limit is 200 messages in 24 hours and one per second.
-The app and daily jobs reserve one shared sending slot in DynamoDB. They check the remaining SES quota.
+The app and daily jobs reserve slots 1.5 seconds apart in one DynamoDB record.
+Each job can wait up to 15 seconds for a slot. The job checks the remaining SES quota before delivery.
+If a delay uses more than half a second, the job requests a new slot.
 A full quota or a delivery failure leaves the digest on the web. Do not retry an uncertain delivery.
 The quota includes other senders in the same AWS account and region.
+
+For the web and daily roles, check `ses:SendEmail` on the sending domain and the verified recipient identity.
+Require the exact QuickRead `ses:FromAddress` for both resources. Deny a different sender.
+A successful simulator message does not test the permission for a verified recipient.
+Confirm one intended delivery with the recipient. Do not send another copy of a stored digest if the result is unknown.
 
 1. Enter a valid invitation or confirm a change of address in Settings.
    For a new address, Amazon sends an [identity verification link](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_CreateEmailIdentity.html).

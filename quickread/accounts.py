@@ -12,11 +12,9 @@ import unicodedata
 from decimal import Decimal
 from functools import lru_cache
 
-import boto3
-from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from quickread import mail
+from quickread import mail, obs
 from quickread.topics import table
 
 MFA_IDLE = 3600
@@ -192,7 +190,7 @@ def authenticate(token):
 
 
 def cognito():
-    return boto3.client("cognito-idp")
+    return obs.private_client("cognito-idp")
 
 
 def user(uid):
@@ -364,7 +362,7 @@ def send_code(email, ui, purpose, binding):
         if ui == "hu"
         else ("QuickRead verification code", "Ignore this message if you did not request it. Your code expires in 15 minutes.")
     )
-    boto3.client("ses", config=Config(retries={"total_max_attempts": 1})).send_email(
+    mail.sender().send_email(
         Source=os.environ["SENDER"],
         Destination={"ToAddresses": [email]},
         Message={

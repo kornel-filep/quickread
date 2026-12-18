@@ -56,7 +56,7 @@ mock_provider "random" {}
 # Easy DKIM tokens exist only after apply; the DKIM records index them.
 override_resource {
   target = aws_sesv2_email_identity.domain
-  values = { dkim_signing_attributes = { tokens = ["t1", "t2", "t3"] } }
+  values = { arn = "arn:aws:ses:eu-central-1:123456789012:identity/example.com", dkim_signing_attributes = { tokens = ["t1", "t2", "t3"] } }
 }
 mock_provider "awscc" {}
 
@@ -225,8 +225,7 @@ run "plan" {
     condition = (aws_lambda_function.fn["daily"].environment[0].variables.SENDER == "quickread@example.com"
       && aws_route53_record.dmarc.records == toset(["v=DMARC1; p=quarantine"])
       && aws_sesv2_email_identity_mail_from_attributes.domain.mail_from_domain == "mail.example.com"
-      && length(aws_route53_record.dkim) == 3
-    && anytrue([for st in data.aws_iam_policy_document.fn["daily"].statement : contains(st.actions, "ses:SendEmail") && length(st.resources) == 1 && one(st.condition).variable == "ses:FromAddress"]))
+    && length(aws_route53_record.dkim) == 3)
     error_message = "the digest must be sent from the domain with DKIM, an aligned MAIL FROM and DMARC (specs/009-custom-domain)"
   }
   assert {
@@ -234,7 +233,12 @@ run "plan" {
       alltrue([for k in ["web", "daily"] :
         contains(local.db_grants[k].PutItem, "LIMIT") &&
         anytrue([for st in data.aws_iam_policy_document.fn[k].statement : contains(st.actions, "ses:GetAccount")]) &&
-        anytrue([for st in data.aws_iam_policy_document.fn[k].statement : contains(st.actions, "ses:SendEmail") && one(st.condition).variable == "ses:FromAddress" && one(one(st.condition).values) == local.sender])
+        anytrue([for st in data.aws_iam_policy_document.fn[k].statement :
+          contains(st.actions, "ses:SendEmail") && st.resources == toset([
+            "arn:aws:ses:eu-central-1:123456789012:identity/example.com",
+            "arn:aws:ses:eu-central-1:123456789012:identity/*@*"
+          ]) && one(st.condition).test == "StringEquals" && one(st.condition).variable == "ses:FromAddress" && one(one(st.condition).values) == local.sender
+        ])
       ])
       && anytrue([for st in data.aws_iam_policy_document.fn["web"].statement :
         contains(st.actions, "ses:CreateEmailIdentity") && endswith(one(st.resources), ":identity/*@*") && anytrue([for c in st.condition : c.variable == "aws:RequestTag/Project" && one(c.values) == "quickread-reader"])
@@ -244,7 +248,7 @@ run "plan" {
       ])
       && alltrue([for k, f in data.aws_iam_policy_document.fn : alltrue([for st in f.statement : k == "cleanup" || !contains(st.actions, "ses:DeleteEmailIdentity")])])
     )
-    error_message = "Pace SES sends, restrict the sender and manage only tagged reader email addresses."
+    error_message = "Authorize the SES sandbox recipient and sender, enforce the QuickRead From address and manage only tagged identities."
   }
   assert {
     condition = (aws_s3_bucket_public_access_block.audio.block_public_acls && aws_s3_bucket_public_access_block.audio.block_public_policy
