@@ -7,7 +7,26 @@ metrics. No client library, no API call, nothing that can fail a run.
 import json
 import time
 
+import boto3
+
 NAMESPACE = "QuickRead"
+
+
+def private_client(service, **options):
+    """Remove identity data before botocore turns an AWS response into an exception recorded by ADOT."""
+    client = boto3.client(service, **options)
+
+    def redact(parsed, **kwargs):
+        if isinstance(parsed, dict) and isinstance(parsed.get("Error"), dict):
+            parsed["Error"]["Message"] = "Request failed"
+
+    def transport_error(exception, **kwargs):
+        # The SES identity URL contains the email address, even on a connection failure.
+        raise RuntimeError(type(exception).__name__) from None
+
+    client.meta.events.register("after-call.*.*", redact)
+    client.meta.events.register("after-call-error.*.*", transport_error)
+    return client
 
 
 def emf(metrics, units=None, **properties):

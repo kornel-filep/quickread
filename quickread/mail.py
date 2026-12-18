@@ -3,9 +3,10 @@
 import secrets
 import time
 
-import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
+from quickread import obs
 from quickread.topics import table
 
 TAG = {"Key": "Project", "Value": "quickread-reader"}
@@ -15,8 +16,13 @@ class Unavailable(Exception):
     pass
 
 
+def sender():
+    # SES has no idempotency key. A lost response must not trigger a second delivery.
+    return obs.private_client("ses", config=Config(retries={"total_max_attempts": 1}))
+
+
 def directory():
-    return boto3.client("sesv2")
+    return obs.private_client("sesv2")
 
 
 def available(account):

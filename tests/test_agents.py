@@ -675,6 +675,23 @@ def test_compare_requires_both_sources_and_unique_ids():
     assert stories.validated([{**good, "prior": -1}], {0: pairs[0]}) == []
 
 
+def test_long_sentences_are_context_only_and_cannot_be_cited():
+    from evals import golden
+    from quickread import stories
+
+    case = next(c for c in golden.load("stories") if c["id"] == "story-028")
+    pair = {"id": 0, "before": case["before"], "now": case["now"]}
+    selection = {"id": 0, "kind": "development", "before": "B1", "now": "N1"}
+    llm = FakeLLM([[tool("record_comparisons", results=[selection])]])
+    [result] = stories.compare([pair], llm, "session")["results"]
+    assert result["now"] == pair["now"].splitlines()[0]
+    brief = json.loads(llm.requests[0]["messages"][0]["content"][0]["text"])
+    for field, prefix, source in [("before", "B", pair["before"][0]), ("now", "N", pair["now"])]:
+        assert set(brief[field].values()) == set(source.splitlines())
+        assert [s for k, s in brief[field].items() if k.startswith(prefix)] == [source.splitlines()[0]]
+    assert not stories.validated([{**result, "now": pair["now"].splitlines()[1]}], {0: pair})
+
+
 def test_incomplete_quotes_cannot_reverse_a_claim():
     from quickread import stories
 

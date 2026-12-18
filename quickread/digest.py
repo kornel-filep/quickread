@@ -8,9 +8,8 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import boto3
-from botocore.config import Config
 
-from quickread import accounts, rank
+from quickread import accounts, mail, rank
 from quickread.collect import url_hash
 from quickread.readers import partition
 from quickread.topics import table
@@ -309,8 +308,7 @@ def already_sent(urls):
 
 
 def send(addr, subject, html_body, text):
-    # SES has no idempotency key. A lost response must not trigger a second delivery.
-    boto3.client("ses", config=Config(retries={"total_max_attempts": 1})).send_email(
+    mail.sender().send_email(
         Source=os.environ["SENDER"],  # quickread@<domain>: DKIM and SPF align, unlike the owner's gmail (specs/009)
         Destination={"ToAddresses": [addr]},
         Message={

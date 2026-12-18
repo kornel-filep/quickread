@@ -289,9 +289,10 @@ locals {
     actions   = ["lambda:InvokeFunction"]
     resources = ["${format(local.arn_pfx, "lambda")}:function:${local.daily_name}"]
   }
+  # In the sandbox SES checks the verified recipient identity as well as the sending domain.
   mail = {
     actions    = ["ses:SendEmail"]
-    resources  = [aws_sesv2_email_identity.domain.arn]
+    resources  = concat([aws_sesv2_email_identity.domain.arn], local.recipients)
     conditions = [{ test = "StringEquals", variable = "ses:FromAddress", values = [local.sender] }]
   }
   mail_quota       = { actions = ["ses:GetAccount"], resources = ["*"] }

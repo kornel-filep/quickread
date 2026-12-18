@@ -9,5 +9,6 @@
     {"title":"Orbit crypto token","url":"https://eval.example/c","excerpt":"","published":"2026-12-16"}
   ],
   "preference":"Publisher · eval.example",
+  "mixed_labels":[["invented","advanced"],["measurements","advanced"]],
   "winner":"https://eval.example/b"
 }

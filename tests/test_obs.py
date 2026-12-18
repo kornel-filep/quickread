@@ -139,3 +139,61 @@ def test_tool_errors_cannot_copy_private_values_into_spans_or_logs(spans, caplog
     llm = MeteredLLM([[tool("unknown-private-marker", _id="private-marker")], [text("done")]])
     agents.run(llm, "s", [], {"safe": ("safe", {"type": "object"}, lambda: None)})
     assert "private-marker" not in caplog.text + "".join(s.to_json() for s in spans().values())
+
+
+@pytest.fixture
+def sdk_spans(spans):
+    from opentelemetry.instrumentation.botocore import BotocoreInstrumentor
+
+    instrumentor = BotocoreInstrumentor()
+    instrumentor.instrument(tracer_provider=_provider)
+    try:
+        yield spans
+    finally:
+        instrumentor.uninstrument()
+
+
+@pytest.mark.parametrize("service", ["ses", "sesv2", "cognito-idp"])
+def test_account_error_traces_keep_the_operation_and_code_without_identity(aws, sdk_spans, monkeypatch, service):
+    import boto3
+    from botocore.stub import Stubber
+
+    from quickread import accounts, digest, mail
+
+    marker = "private-reader@example.com"
+    client = boto3.client(service)
+    monkeypatch.setattr(boto3, "client", lambda *args, **kwargs: client)
+    operation, call = {
+        "ses": ("send_email", lambda: digest.send(marker, "issue", "body", "body")),
+        "sesv2": ("get_email_identity", lambda: mail.identity(mail.directory(), marker)),
+        "cognito-idp": (
+            "admin_get_user",
+            lambda: accounts.cognito().admin_get_user(UserPoolId="eu-central-1_example", Username=marker),
+        ),
+    }[service]
+    with Stubber(client) as stub:
+        stub.add_client_error(operation, "AccessDenied", "Denied on identity/" + marker, http_status_code=403)
+        with pytest.raises(ClientError, match="AccessDenied"):
+            call()
+    [span] = sdk_spans().values()
+    assert span.attributes["rpc.method"] == client.meta.method_to_api_mapping[operation]
+    assert "AccessDenied" in span.to_json()
+    assert marker not in span.to_json()
+
+
+def test_ses_transport_trace_omits_recipient_in_request_url(aws, sdk_spans, monkeypatch):
+    from botocore.exceptions import EndpointConnectionError
+
+    from quickread import mail
+
+    client = mail.directory()
+
+    def fail(model, request):
+        raise EndpointConnectionError(endpoint_url=request["url"])
+
+    monkeypatch.setattr(client._endpoint, "make_request", fail)
+    with pytest.raises(RuntimeError, match="EndpointConnectionError"):
+        mail.identity(client, "private-reader@example.com")
+    [span] = sdk_spans().values()
+    assert "private-reader" not in span.to_json()
+    assert "EndpointConnectionError" in span.to_json()

@@ -280,7 +280,7 @@ def run(action, *, isolation_checked=False):
         monitor = accounts.get("ACCOUNT", state["canary"])
         require(monitor.get("synthetic") and monitor["status"] == "active" and not monitor["admin"])
         require(not list(accounts.rows("DIGEST#" + state["canary"])))
-        ses = boto3.client("sesv2")
+        ses = mail.directory()
         sending = ses.get_account()
         require(mail.available(sending))
         if not sending.get("ProductionAccessEnabled"):

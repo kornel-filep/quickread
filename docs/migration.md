@@ -39,6 +39,11 @@ The app and daily jobs reserve one shared sending slot in DynamoDB. They check t
 A full quota or a delivery failure leaves the digest on the web. Do not retry an uncertain delivery.
 The quota includes other senders in the same AWS account and region.
 
+For the web and daily roles, check `ses:SendEmail` on the sending domain and the verified recipient identity.
+Require the exact QuickRead `ses:FromAddress` for both resources. Deny a different sender.
+A successful simulator message does not test the permission for a verified recipient.
+Confirm one intended delivery with the recipient. Do not send another copy of a stored digest if the result is unknown.
+
 1. Enter a valid invitation or confirm a change of address in Settings.
    For a new address, Amazon sends an [identity verification link](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_CreateEmailIdentity.html).
    Amazon adds the address as a sending identity in this AWS account. The app roles can send only from the QuickRead sender.

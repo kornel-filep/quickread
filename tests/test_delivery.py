@@ -46,10 +46,11 @@ def test_fifty_readers_one_collection_independent_jobs_and_one_failed_delivery(n
             return client("ses").send_email(**params)
 
     client = boto3.client
+    monkeypatch.setattr(daily.mail, "sender", Ses)
     monkeypatch.setattr(
         boto3,
         "client",
-        lambda service, **kw: Lambda() if service == "lambda" else Ses() if service == "ses" else client(service, **kw),
+        lambda service, **kw: Lambda() if service == "lambda" else client(service, **kw),
     )
     for n in range(50):
         uid = f"{n:032x}"
