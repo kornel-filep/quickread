@@ -1,6 +1,5 @@
 """SES sandbox recipients and the shared regional sending limit."""
 
-import secrets
 import time
 
 from botocore.config import Config
@@ -37,24 +36,32 @@ def available(account):
 def reserve():
     """Pace all workers and security mail together. Never retry a send with an unknown outcome."""
     db = table()
-    for _ in range(15):
-        ms = int(time.time() * 1000)
+    ses = directory()
+    slot = int(time.time() * 1000)
+    deadline = slot + 15_000
+    while slot <= deadline:
         try:
             db.put_item(
-                Item={"pk": "LIMIT", "sk": "ses", "until_ms": ms + 1100, "ttl": ms // 1000 + 60},
-                ConditionExpression="attribute_not_exists(pk) OR until_ms <= :now",
-                ExpressionAttributeValues={":now": ms},
+                Item={"pk": "LIMIT", "sk": "ses", "until_ms": slot + 1500, "ttl": slot // 1000 + 60},
+                ConditionExpression="attribute_not_exists(pk) OR until_ms <= :slot",
+                ExpressionAttributeValues={":slot": slot},
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
             )
-            break
-        except db.meta.client.exceptions.ConditionalCheckFailedException:
-            time.sleep(1.1 + secrets.randbelow(350) / 1000)
-    else:
-        raise Unavailable()
-    ses = directory()
-    account = ses.get_account()
-    if not available(account):
-        raise Unavailable()
-    return None if account.get("ProductionAccessEnabled") else ses
+        except db.meta.client.exceptions.ConditionalCheckFailedException as exc:
+            # Claim the next free slot before sleeping so a faster worker cannot take it.
+            slot = max(int(exc.response["Item"]["until_ms"]["N"]), int(time.time() * 1000))
+            continue
+        if (wait := slot / 1000 - time.time()) > 0:
+            time.sleep(wait)
+        account = ses.get_account()
+        if not available(account):
+            raise Unavailable()
+        # If the network used the entire margin, leave a full second for the next sender.
+        now = int(time.time() * 1000)
+        if now <= slot + 500:
+            return None if account.get("ProductionAccessEnabled") else ses
+        slot = now
+    raise Unavailable()
 
 
 def identity(ses, email):

@@ -147,7 +147,8 @@ def test_account_or_operator_pause_at_the_write_boundary_cancels_publication(new
         assert not list(accounts.rows(readers.partition("SEEN")))
 
 
-def test_sandbox_paces_concurrent_senders_and_stops_at_quota(aws, monkeypatch):
+@pytest.mark.parametrize("delay", [0.0, 0.12, 0.6])
+def test_sandbox_paces_concurrent_senders_and_stops_at_quota(aws, monkeypatch, delay):
     from types import SimpleNamespace
 
     from quickread import mail
@@ -155,14 +156,21 @@ def test_sandbox_paces_concurrent_senders_and_stops_at_quota(aws, monkeypatch):
     clock = [100.0]
     quota = {"Max24HourSend": 200, "MaxSendRate": 1, "SentLast24Hours": 0}
     account = {"ProductionAccessEnabled": False, "SendingEnabled": True, "SendQuota": quota}
-    ses = SimpleNamespace(get_account=lambda: account)
+
+    def get_account():
+        if clock[0] == 100.0:
+            clock[0] += delay
+        return account
+
+    ses = SimpleNamespace(get_account=get_account)
     monkeypatch.setattr(mail, "directory", lambda: ses)
     monkeypatch.setattr(
         mail, "time", SimpleNamespace(time=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     )
     assert reserve() is ses
+    first = clock[0]
     assert reserve() is ses
-    assert 101 <= clock[0] < 103
+    assert 1 <= clock[0] - first < 3
     quota["SentLast24Hours"] = 200
     with pytest.raises(mail.Unavailable):
         reserve()
@@ -172,3 +180,24 @@ def test_sandbox_paces_concurrent_senders_and_stops_at_quota(aws, monkeypatch):
     account["SendingEnabled"] = False
     with pytest.raises(mail.Unavailable):
         reserve()
+
+
+def test_five_workers_and_a_security_code_claim_separate_slots_before_waiting(aws, monkeypatch):
+    from types import SimpleNamespace
+
+    from quickread import mail
+
+    # Hold the clock still until all the callers have reserved their place.
+    waits = []
+    monkeypatch.setattr(mail, "time", SimpleNamespace(time=lambda: 100.0, sleep=waits.append))
+    quota = {"Max24HourSend": 200, "MaxSendRate": 1, "SentLast24Hours": 0}
+    ses = SimpleNamespace(get_account=lambda: {"SendingEnabled": True, "SendQuota": quota})
+    monkeypatch.setattr(mail, "directory", lambda: ses)
+    for _ in range(6):
+        assert reserve() is ses
+    assert waits == pytest.approx([1.5, 3, 4.5, 6, 7.5])
+
+    accounts.table().put_item(Item={"pk": "LIMIT", "sk": "ses", "until_ms": 150_000})
+    with pytest.raises(mail.Unavailable):
+        reserve()
+    assert len(waits) == 5
